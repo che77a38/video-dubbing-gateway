@@ -1,0 +1,8 @@
+.env
+models/
+cache/
+lumeo/node_modules/
+lumeo/dist/
+gateway/.venv-test/
+gateway/.pytest_cache/
+gateway/__pycache__/

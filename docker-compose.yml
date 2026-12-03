@@ -1,0 +1,83 @@
+# Lumeo self-hosted dubbing gateway — Docker Compose
+#
+# Run on the 5070Ti Windows box:
+#   1. docker compose up -d --build
+#   2. download the IndexTTS-2.5 checkpoint into ./models/index-tts-2.5
+#   3. drop reference voice clips into ./models/voices/*.wav
+#   4. put your MiniMax key in .env
+#
+# The extension on your Mac talks to http://<windows-lan-ip>:8000
+
+services:
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    image: lumeo-gateway:latest
+    container_name: lumeo-gateway
+    restart: unless-stopped
+
+    # NVIDIA GPU passthrough (Docker Desktop WSL2 backend).
+    # Requires the NVIDIA Container Toolkit on the host.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+    ports:
+      # Bound on all interfaces so the Mac on the LAN can reach it.
+      # Use "127.0.0.1:8000:8000" instead if the gateway stays local.
+      - "8000:8000"
+
+    environment:
+      # --- Whisper (local GPU ASR) ---
+      WHISPER_MODEL: ${WHISPER_MODEL:-large-v3}
+      WHISPER_DEVICE: cuda
+      WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-float16}
+      WHISPER_BEAM_SIZE: ${WHISPER_BEAM_SIZE:-5}
+      # Leave empty for auto language detection.
+      WHISPER_LANGUAGE: ${WHISPER_LANGUAGE:-}
+
+      # --- Translation (cloud) ---
+      TRANSLATE_BASE_URL: ${TRANSLATE_BASE_URL:-https://api.minimaxi.com/v1}
+      TRANSLATE_API_KEY: ${TRANSLATE_API_KEY:?set TRANSLATE_API_KEY in .env}
+      TRANSLATE_MODEL: ${TRANSLATE_MODEL:-MiniMax-M2}
+      # Force a specific model id on the way to the provider.
+      TRANSLATE_MODEL_OVERRIDE: ${TRANSLATE_MODEL_OVERRIDE:-}
+
+      # --- IndexTTS-2.5 (local GPU TTS) ---
+      INDextts_ENABLED: "1"
+      INDEXTTS_VERSION: ${INDEXTTS_VERSION:-2.5}
+      INDEXTTS_CHECKPOINTS: /models/index-tts-2.5
+      INDEXTTS_BF16: ${INDEXTTS_BF16:-1}
+      INDEXTTS_LANG: ${INDEXTTS_LANG:-ZH}
+      # Optional emotional reference audio (e.g. examples/emo_sad.wav).
+      INDEXTTS_USE_EMO: ${INDEXTTS_USE_EMO:-0}
+      EMO_AUDIO_PATH: ${EMO_AUDIO_PATH:-}
+
+      # --- Voices / cache / misc ---
+      VOICES_DIR: /models/voices
+      DEFAULT_VOICE: ${DEFAULT_VOICE:-default}
+      CACHE_DIR: /cache
+      MAX_CACHE_MB: ${MAX_CACHE_MB:-2048}
+      TTS_MAX_WAIT_SECONDS: ${TTS_MAX_WAIT_SECONDS:-60}
+      # Set to 1 plus GATEWAY_TOKEN to require a bearer token.
+      REQUIRE_AUTH: ${REQUIRE_AUTH:-0}
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+    volumes:
+      # IndexTTS-2.5 checkpoint. Populate it once with the download script.
+      - ./models/index-tts-2.5:/models/index-tts-2.5
+      # Voice reference clips: one .wav per voice id.
+      - ./models/voices:/models/voices
+      # Hugging Face cache (whisper model download lands here).
+      - ./models/hf:/models/hf
+      # TTS cache (mp3), survives container restarts.
+      - ./cache:/cache
+
+    # IndexTTS + faster-whisper both need shared memory for their workers.
+    shm_size: "8gb"
