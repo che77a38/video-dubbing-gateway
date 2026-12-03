@@ -274,3 +274,84 @@ def test_voices_endpoint(client):
     response = client.get("/v1/voices")
     assert response.status_code == 200
     assert "zh_female_1" in response.json()["voices"]
+
+
+# --------------------------------------------------------------------------
+# Access control: IP allowlist, bearer token, rate limit
+# --------------------------------------------------------------------------
+
+
+@pytest.fixture
+def secured_gateway(monkeypatch):
+    """Turn on every lock and restore the previous settings afterwards."""
+    monkeypatch.setattr(gateway, "REQUIRE_AUTH", True)
+    monkeypatch.setattr(gateway, "GATEWAY_TOKEN", "s3cret-token")
+    monkeypatch.setattr(gateway, "ALLOWED_IPS", ["testclient"])
+    monkeypatch.setattr(gateway, "RATE_LIMIT_RPM", 0)
+    gateway._client_hits.clear()
+    yield
+    gateway._client_hits.clear()
+
+
+def test_request_without_token_is_rejected(client, secured_gateway):
+    wav = _make_wav(b"chunk")
+    response = client.post(
+        "/audio/transcriptions",
+        files={"file": ("chunk.wav", wav, "audio/wav")},
+    )
+    assert response.status_code == 401
+    assert "token" in response.json()["detail"].lower()
+
+
+def test_request_with_wrong_token_is_rejected(client, secured_gateway):
+    response = client.get("/v1/voices", headers={"Authorization": "Bearer wrong"})
+    assert response.status_code == 401
+
+
+def test_request_with_correct_token_is_accepted(client, secured_gateway):
+    response = client.get("/v1/voices", headers={"Authorization": "Bearer s3cret-token"})
+    assert response.status_code == 200
+    assert "zh_female_1" in response.json()["voices"]
+
+
+def test_bearer_scheme_is_case_insensitive(client, secured_gateway):
+    response = client.get("/v1/voices", headers={"Authorization": "bearer s3cret-token"})
+    assert response.status_code == 200
+
+
+def test_auth_required_mode_without_token_fails_closed(client, monkeypatch):
+    """REQUIRE_AUTH on but no token configured must not open the door."""
+    monkeypatch.setattr(gateway, "REQUIRE_AUTH", True)
+    monkeypatch.setattr(gateway, "GATEWAY_TOKEN", "")
+    response = client.get("/v1/voices")
+    assert response.status_code == 503
+
+
+def test_ip_allowlist_blocks_other_addresses(client, secured_gateway):
+    monkeypatch = None
+    gateway.ALLOWED_IPS = ["10.0.0.1/32"]
+    try:
+        response = client.get("/v1/voices", headers={"Authorization": "Bearer s3cret-token"})
+        assert response.status_code == 403
+    finally:
+        gateway.ALLOWED_IPS = ["testclient"]
+
+
+def test_rate_limit_blocks_burst(client, secured_gateway):
+    gateway.RATE_LIMIT_RPM = 3
+    gateway.RATE_LIMIT_BURST = 3
+    try:
+        headers = {"Authorization": "Bearer s3cret-token"}
+        for _ in range(3):
+            assert client.get("/v1/voices", headers=headers).status_code == 200
+        blocked = client.get("/v1/voices", headers=headers)
+        assert blocked.status_code == 429
+    finally:
+        gateway.RATE_LIMIT_RPM = 0
+        gateway.RATE_LIMIT_BURST = 0
+
+
+def test_health_stays_public(client, secured_gateway):
+    """Health is used by the extension to detect the gateway; keep it open."""
+    response = client.get("/health")
+    assert response.status_code == 200

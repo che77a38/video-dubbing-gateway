@@ -29,7 +29,9 @@ services:
 
     ports:
       # Bound on all interfaces so the Mac on the LAN can reach it.
-      # Use "127.0.0.1:8000:8000" instead if the gateway stays local.
+      # The bearer token and the IP allowlist are the real access control;
+      # if you would rather not expose it at all, use "127.0.0.1:8000:8000"
+      # and reach the host through a Cloudflare tunnel or an SSH forward.
       - "8000:8000"
 
     environment:
@@ -49,7 +51,7 @@ services:
       TRANSLATE_MODEL_OVERRIDE: ${TRANSLATE_MODEL_OVERRIDE:-}
 
       # --- IndexTTS-2.5 (local GPU TTS) ---
-      INDextts_ENABLED: "1"
+      INDEXTTS_ENABLED: "1"
       INDEXTTS_VERSION: ${INDEXTTS_VERSION:-2.5}
       INDEXTTS_CHECKPOINTS: /models/index-tts-2.5
       INDEXTTS_BF16: ${INDEXTTS_BF16:-1}
@@ -64,9 +66,14 @@ services:
       CACHE_DIR: /cache
       MAX_CACHE_MB: ${MAX_CACHE_MB:-2048}
       TTS_MAX_WAIT_SECONDS: ${TTS_MAX_WAIT_SECONDS:-60}
-      # Set to 1 plus GATEWAY_TOKEN to require a bearer token.
-      REQUIRE_AUTH: ${REQUIRE_AUTH:-0}
-      GATEWAY_TOKEN: ${GATEWAY_TOKEN:-}
+      # --- Auth / access control ---
+      # Bearer token is required by default; see .env.example.
+      REQUIRE_AUTH: ${REQUIRE_AUTH:-1}
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:?set GATEWAY_TOKEN in .env}
+      # Optional client allowlist (IP / CIDR / hostname), comma separated.
+      ALLOWED_IPS: ${ALLOWED_IPS:-}
+      # Per-client request budget per minute.
+      RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-60}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
 
     volumes:

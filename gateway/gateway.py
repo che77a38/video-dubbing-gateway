@@ -18,7 +18,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import io
+import ipaddress
 import json
 import logging
 import os
@@ -59,7 +61,7 @@ TRANSLATE_MODEL = os.environ.get("TRANSLATE_MODEL", "MiniMax-M2")
 TRANSLATE_MODEL_OVERRIDE = os.environ.get("TRANSLATE_MODEL_OVERRIDE", "").strip()
 
 # IndexTTS-2.5
-INDextts_ENABLED = os.environ.get("INDextts_ENABLED", "1") not in ("0", "false", "False")
+INDEXTTS_ENABLED = os.environ.get("INDEXTTS_ENABLED", "1") not in ("0", "false", "False")
 INDEXTTS_DIR = os.environ.get("INDEXTTS_DIR", "/opt/index-tts")
 INDEXTTS_CHECKPOINTS = os.environ.get("INDEXTTS_CHECKPOINTS", "/models/index-tts-2.5")
 INDEXTTS_CFG = os.environ.get("INDEXTTS_CFG", "")
@@ -83,6 +85,102 @@ HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8000"))
 REQUIRE_AUTH = os.environ.get("REQUIRE_AUTH", "0") not in ("0", "false", "False")
 GATEWAY_TOKEN = os.environ.get("GATEWAY_TOKEN", "").strip()
+
+# ---------------------------------------------------------------------------
+# Access control
+# ---------------------------------------------------------------------------
+# The gateway runs on the owner's GPU and is reachable over the LAN. Two
+# independent locks keep strangers out:
+#
+#   1. ALLOWED_IPS - optional allowlist of client addresses (CIDR aware).
+#      Empty means "any address on the network", which is fine only when
+#      REQUIRE_AUTH is on.
+#   2. REQUIRE_AUTH - every request must carry the shared bearer token.
+#
+# Rate limiting is a third, softer lock: it caps how fast one client can
+# burn GPU time, so even a leaked token cannot be used to farm the card.
+
+ALLOWED_IPS = [
+    item.strip()
+    for item in os.environ.get("ALLOWED_IPS", "").split(",")
+    if item.strip()
+]
+RATE_LIMIT_RPM = int(os.environ.get("RATE_LIMIT_RPM", "0"))  # 0 disables
+RATE_LIMIT_BURST = int(os.environ.get("RATE_LIMIT_BURST", str(RATE_LIMIT_RPM or 0)))
+
+_client_hits: dict[str, list[float]] = {}
+_rate_lock = asyncio.Lock()
+
+
+def client_allowed(client_host: str) -> bool:
+    """True when the client address passes the ALLOWED_IPS allowlist.
+
+    Entries may be plain addresses (``192.168.1.20``), CIDR blocks
+    (``192.168.1.0/24``) or literal hostnames (``macbook.local``), which is
+    handy because the macOS client keeps a DHCP lease.
+    """
+    if not ALLOWED_IPS:
+        return True
+    host = (client_host or "").strip().lower()
+    if not host:
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        # Not an IP literal: match against hostname entries only.
+        return any(
+            entry.lower() == host
+            for entry in ALLOWED_IPS
+            if "/" not in entry and not _looks_like_ip(entry)
+        )
+    for entry in ALLOWED_IPS:
+        try:
+            if address in ipaddress.ip_network(entry, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def _looks_like_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value.strip())
+    except ValueError:
+        return False
+    return True
+
+
+async def rate_limit_guard(request: Request) -> None:
+    """Simple per-client request budget, sliding window of one minute."""
+    if RATE_LIMIT_RPM <= 0:
+        return
+    client = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    async with _rate_lock:
+        hits = [t for t in _client_hits.get(client, []) if now - t < 60.0]
+        if len(hits) >= RATE_LIMIT_RPM:
+            _client_hits[client] = hits
+            raise HTTPException(
+                status_code=429,
+                detail="Rate limit exceeded. Slow down.",
+            )
+        hits.append(now)
+        _client_hits[client] = hits
+        # Keep the table from growing without bound.
+        if len(_client_hits) > 256:
+            for key in list(_client_hits):
+                if not any(now - t < 60.0 for t in _client_hits[key]):
+                    del _client_hits[key]
+
+
+async def access_guard(request: Request) -> None:
+    """IP allowlist + bearer token + rate limit, in that order."""
+    client = request.client.host if request.client else "unknown"
+    if not client_allowed(client):
+        LOG.warning("rejected request from non-allowed address %s", client)
+        raise HTTPException(status_code=403, detail="Client address is not allowed.")
+    auth_guard(request)
+    await rate_limit_guard(request)
 
 TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -219,11 +317,21 @@ indextts_engine = IndexTTSEngine()
 
 
 def auth_guard(request: Request) -> None:
-    if not REQUIRE_AUTH or not GATEWAY_TOKEN:
+    """Reject requests that do not carry the shared gateway token.
+
+    The token is the only thing standing between a stranger on the LAN and
+    the owner's GPU, so it is compared in constant time and never logged.
+    """
+    if not REQUIRE_AUTH:
         return
+    if not GATEWAY_TOKEN:
+        LOG.error("REQUIRE_AUTH is on but GATEWAY_TOKEN is empty - refusing every request.")
+        raise HTTPException(status_code=503, detail="Gateway token is not configured.")
     header = request.headers.get("authorization", "")
     token = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    if token != GATEWAY_TOKEN:
+    if not token or not hmac.compare_digest(token, GATEWAY_TOKEN):
+        client = request.client.host if request.client else "unknown"
+        LOG.warning("rejected unauthenticated request from %s for %s", client, request.url.path)
         raise HTTPException(status_code=401, detail="Invalid gateway token.")
 
 
@@ -353,7 +461,7 @@ async def health() -> dict[str, Any]:
     return {
         "ok": True,
         "whisper": {"model": WHISPER_MODEL, "device": WHISPER_DEVICE, "compute_type": WHISPER_COMPUTE_TYPE},
-        "indextts": {"enabled": INDextts_ENABLED, "version": INDEXTTS_VERSION, "checkpoints": INDEXTTS_CHECKPOINTS},
+        "indextts": {"enabled": INDEXTTS_ENABLED, "version": INDEXTTS_VERSION, "checkpoints": INDEXTTS_CHECKPOINTS},
         "translate": {"base_url": TRANSLATE_BASE_URL, "model": TRANSLATE_MODEL, "key_present": bool(TRANSLATE_API_KEY)},
         "voices": list_voices(),
         "cache_mb": round(cache_size_mb(), 1),
@@ -362,7 +470,7 @@ async def health() -> dict[str, Any]:
 
 @app.get("/v1/voices")
 async def voices(request: Request) -> dict[str, Any]:
-    auth_guard(request)
+    await access_guard(request)
     return {"voices": list_voices(), "default": DEFAULT_VOICE}
 
 
@@ -374,7 +482,7 @@ async def transcriptions(
     response_format: str = Form("json"),
     language: str = Form(""),
 ) -> JSONResponse:
-    auth_guard(request)
+    await access_guard(request)
     audio_bytes = await file.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Empty audio payload.")
@@ -385,7 +493,7 @@ async def transcriptions(
 
 @app.post("/chat/completions")
 async def chat_completions(request: Request) -> JSONResponse:
-    auth_guard(request)
+    await access_guard(request)
     payload = await request.json()
     result = await proxy_chat_completion(payload)
     return JSONResponse(result)
@@ -393,14 +501,14 @@ async def chat_completions(request: Request) -> JSONResponse:
 
 @app.post("/audio/speech")
 async def speech(request: Request) -> Response:
-    auth_guard(request)
+    await access_guard(request)
     payload = await request.json()
     text = str(payload.get("input") or payload.get("text") or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Missing 'input'.")
     # Lumeo sends `voice_id` (Kyma shape); the OpenAI shape uses `voice`.
     voice_id = str(payload.get("voice_id") or payload.get("voice") or DEFAULT_VOICE).strip()
-    if not INDextts_ENABLED:
+    if not INDEXTTS_ENABLED:
         raise HTTPException(status_code=503, detail="IndexTTS is disabled on this gateway.")
     voice_path = voice_path_for(voice_id)
 
@@ -445,12 +553,23 @@ app.add_api_route("/voices", voices, methods=["GET"], include_in_schema=False)
 @app.on_event("startup")
 async def on_startup() -> None:
     LOG.info("gateway starting: whisper=%s/%s indextts=%s translate=%s",
-             WHISPER_MODEL, WHISPER_DEVICE, INDextts_ENABLED, TRANSLATE_BASE_URL)
+             WHISPER_MODEL, WHISPER_DEVICE, INDEXTTS_ENABLED, TRANSLATE_BASE_URL)
     if VOICES_DIR.exists():
         LOG.info("voices available: %s", list_voices())
     else:
         LOG.warning("no voices directory at %s; TTS will 404 until you add one", VOICES_DIR)
     prune_cache()
+    if REQUIRE_AUTH:
+        if not GATEWAY_TOKEN:
+            LOG.error("REQUIRE_AUTH=1 but GATEWAY_TOKEN is empty: every request will be rejected.")
+        else:
+            LOG.info("bearer token required")
+    else:
+        LOG.warning("REQUIRE_AUTH=0: the gateway accepts unauthenticated requests.")
+    if ALLOWED_IPS:
+        LOG.info("client allowlist: %s", ALLOWED_IPS)
+    else:
+        LOG.warning("ALLOWED_IPS is empty: every address on the network may try to connect.")
 
 
 def main() -> None:

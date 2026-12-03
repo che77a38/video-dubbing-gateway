@@ -28,6 +28,78 @@ Mac 上的 Chrome 标签页
 
 ---
 
+## 0.5 安全：防止别人白嫖你的显卡
+
+网关是**按调用付费的资源**：一次 `/audio/speech` 就要跑 IndexTTS 推理几秒。在同一个局域网里，任何设备都能扫到 8000 端口。默认配置已经开了三道锁：
+
+| 锁 | 环境变量 | 默认 | 防的是什么 |
+|---|---|---|---|
+| **Bearer token** | `REQUIRE_AUTH` + `GATEWAY_TOKEN` | 开 | 别人猜到地址也调不动接口 |
+| **IP 白名单** | `ALLOWED_IPS` | 关（建议开） | 局域网里别人的设备连都连不上 |
+| **速率限制** | `RATE_LIMIT_RPM` | 60 | 就算 token 泄露，也不能把你显卡刷爆 |
+
+### token 怎么生成和填
+
+```bash
+openssl rand -hex 32
+```
+
+`scripts/setup.sh` 会自动生成并写进 `.env`，同时打印出来。**这个 token 要填两处**：
+
+- 5070Ti 的 `.env` → `GATEWAY_TOKEN=...`
+- Mac 上插件的选项页 → Self-hosted gateway → **Token**
+
+### IP 白名单怎么填
+
+```bash
+# Mac 上查自己的局域网 IP
+ipconfig getifaddr en0      # 例：192.168.1.20
+```
+
+然后在 5070Ti 的 `.env` 里：
+
+```ini
+ALLOWED_IPS=192.168.1.20
+```
+
+支持三种写法：
+
+- 单个 IP：`192.168.1.20`
+- 网段：`192.168.1.0/24`
+- 主机名：`your-mac.local`（Mac 换了 DHCP 租约也不怕）
+
+> 你的 Mac 开了「个人热点」或者 Wi-Fi 随机 MAC 的情况下，IP 偶尔会变 —— 这时填主机名更稳。
+
+### 走 Cloudflare 隧道的情况
+
+隧道把网关暴露到公网，**token 依然是必须的**，而且更重要：
+
+- `REQUIRE_AUTH=1` **不要关**
+- `ALLOWED_IPS` 在隧道场景下不生效（进来的地址是 Cloudflare 的），靠 token 兜底
+- 建议在 Cloudflare Access 上再加一层（邮箱验证码 / Zero Trust 策略）
+- 隧道只暴露 `/audio/transcriptions`、`/chat/completions`、`/audio/speech` 三个路径，`/health` 可以挡住
+
+### 想更严：只监听本机
+
+如果 gateway 不需要被局域网直接访问，把 compose 里的端口改成：
+
+```yaml
+ports:
+  - "127.0.0.1:8000:8000"
+```
+
+这样只有本机能连，外部访问必须走隧道或 SSH 转发。
+
+### 检查有没有被滥用
+
+```bash
+docker compose logs -f gateway | grep -E "rejected|Invalid gateway"
+```
+
+被拒绝的请求会打印来源 IP 和路径（不会打印 token 本身）。
+
+---
+
 ## 1. 5070Ti Windows 机器：Docker 环境准备
 
 ### 1.1 安装 Docker Desktop
@@ -83,13 +155,19 @@ docker run --rm --gpus all nvidia/cuda:12.8.1-base-ubuntu22.04 nvidia-smi
 cp .env.example .env
 ```
 
-必填只有一项：
+必填两项：
 
 ```ini
 TRANSLATE_API_KEY=你的_minimax_key
 TRANSLATE_BASE_URL=https://api.minimaxi.com/v1     # 国内站
 TRANSLATE_MODEL_OVERRIDE=MiniMax-M2
+
+GATEWAY_TOKEN=用 openssl rand -hex 32 生成
 ```
+
+> ⚠️ **国内站 `api.minimaxi.com` 和国际站 `api.minimax.io` 的 key 不通用**，别填错。
+>
+> ⚠️ `GATEWAY_TOKEN` **必须填**，否则 `docker compose up` 会直接报错退出（这是故意的，避免网关裸奔）。
 
 > ⚠️ **国内站 `api.minimaxi.com` 和国际站 `api.minimax.io` 的 key 不通用**，别填错。
 
@@ -197,12 +275,16 @@ Chrome 里：
 | 字段 | 填什么 |
 |---|---|
 | **Self-hosted Gateway URL** | `http://<5070Ti的局域网IP>:8000/v1` |
-| Token | `REQUIRE_AUTH=0` 就留空 |
+| **Token** | `.env` 里那个 `GATEWAY_TOKEN`（必填） |
 | Translate model | `gemini-3.5-flash-lite`（占位符，网关会重写） |
 | Speech model | `minimax-speech-turbo`（占位符） |
 | STT model | `whisper-v3-turbo`（占位符） |
 
+> Standard Dub 的 provider 默认已经是 **Self-hosted gateway**，不用切。
+
 填完点 **Test** 按钮，应该弹出 `Gateway is up. 2 voice(s): default, zh_female_1`。
+
+Token 填错的话 Test 会报 `Gateway error 401` —— 这说明网络是通的，只是凭证不对。
 
 ### 3.3 找到 5070Ti 的局域网 IP
 
@@ -272,11 +354,15 @@ docker compose config > compose.yml   # 导出最终配置
 
 | 症状 | 原因 | 解决 |
 |---|---|---|
+| `docker compose up` 报 `GATEWAY_TOKEN` 未设置 | `.env` 里没填 token | 跑 `bash scripts/setup.sh` 自动生成 |
 | `docker run --gpus all` 报错 | WSL2 GPU 未就绪 | 更新驱动 + `wsl --update`，Docker Desktop 开 WSL2 engine |
 | 容器内 `nvidia-smi` 看不到卡 | 没装 NVIDIA Container Toolkit | 见 1.2；Docker Desktop 通常自动搞定 |
 | `/health` 返回 200 但 `indextts.enabled` 为 false | `INDEXTTS_ENABLED` 被覆盖 | 检查 `.env` 里没有把它设成 `0` |
 | 配音返回 404 | `models/voices/` 里没有对应 wav | 放 `default.wav`，见 2.4 |
 | 配音 500，日志有 `IndexTTS failed` | 模型没下全 / CUDA 版本不对 | 重跑 `scripts/download-models.sh`，看 `docker compose logs` |
+| 插件 Test 报 `Gateway error 401` | token 填错或两端不一致 | 核对 `.env` 的 `GATEWAY_TOKEN` 与插件里的 Token |
+| 插件 Test 报 `Gateway error 403` | 你的 IP 不在 `ALLOWED_IPS` 里 | 见 0.5；或先把 `ALLOWED_IPS` 清空确认是它 |
+| 插件 Test 报 `Gateway error 429` | 超过每分钟请求上限 | 调大 `RATE_LIMIT_RPM`，或等一分钟 |
 | 插件 Test 报 `Gateway error` | URL 写错或不在同一网段 | 用 `curl` 在 Mac 上验证 `/health` |
 | 插件 Test 报 `Gateway is up. 0 voice(s)` | voices 目录空 | 见 2.4 |
 | 翻译报 401 | MiniMax key 填错或站点搞混 | 国内站用 `api.minimaxi.com` |
@@ -289,10 +375,15 @@ docker compose config > compose.yml   # 导出最终配置
 
 ```bash
 docker compose logs -f gateway             # 实时日志
+docker compose logs -f gateway | grep -i rejected   # 有没有人乱试
 docker compose exec gateway nvidia-smi     # 容器内看 GPU
 docker compose exec gateway python -c "import torch; print(torch.cuda.is_available())"
+
+# 带 token 的接口测试
+TOKEN=$(grep GATEWAY_TOKEN .env | cut -d= -f2)
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/v1/voices
 curl -X POST http://localhost:8000/v1/audio/speech \
-  -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"input":"你好","voice_id":"default"}' -o /tmp/t.mp3 && ls -la /tmp/t.mp3
 ```
 
@@ -314,10 +405,11 @@ lumeo-selfhost/
 ├── .env.example                # 配置模板（复制成 .env）
 ├── gateway/
 │   ├── Dockerfile              # CUDA 12.8 + IndexTTS + faster-whisper
-│   ├── gateway.py              # FastAPI 网关（三个 OpenAI 形状端点）
+│   ├── gateway.py              # FastAPI 网关（三个 OpenAI 形状端点 + 三道安全锁）
 │   ├── requirements.txt
-│   └── test_gateway.py         # 14 个契约测试
+│   └── test_gateway.py         # 22 个契约测试
 ├── scripts/
+│   ├── setup.sh                # 一键部署（5070Ti 上跑这个）
 │   └── download-models.sh      # IndexTTS-2.5 checkpoint 下载
 ├── models/                     # 卷挂载：checkpoint / 音色 / HF 缓存
 │   ├── index-tts-2.5/
@@ -325,8 +417,37 @@ lumeo-selfhost/
 │   └── hf/
 ├── cache/                      # 卷挂载：TTS mp3 缓存
 ├── lumeo/                      # 改造版插件源码（git 分支 feature/self-hosted-gateway）
-│   └── dist/                   # 构建产物
+│   └── dist/                   # 构建产物（含 lumeo-v2.0.9-chrome.zip）
 ├── lumeo-patch/
 │   └── gateway-support.patch   # 相对上游 v2.0.9 的完整 diff
 └── docs/DEPLOY.md              # 本文档
 ```
+
+---
+
+## 9. 在 5070Ti 上用 agent 部署
+
+仓库推上 GitHub 后，5070Ti 机器上的 agent 可以这样跑：
+
+```bash
+git clone <repo-url> lumeo-selfhost
+cd lumeo-selfhost
+
+# 一键：检查工具链 → 生成 token → 下载模型 → 起容器 → 健康检查
+bash scripts/setup.sh
+```
+
+`setup.sh` 是幂等的，可以重复执行。它会：
+
+1. 检查 docker / docker compose 是否就位
+2. 从 `.env.example` 生成 `.env`（已存在则保留）
+3. 生成随机 `GATEWAY_TOKEN` 并打印出来
+4. 检查 `TRANSLATE_API_KEY` 是否填了
+5. 验证容器能否看到 GPU
+6. 下载 IndexTTS-2.5 checkpoint（已存在则跳过）
+7. 检查 `models/voices/` 里有没有音色
+8. `docker compose up -d --build` 并轮询 `/health`
+
+**agent 需要提供的两个输入**：翻译用的 API key，和一段 10–30 秒的干净人声录音（放到 `models/voices/default.wav`）。
+
+如果 agent 有 bash 工具，直接让它读 `docs/DEPLOY.md` 就行 —— 文档里包含全部步骤和排错表。
