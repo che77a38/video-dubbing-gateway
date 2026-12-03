@@ -206,7 +206,7 @@ index 778ec04..9096e1c 100644
      }
      if (!["START", "STOP", "GET_STATE", "UPDATE_SETTINGS", "UPDATE_VOLUME"].includes(message?.type)) {
 diff --git a/content.js b/content.js
-index 757d3f6..df1ac06 100644
+index 757d3f6..255fc40 100644
 --- a/content.js
 +++ b/content.js
 @@ -384,6 +384,10 @@
@@ -228,7 +228,7 @@ index 757d3f6..df1ac06 100644
      overlayController?.syncCaptionControls?.(captionStyle);
      overlayController?.updateMenuLabels?.();
  
-@@ -748,6 +753,20 @@
+@@ -748,6 +753,21 @@
      overlayController?.updateMenuLabels?.();
    }
  
@@ -241,7 +241,8 @@ index 757d3f6..df1ac06 100644
 +    if (!base || gatewayVoicesLoaded) return;
 +    gatewayVoicesLoaded = true;
 +    try {
-+      const list = await window.LumeoVoicePicker?.loadGatewayVoices?.(base);
++      const token = String(settings?.gatewayToken || "").trim();
++      const list = await window.LumeoVoicePicker?.loadGatewayVoices?.(base, undefined, token);
 +      if (Array.isArray(list) && list.length) populateVoicePicker();
 +    } catch {}
 +  }
@@ -249,7 +250,7 @@ index 757d3f6..df1ac06 100644
    function populateVoicePicker() {
      window.LumeoVoicePicker?.populate(elements.voiceSelect, getActiveTier(), settings || {});
    }
-@@ -1054,6 +1073,11 @@
+@@ -1054,6 +1074,11 @@
              applyTierToolbar();
              overlayController?.syncCaptionControls?.(captionStyle);
              overlayController?.updateMenuLabels?.();
@@ -363,9 +364,18 @@ index 3fd2e29..869e01a 100644
        </section>
  
 diff --git a/options.js b/options.js
-index 59435ee..8bf0ff8 100644
+index 59435ee..b04624a 100644
 --- a/options.js
 +++ b/options.js
+@@ -14,7 +14,7 @@
+     translateProvider: "google-free",
+     targetLanguage: "en",
+     sttProvider: "none",
+-    dubProvider: "kyma",
++    dubProvider: "self-hosted-gateway",
+     realtimeProvider: "kyma-realtime",
+     realtimeVoice: "marin",
+     showSource: true,
 @@ -48,6 +48,11 @@
      customTtsApiKey: "",
      customTtsVoiceId: "",
@@ -1004,7 +1014,7 @@ index 8d9ce6f..1440d6b 100644
  
    return manifest;
 diff --git a/services/providers.js b/services/providers.js
-index ad863a7..66dd774 100644
+index ad863a7..65a9c32 100644
 --- a/services/providers.js
 +++ b/services/providers.js
 @@ -199,6 +199,17 @@
@@ -1016,8 +1026,8 @@ index ad863a7..66dd774 100644
 +      label: "Self-hosted gateway",
 +      slot: "dubPipeline",
 +      group: "Dubbing",
-+      keyFields: ["gatewayToken"],
-+      optionalKeyFields: ["gatewayBaseUrl"],
++      keyFields: [],
++      optionalKeyFields: ["gatewayToken", "gatewayBaseUrl"],
 +      modes: ["standard"],
 +      status: "available",
 +      description: "Your own dubbing gateway: local faster-whisper for STT, a cloud or local LLM for translation, and local IndexTTS-2.5 for speech. Point the base URL at your server.",
@@ -1144,10 +1154,10 @@ index 5872c38..f509855 100644
  
      const token = ++pageToken;
 diff --git a/ui/voice-picker.js b/ui/voice-picker.js
-index 2d93901..5cdd370 100644
+index 2d93901..4a14108 100644
 --- a/ui/voice-picker.js
 +++ b/ui/voice-picker.js
-@@ -26,8 +26,52 @@
+@@ -26,8 +26,53 @@
    const STANDARD_DEFAULT_VOICE = STANDARD_VOICES[0][0];
    const REALTIME_DEFAULT_VOICE = "marin";
  
@@ -1184,12 +1194,13 @@ index 2d93901..5cdd370 100644
 +
 +  // Fetch the voice list from the self-hosted gateway so the picker shows the
 +  // reference clips the user actually installed.
-+  async function loadGatewayVoices(baseUrl, fetchFn) {
++  async function loadGatewayVoices(baseUrl, fetchFn, token) {
 +    const base = String(baseUrl || "").trim().replace(/\/+$/, "");
 +    if (!base) return [];
 +    const doFetch = fetchFn || fetch;
++    const headers = token ? { Authorization: `Bearer ${token}` } : {};
 +    try {
-+      const response = await doFetch(`${base}/voices`, { method: "GET" });
++      const response = await doFetch(`${base}/voices`, { method: "GET", headers });
 +      if (!response?.ok) return [];
 +      const data = await response.json();
 +      const list = Array.isArray(data) ? data : (data?.voices || []);
@@ -1201,7 +1212,7 @@ index 2d93901..5cdd370 100644
    }
  
    function titleCase(value) {
-@@ -209,7 +253,8 @@
+@@ -209,7 +254,8 @@
      if (tier === "standard") {
        selectEl.setAttribute("aria-label", "Dub voice");
        selectEl.removeAttribute("title");
@@ -1211,7 +1222,7 @@ index 2d93901..5cdd370 100644
        selectEl.value = resolveStandardVoice(settings.standardVoice);
        return;
      }
-@@ -229,6 +274,8 @@
+@@ -229,6 +275,8 @@
      STANDARD_VOICES,
      STANDARD_DEFAULT_VOICE,
      resolveStandardVoice,
