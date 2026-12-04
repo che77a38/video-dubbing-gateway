@@ -82,12 +82,26 @@ Write-Host ""
 if ($Background) {
     $log = "$Root\gateway-native.log"
     $err = "$Root\gateway-native.err.log"
-    $proc = Start-Process -FilePath $Python `
-        -ArgumentList "$Root\gateway\gateway.py" `
-        -WorkingDirectory "$Root\gateway" `
-        -RedirectStandardOutput $log -RedirectStandardError $err `
-        -WindowStyle Hidden -PassThru
-    Write-Host "started pid $($proc.Id); logs: $log" -ForegroundColor Green
+
+    # Detach properly. Start-Process with -RedirectStandardOutput inherits the
+    # parent's handles and the child dies with the parent when this script is
+    # invoked by a scheduled task, so shell out through cmd /c start instead
+    # and let the redirect happen in the child command line.
+    $cmdLine = "cd /d `"$Root\gateway`" && `"$Python`" `"$Root\gateway\gateway.py`" >> `"$log`" 2>> `"$err`""
+    $proc = Start-Process -FilePath "cmd.exe" `
+        -ArgumentList "/c", "start", "/b", "/min", "cmd.exe", "/c", $cmdLine `
+        -WorkingDirectory "$Root\gateway" -WindowStyle Hidden -PassThru
+    Write-Host "started (launcher pid $($proc.Id)); logs: $log" -ForegroundColor Green
+
+    # Give the server a moment so a start-up failure is visible immediately.
+    Start-Sleep -Seconds 8
+    $probe = & curl.exe -s -o NUL -w "%{http_code}" -m 5 "http://127.0.0.1:$Port/health" 2>$null
+    if ($probe -eq "200") {
+        Write-Host "gateway is answering on http://0.0.0.0:$Port" -ForegroundColor Green
+    } else {
+        Write-Warning "gateway did not answer yet (health=$probe). Check $err"
+        if (Test-Path $err) { Get-Content $err -Tail 15 | Write-Host }
+    }
 } else {
     & $Python "$Root\gateway\gateway.py"
 }
