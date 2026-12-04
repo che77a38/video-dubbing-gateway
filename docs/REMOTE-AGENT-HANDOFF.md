@@ -1,0 +1,190 @@
+# Remote agent handoff — exposing the gateway through Cloudflare Tunnel
+
+This machine runs the Lumeo dubbing gateway. A **second device** on the same
+LAN hosts an agent that publishes the gateway to the public internet through a
+Cloudflare Tunnel.
+
+```
+other device (agent + cloudflared)  ──tunnel──▶  public URL
+                                              │
+                                              ▼
+                              this machine  192.168.31.188:8000
+                              (faster-whisper + IndexTTS-2.5)
+```
+
+---
+
+## 1. What is already running here
+
+| | |
+|---|---|
+| LAN address | `192.168.31.188` |
+| Port | `8000` (bound to `0.0.0.0`, reachable from the LAN) |
+| Health check | `http://192.168.31.188:8000/health` — returns `{"ok":true,...}` |
+| Auth | **Bearer token required** (`REQUIRE_AUTH=1`) |
+| Rate limit | 60 requests/minute per client IP |
+| ASR | faster-whisper `large-v3`, CUDA float16 |
+| TTS | IndexTTS-2.5, bf16, voices: `default`, `zh_female_1`, `zh_pro_1` |
+| Translation | MiniMax `MiniMax-M3.1-Flash` via `api.minimaxi.com` |
+
+Verified end to end from the LAN address on 2026-12-04: health 200, voices 200,
+unauthenticated voices 401, ASR → translate → TTS → ASR round trip preserved the
+content exactly.
+
+The gateway token lives in `D:\project\FORai\video-dubbing-gateway\.env`
+(`GATEWAY_TOKEN=`). **It is not in git** — `.env` is gitignored. To read it:
+
+```powershell
+(Select-String -Path "D:\project\FORai\video-dubbing-gateway\.env" `
+  -Pattern "^GATEWAY_TOKEN=").Line -replace "^GATEWAY_TOKEN=",""
+```
+
+### Deployment notes specific to this host
+
+This box runs the gateway **natively on Windows** (no Docker, no WSL) because
+the bundled Node 26 and the Windows runtime cannot write to `C:\`, which broke
+the container image build and the Hugging Face cache. Three consequences the
+remote agent should know:
+
+- `WHISPER_MODEL` points at a **local snapshot directory**, not a model id.
+  faster-whisper otherwise tries to re-download 2.9 GB on every start and
+  fails on the read-only `C:\Users\...\AppData\Local\Temp`.
+- `TTS_MAX_WAIT_SECONDS=180`. A cold IndexTTS load takes ~45 s, so the
+  default 60 s budget made the first `/audio/speech` call time out.
+- The whisper model lives under
+  `gateway/checkpoints/hf_cache/` (faster-whisper resolves it relative to its
+  own working directory), not under `models/`.
+
+---
+
+## 2. The three endpoints the tunnel must expose
+
+| Path | Method | Purpose |
+|---|---|---|
+| `/v1/audio/transcriptions` | POST | speech → text |
+| `/v1/chat/completions` | POST | translation |
+| `/v1/audio/speech` | POST | text → speech |
+
+Both `/v1/<path>` and `/<path>` work — the gateway accepts either prefix.
+
+`/health` is **not** needed publicly. Block it at the tunnel level.
+
+---
+
+## 3. Cloudflare Tunnel config
+
+Install `cloudflared` on the other device, then:
+
+```bash
+cloudflared tunnel create lumeo-dubbing
+cloudflared tunnel route dns lumeo-dubbing dubbing.example.com
+```
+
+`config.yml`:
+
+```yaml
+tunnel: <TUNNEL_ID>
+credentials-file: /path/to/<TUNNEL_ID>.json
+
+ingress:
+  - hostname: dubbing.example.com
+    path: ^/health$
+    service: http://192.168.31.188:8000
+    originRequest:
+      # health should not be reachable publicly; serve a static 404 instead
+  - hostname: dubbing.example.com
+    service: http://192.168.31.188:8000
+  - service: http_status:404
+```
+
+Remove the `/health` rule if the tunnel cannot match paths; the gateway's own
+`/health` is public by design (it exposes no secrets, only a config summary).
+
+**The tunnel must point at `192.168.31.188:8000`**, not `localhost` — the
+tunnel runs on a different machine.
+
+### Cloudflare Access (recommended)
+
+Put the hostname behind Cloudflare Access (Zero Trust → Applications → Add →
+Self-hosted). Email one-time-code is enough. The gateway token stays on as a
+second layer.
+
+---
+
+## 4. Firewall on this machine
+
+Windows blocks inbound by default. A rule for TCP 8000 must exist on **this**
+machine:
+
+```powershell
+# elevated PowerShell on the gateway host
+powershell -ExecutionPolicy Bypass -File scripts\open-firewall.ps1
+```
+
+If that rule is missing, the tunnel will connect but every request will hang
+or time out.
+
+---
+
+## 5. Verifying from the other device
+
+```bash
+# 1. LAN reachable at all?
+curl -s http://192.168.31.188:8000/health
+
+# 2. auth works?
+curl -s -H "Authorization: Bearer $GATEWAY_TOKEN" \
+     http://192.168.31.188:8000/v1/voices
+
+# 3. through the tunnel?
+curl -s -H "Authorization: Bearer $GATEWAY_TOKEN" \
+     https://dubbing.example.com/v1/voices
+
+# 4. full round trip (synthesize a line of speech)
+curl -s -X POST https://dubbing.example.com/v1/audio/speech \
+  -H "Authorization: Bearer $GATEWAY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"input":"隧道测试。","voice_id":"default"}' -o test.mp3
+```
+
+---
+
+## 6. Security notes for the public endpoint
+
+- **Never disable `REQUIRE_AUTH`.** The gateway burns your GPU on every call.
+- `ALLOWED_IPS` does **not** work behind a tunnel — the source address is
+  Cloudflare's, not the client's. The token is the real control.
+- `RATE_LIMIT_RPM=60` stays on. A dubbing session uses roughly 3 requests per
+  5-second chunk, so 60/min is comfortable and stops runaway loops.
+- Watch for abuse here:
+
+  ```powershell
+  Get-Content D:\project\FORai\video-dubbing-gateway\gateway-native.err.log -Tail 50 |
+      Select-String "rejected|Invalid gateway"
+  ```
+
+  Rejected requests log the source IP and path, never the token.
+- If the tunnel leaks, rotate the token:
+
+  ```powershell
+  # regenerate, write to .env, restart the gateway
+  $b = New-Object byte[] 32
+  [System.Security.Cryptography.RandomNumberGenerator]::Fill($b)
+  $t = ($b | ForEach-Object { $_.ToString("x2") }) -join ""
+  # update GATEWAY_TOKEN= in .env, then:
+  powershell -ExecutionPolicy Bypass -File scripts\run-native.ps1 -Background
+  ```
+
+---
+
+## 7. Where things live
+
+| Path | What |
+|---|---|
+| `D:\project\FORai\video-dubbing-gateway\.env` | token, MiniMax key, all config |
+| `D:\project\FORai\video-dubbing-gateway\models\index-tts-2.5\` | IndexTTS-2.5 checkpoint (10.2 GB) |
+| `D:\project\FORai\video-dubbing-gateway\models\voices\` | voice reference clips |
+| `D:\project\FORai\video-dubbing-gateway\models\hf\` | whisper model cache |
+| `D:\project\FORai\video-dubbing-gateway\cache\tts\` | TTS cache (mp3) |
+| `D:\project\FORai\video-dubbing-gateway\gateway-native.err.log` | gateway log |
+| `D:\project\FORai\IndexTTS\` | IndexTTS source + the venv the gateway runs in |
