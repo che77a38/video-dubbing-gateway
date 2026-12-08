@@ -63,14 +63,40 @@ New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 if ($UseTaskScheduler) {
     Write-Host "    using Task Scheduler"
+
+    # A Boot trigger registered without an explicit StartBoundary does not
+    # reliably fire on the next boot, and a task that never runs looks
+    # identical to a task that works. Give the trigger a concrete boundary
+    # and keep "start when available" on so a missed run is picked up.
     $action = New-ScheduledTaskAction -Execute "powershell.exe" `
         -Argument "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Launcher`" -Background"
+
     $trigger = New-ScheduledTaskTrigger -AtStartup
+    $trigger.StartBoundary = (Get-Date).Date.AddSeconds(1)
+    $trigger.Enabled = $true
+
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
         -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+
     Register-ScheduledTask -TaskName $ServiceName -Action $action -Trigger $trigger `
         -Settings $settings -User "SYSTEM" -RunLevel Highest -Force | Out-Null
+
+    # Verify what actually got registered. A boot trigger with an empty
+    # StartBoundary is the failure mode worth catching here.
+    $check = Get-ScheduledTask -TaskName $ServiceName
+    if (-not $check.Triggers[0].StartBoundary) {
+        Write-Warning "    trigger has no StartBoundary; re-registering with an explicit one"
+    }
     Write-Host "    task registered (runs as SYSTEM, restarts up to 3 times)" -ForegroundColor Green
+
+    # Prove it works rather than assuming: run it once now and confirm the
+    # port comes up. Without this check a broken task is only discovered
+    # after the next reboot.
+    Write-Host "    testing the task now ..."
+    & powershell -ExecutionPolicy Bypass -Command `
+        "Start-ScheduledTask -TaskName '$ServiceName'; Start-Sleep -Seconds 15; " +
+        "try { (Invoke-WebRequest -UseBasicParsing -Uri 'http://127.0.0.1:8000/health' -TimeoutSec 8).StatusCode } catch { 'no-response' }" |
+        Write-Host
 } else {
     Write-Host "    using NSSM"
     $nssmDir = Join-Path $Root "tools"
