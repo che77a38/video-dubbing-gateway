@@ -27,9 +27,17 @@ other device (agent + cloudflared)  ──tunnel──▶  public URL
 | TTS | IndexTTS-2.5, bf16, voices: `default`, `zh_female_1`, `zh_pro_1` |
 | Translation | MiniMax `MiniMax-M3.1-Flash` via `api.minimaxi.com` |
 
-Verified end to end from the LAN address on 2026-12-04: health 200, voices 200,
+Verified end to end from the LAN address on 2026-12-08: health 200, voices 200,
 unauthenticated voices 401, ASR → translate → TTS → ASR round trip preserved the
 content exactly.
+
+### Current state of the three endpoints
+
+| Endpoint | Status | Notes |
+|---|---|---|
+| `/v1/audio/speech` | working | Fully local (IndexTTS-2.5 on the local GPU). Returns a real MP3: 22050 Hz, mono, 128 kb/s, `Content-Type: audio/mpeg`. |
+| `/v1/audio/transcriptions` | working | Fully local (faster-whisper large-v3 on the local GPU). |
+| `/v1/chat/completions` | degraded | The MiniMax account hit its Token Plan quota and now answers `429` with error code 2056 ("已达到 Token Plan 用量上限"). This is a provider-side quota, not a gateway fault — the request reaches MiniMax and comes back rejected. TTS and ASR are unaffected because they never leave the machine. Top up the MiniMax plan or point `TRANSLATE_BASE_URL` at another provider to restore it. |
 
 The gateway token lives in `D:\project\FORai\video-dubbing-gateway\.env`
 (`GATEWAY_TOKEN=`). **It is not in git** — `.env` is gitignored. To read it:
