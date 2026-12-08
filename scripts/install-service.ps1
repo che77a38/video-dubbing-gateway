@@ -72,7 +72,8 @@ if ($UseTaskScheduler) {
         -Argument "-ExecutionPolicy Bypass -WindowStyle Hidden -File `"$Launcher`" -Background"
 
     $trigger = New-ScheduledTaskTrigger -AtStartup
-    $trigger.StartBoundary = (Get-Date).Date.AddSeconds(1)
+    # The task XML requires an ISO 8601 boundary, not a locale-formatted date.
+    $trigger.StartBoundary = (Get-Date).Date.AddSeconds(1).ToString("yyyy-MM-ddTHH:mm:ss")
     $trigger.Enabled = $true
 
     $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
