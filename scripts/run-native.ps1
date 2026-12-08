@@ -74,6 +74,33 @@ if (Test-Path $torchLib) {
     Write-Host "cuda libs: $torchLib" -ForegroundColor DarkGray
 }
 
+# The gateway converts the TTS output to MP3 with ffmpeg. ffmpeg is installed
+# per-user through WinGet, so it is not on the PATH of a process running as
+# SYSTEM. Without it the gateway silently returns WAV while still claiming
+# "audio/mpeg", which breaks clients that pick the decoder from the header.
+# Search the usual per-user install locations and add whichever exists.
+# NOTE: do not name this loop variable $root - PowerShell variables are
+# case-insensitive, so it would overwrite the $Root path used above.
+$ffmpegSearchRoots = @(
+    "$env:LOCALAPPDATA\Microsoft\WinGet\Packages"
+    "$env:ProgramFiles"
+    "${env:ProgramFiles(x86)}"
+)
+$ffmpegDir = $null
+foreach ($searchRoot in $ffmpegSearchRoots) {
+    if (-not $searchRoot -or -not (Test-Path $searchRoot)) { continue }
+    $hit = Get-ChildItem $searchRoot -Recurse -Filter "ffmpeg.exe" -ErrorAction SilentlyContinue |
+           Where-Object { $_.DirectoryName -match "ffmpeg" } |
+           Select-Object -First 1
+    if ($hit) { $ffmpegDir = $hit.DirectoryName; break }
+}
+if ($ffmpegDir) {
+    if ($env:PATH -notlike "*$ffmpegDir*") { $env:PATH = "$ffmpegDir;$env:PATH" }
+    Write-Host "ffmpeg:   $ffmpegDir" -ForegroundColor DarkGray
+} else {
+    Write-Warning "ffmpeg not found - the gateway will serve WAV while declaring audio/mpeg"
+}
+
 Write-Host "gateway:  http://0.0.0.0:$Port" -ForegroundColor Cyan
 Write-Host "token:    configured" -ForegroundColor DarkGray
 Write-Host "voices:   $Root\models\voices" -ForegroundColor DarkGray
@@ -87,10 +114,17 @@ if ($Background) {
     # parent's handles and the child dies with the parent when this script is
     # invoked by a scheduled task, so shell out through cmd /c start instead
     # and let the redirect happen in the child command line.
-    $cmdLine = "cd /d `"$Root\gateway`" && `"$Python`" `"$Root\gateway\gateway.py`" >> `"$log`" 2>> `"$err`""
+    #
+    # cmd /c start re-initialises the environment, so PATH edits made above
+    # do not reliably reach the child. Pass the PATH explicitly instead.
+    $childPath = $env:PATH
+    $cmdLine = "cd /d `"$Root\gateway`" && set `"PATH=$childPath`" && `"$Python`" `"$Root\gateway\gateway.py`" >> `"$log`" 2>> `"$err`""
+    # No -WorkingDirectory: cmd.exe resolves it against the current drive in
+    # a way that raises DirectoryNotFoundException here. The cd /d above
+    # already puts the child in the right place.
     $proc = Start-Process -FilePath "cmd.exe" `
         -ArgumentList "/c", "start", "/b", "/min", "cmd.exe", "/c", $cmdLine `
-        -WorkingDirectory "$Root\gateway" -WindowStyle Hidden -PassThru
+        -WindowStyle Hidden -PassThru
     Write-Host "started (launcher pid $($proc.Id)); logs: $log" -ForegroundColor Green
 
     # Give the server a moment so a start-up failure is visible immediately.

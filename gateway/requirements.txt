@@ -3,3 +3,6 @@ uvicorn[standard]>=0.30
 python-multipart>=0.0.9
 httpx>=0.27
 faster-whisper>=1.0.3
+# Pure-Python MP3 encoder; keeps /audio/speech serving real MP3
+# even when ffmpeg is not on the service account's PATH.
+lameenc>=1.7

@@ -404,22 +404,81 @@ def prune_cache() -> None:
 
 
 def wav_to_mp3(wav_bytes: bytes) -> bytes:
-    """Convert a WAV payload to MP3. Falls back to WAV when ffmpeg is absent."""
-    if not shutil.which("ffmpeg"):
-        LOG.warning("ffmpeg not found; returning WAV instead of MP3")
-        return wav_bytes
-    with tempfile.TemporaryDirectory() as tmp:
-        wav_path = Path(tmp) / "in.wav"
-        mp3_path = Path(tmp) / "out.mp3"
-        wav_path.write_bytes(wav_bytes)
-        proc = subprocess.run(
-            ["ffmpeg", "-y", "-i", str(wav_path), "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_path)],
-            capture_output=True,
-        )
-        if proc.returncode != 0 or not mp3_path.exists():
-            LOG.warning("ffmpeg failed (%s); returning WAV", proc.stderr.decode(errors="ignore")[-300:])
-            return wav_bytes
-        return mp3_path.read_bytes()
+    """Convert a WAV payload to MP3.
+
+    Two encoders are tried, in order:
+
+    1. The ffmpeg binary, when it is on PATH.
+    2. The pure-Python ``lameenc`` binding, which needs no external binary.
+
+    ffmpeg is frequently installed per-user (WinGet, homebrew, apt), so it is
+    not on the PATH of a service running as SYSTEM. Falling through to
+    lameenc keeps the endpoint serving real MP3 instead of silently
+    returning WAV under an "audio/mpeg" header.
+    """
+    if shutil.which("ffmpeg"):
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_path = Path(tmp) / "in.wav"
+            mp3_path = Path(tmp) / "out.mp3"
+            wav_path.write_bytes(wav_bytes)
+            proc = subprocess.run(
+                ["ffmpeg", "-y", "-i", str(wav_path), "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_path)],
+                capture_output=True,
+            )
+            if proc.returncode == 0 and mp3_path.exists():
+                return mp3_path.read_bytes()
+            LOG.warning("ffmpeg failed (%s); trying lameenc", proc.stderr.decode(errors="ignore")[-300:])
+
+    encoded = wav_to_mp3_lame(wav_bytes)
+    if encoded is not None:
+        return encoded
+
+    LOG.warning("no MP3 encoder available; returning WAV")
+    return wav_bytes
+
+
+def wav_to_mp3_lame(wav_bytes: bytes) -> Optional[bytes]:
+    """Encode a WAV payload to MP3 with the pure-Python lameenc binding."""
+    try:
+        import io
+        import wave
+
+        import lameenc
+    except Exception:  # noqa: BLE001 - the encoder is optional
+        return None
+
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as handle:
+            channels = handle.getnchannels()
+            sample_rate = handle.getframerate()
+            sample_width = handle.getsampwidth()
+            frames = handle.readframes(handle.getnframes())
+        if sample_width != 2:
+            LOG.warning("expected 16-bit PCM, got %d bytes per sample", sample_width)
+            return None
+
+        encoder = lameenc.Encoder()
+        encoder.set_bit_rate(128)
+        encoder.set_in_sample_rate(sample_rate)
+        encoder.set_channels(channels)
+        encoder.set_quality(2)
+        # lameenc wants the raw PCM bytes, not a typed array.
+        return bytes(encoder.encode(frames))
+    except Exception as exc:  # noqa: BLE001 - the encoder is optional
+        LOG.warning("lameenc failed (%s); falling back to WAV", exc)
+        return None
+
+
+def audio_media_type(audio: bytes) -> str:
+    """Return the content type that matches the actual payload.
+
+    The MP3 encoder is best-effort: without ffmpeg the gateway still serves
+    the raw WAV. Declaring "audio/mpeg" for a WAV payload makes clients pick
+    the wrong decoder, so sniff the container instead of assuming.
+    """
+    if audio[:4] == b"RIFF" and audio[8:12] == b"WAVE":
+        return "audio/wav"
+    return "audio/mpeg"
 
 
 async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
@@ -516,7 +575,8 @@ async def speech(request: Request) -> Response:
     cached = TTS_CACHE_DIR / f"{key}.mp3"
     if cached.exists():
         LOG.info("tts cache hit %s", key[:12])
-        return Response(cached.read_bytes(), media_type="audio/mpeg")
+        payload_bytes = cached.read_bytes()
+        return Response(payload_bytes, media_type=audio_media_type(payload_bytes))
 
     try:
         wav_bytes = await asyncio.wait_for(
@@ -534,7 +594,7 @@ async def speech(request: Request) -> Response:
     audio = await asyncio.to_thread(wav_to_mp3, wav_bytes)
     cached.write_bytes(audio)
     prune_cache()
-    return Response(audio, media_type="audio/mpeg")
+    return Response(audio, media_type=audio_media_type(audio))
 
 
 # --------------------------------------------------------------------------
