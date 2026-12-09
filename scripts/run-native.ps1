@@ -50,6 +50,7 @@ Get-Content "$Root\.env" -Encoding UTF8 | ForEach-Object {
 [Environment]::SetEnvironmentVariable("INDEXTTS_DIR", $IndexTTSDir, "Process")
 [Environment]::SetEnvironmentVariable("INDEXTTS_CHECKPOINTS", "$Root\models\index-tts-2.5", "Process")
 [Environment]::SetEnvironmentVariable("VOICES_DIR", "$Root\models\voices", "Process")
+[Environment]::SetEnvironmentVariable("EMOTIONS_DIR", "$Root\models\emotions", "Process")
 [Environment]::SetEnvironmentVariable("CACHE_DIR", "$Root\cache", "Process")
 [Environment]::SetEnvironmentVariable("HOST", "0.0.0.0", "Process")
 [Environment]::SetEnvironmentVariable("PORT", "$Port", "Process")
@@ -101,9 +102,18 @@ if ($ffmpegDir) {
     Write-Warning "ffmpeg not found - the gateway will serve WAV while declaring audio/mpeg"
 }
 
+$voiceCount = 0
+if (Test-Path "$Root\models\voices") {
+    $voiceCount = (Get-ChildItem "$Root\models\voices\*.wav" -ErrorAction SilentlyContinue).Count
+}
+
 Write-Host "gateway:  http://0.0.0.0:$Port" -ForegroundColor Cyan
 Write-Host "token:    configured" -ForegroundColor DarkGray
-Write-Host "voices:   $Root\models\voices" -ForegroundColor DarkGray
+Write-Host "voices:   $Root\models\voices ($voiceCount clip(s))" -ForegroundColor DarkGray
+Write-Host "emotions: $Root\models\emotions" -ForegroundColor DarkGray
+if ($voiceCount -eq 0) {
+    Write-Warning "no voice clips - the dub will 404. Run: bash scripts/fetch-voices.sh"
+}
 Write-Host ""
 
 if ($Background) {

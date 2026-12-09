@@ -1,0 +1,17 @@
+{
+  "extensionName": {
+    "message": "Lumeo — YouTube 双语字幕与 AI 配音"
+  },
+  "extensionDescription": {
+    "message": "为 YouTube 提供双语字幕与实时 AI 配音：免费字幕翻译、标准配音（约 5 秒延迟）、实时配音（<1 秒）。"
+  },
+  "extensionShortName": {
+    "message": "Lumeo 字幕配音"
+  },
+  "actionTitle": {
+    "message": "Lumeo — 设置与字幕"
+  },
+  "commandToggleDescription": {
+    "message": "在 YouTube 播放器中开关 Lumeo"
+  }
+}

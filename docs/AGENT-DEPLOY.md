@@ -77,6 +77,23 @@ bash scripts/setup.sh
 2. **一段参考录音** —— 10–30 秒、干净、单人说话（不要背景音乐）。
    放到 `models/voices/default.wav`。IndexTTS 从这段音频克隆音色，**这一步决定配音自不自然**。
 
+   > 不想自己录也行：`bash scripts/fetch-voices.sh` 会拉来官方的参考片段
+   > （中文 11 个 + 英/日/西/阿 16 个）。参考片段的**语言决定配音的口音**，
+   > 想配英文就用英文片段。
+
+## 音色
+
+```bash
+bash scripts/fetch-voices.sh          # 下载官方参考片段
+bash scripts/fetch-voices.sh --list   # 看看有什么
+```
+
+文件落在 `models/voices/`，**文件名就是 voice id**，网关启动时会自动列出来，
+插件里的音色下拉框读的就是这个列表。`zh_female_1` 会显示成「中文女声」，
+不符合 `zh_xxx` / `en_xxx` 这种约定的 id 就显示它自己的名字。
+
+情绪片段单独放 `models/emotions/`，音色不变、只换语气。
+
 ## 关键检查点
 
 按顺序验证，任何一步失败都不要往下走：

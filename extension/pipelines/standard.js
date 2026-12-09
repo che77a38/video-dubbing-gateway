@@ -1,0 +1,1098 @@
+(() => {
+  "use strict";
+
+  if (window.LumeoStandardPipeline?.__loaded) return;
+
+  const DEFAULT_CHUNK_MS = 5000;
+  // Kyma serves exact model ids only; the Gemini model chosen for direct
+  // Gemini translation is not a Kyma id.
+  const KYMA_TRANSLATE_MODEL = "gemini-3.5-flash-lite";
+  // Self-hosted gateway defaults. The gateway rewrites the model id on the
+  // way to the provider, so any placeholder works here.
+  const DEFAULT_GATEWAY_BASE = "http://127.0.0.1:8000/v1";
+  const DEFAULT_GATEWAY_TRANSLATE_MODEL = "gemini-3.5-flash-lite";
+  const DEFAULT_GATEWAY_SPEECH_MODEL = "minimax-speech-turbo";
+  const DEFAULT_GATEWAY_STT_MODEL = "whisper-v3-turbo";
+  const MIN_CHUNK_BYTES = 2000;
+  const RECORDER_MIMES = Object.freeze([
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/ogg;codecs=opus",
+    "audio/mp4",
+  ]);
+
+  function pickRecorderMime(audioUtils = window.LumeoAudioUtils) {
+    return audioUtils?.pickRecorderMime?.(RECORDER_MIMES) || "";
+  }
+
+  function shouldProcessChunk(sessionRef, activeSession, pageToken, blob) {
+    if (sessionRef !== activeSession) return false;
+    if (sessionRef?.token !== pageToken) return false;
+    return Number(blob?.size || 0) >= MIN_CHUNK_BYTES;
+  }
+
+  const MAX_READY_CHUNKS = 3;
+  const MAX_WAIT_MS = 2200;
+  const DRAIN_TICK_MS = 250;
+  // Playback is anchored to the source video clock, not to a free-running
+  // queue. These caps keep a late line intelligible while still letting it
+  // catch up instead of drifting one chunk further behind every time.
+  const MAX_FIT_RATE = 1.1;
+  const MAX_CATCHUP_RATE = 1.6;
+  // A chunk can only start after STT + translation + TTS finish, which is
+  // normally a couple of seconds after its recorded slot. Allow more than one
+  // full chunk of lateness before treating it as a backlog spike and dropping
+  // it; otherwise a normal processing delay would mute the whole dub.
+  const LATE_GRACE_SECONDS = 5.5;
+
+  // --------------------------------------------------------------------------
+  // Buffered mode
+  // --------------------------------------------------------------------------
+  //
+  // The gateway needs STT (~2s) + translate (~3s) + TTS (~3s) before a chunk
+  // can speak, so a 5s chunk is always several seconds late by the time its
+  // audio lands. Anchoring the dub to the video clock therefore throws every
+  // chunk away as "expired" and the user hears nothing at all.
+  //
+  // Buffered mode inverts the relationship: the dub is the master clock and
+  // the *picture* is held back. The video is paused while the pipeline fills a
+  // buffer, then it is played back in step with the dub, so a line always
+  // lands on the frame it belongs to. The price is a startup pause and a
+  // constant offset between the wall clock and the video clock.
+  //
+  // Buffer depth is expressed in chunks: 3 chunks of 5s absorbs the ~11s
+  // round trip with room to spare.
+  const BUFFER_TARGET_CHUNKS = 3;
+  // How far the dub may run ahead of the picture before the picture is
+  // released. Measured in seconds of video time.
+  const BUFFER_LEAD_SECONDS = 1.0;
+  // The picture never runs faster than this to catch up, so the viewer does
+  // not see a lurch.
+  const MAX_VIDEO_CATCHUP_RATE = 1.05;
+  // Below this many buffered chunks the picture stays paused.
+  const MIN_BUFFER_CHUNKS = 2;
+
+  function clearDrainTimer(state) {
+    if (!state?.drainTimer) return;
+    try { clearTimeout(state.drainTimer); } catch {}
+    state.drainTimer = null;
+  }
+
+  // --------------------------------------------------------------------------
+  // Buffered playback controller
+  // --------------------------------------------------------------------------
+  //
+  // The controller owns three pieces of state:
+  //
+  //   buffered    how many chunks have finished processing and are waiting
+  //   dubClock    seconds of video time the dub has already spoken
+  //   released    whether the picture has been let go yet
+  //
+  // It makes one decision on every tick: should the picture move, and if so
+  // at what rate? The rule is simple — the picture may only advance while the
+  // dub stays ahead of it, and it must never advance faster than the dub is
+  // being consumed, or the two drift apart again.
+
+  // Buffered mode is opt-in per session and can be turned off by the user
+  // (or by a setting) at any time. When it is off the pipeline behaves exactly
+  // as before: the dub follows the picture and late chunks are dropped.
+  function isBufferedMode(sessionRef, context = {}) {
+    const settings = context.getSettings?.() || {};
+    if (settings.bufferedPlayback === false) return false;
+    if (sessionRef?.bufferedMode === false) return false;
+    return true;
+  }
+
+  function getBufferState(sessionRef) {
+    if (!sessionRef.bufferState) {
+      sessionRef.bufferState = {
+        buffered: 0,
+        dubClock: 0,
+        released: false,
+        timer: null,
+        targetChunks: BUFFER_TARGET_CHUNKS,
+      };
+    }
+    return sessionRef.bufferState;
+  }
+
+  function resetBufferState(sessionRef) {
+    const state = sessionRef?.bufferState;
+    if (state?.timer) {
+      try { clearTimeout(state.timer); } catch {}
+    }
+    if (sessionRef) sessionRef.bufferState = null;
+  }
+
+  // The dub speaks one chunk at a time, back to back. `dubClock` is the video
+  // time the dub has reached; it only advances when a chunk actually starts
+  // speaking.
+  function noteDubSpoken(sessionRef, meta) {
+    const state = getBufferState(sessionRef);
+    const endMs = Number(meta?.sourceEndMs);
+    if (Number.isFinite(endMs)) {
+      state.dubClock = Math.max(state.dubClock, endMs / 1000);
+    }
+    state.buffered = Math.max(0, state.buffered - 1);
+  }
+
+  // The picture is released when the dub is at least BUFFER_LEAD_SECONDS
+  // ahead of it. The lead is measured against the picture's own clock, so it
+  // is computed where the video is known.
+  function updateBufferLead(sessionRef, context = {}) {
+    const state = getBufferState(sessionRef);
+    const video = typeof context.getVideo === "function" ? context.getVideo() : null;
+    const videoTime = Number(video?.currentTime);
+    const lead = Number.isFinite(videoTime) ? state.dubClock - videoTime : state.dubClock;
+    state.leadReady = lead >= BUFFER_LEAD_SECONDS;
+    return state.leadReady;
+  }
+
+  function noteDubBuffered(sessionRef) {
+    const state = getBufferState(sessionRef);
+    state.buffered += 1;
+  }
+
+  // Decide whether the picture may run, and how fast.
+  function computeBufferDecision(sessionRef, context = {}) {
+    const state = getBufferState(sessionRef);
+    const video = typeof context.getVideo === "function" ? context.getVideo() : null;
+    const videoTime = Number(video?.currentTime);
+    const hasClock = Number.isFinite(videoTime);
+    const videoRate = Math.max(0.25, Number(video?.playbackRate) || 1);
+
+    if (!state.released) {
+      // The picture is still held back: release it once the buffer is deep
+      // enough, or once the dub has run far enough ahead to justify moving.
+      const lead = hasClock ? state.dubClock - videoTime : state.dubClock;
+      state.leadReady = lead >= BUFFER_LEAD_SECONDS;
+      return {
+        released: false,
+        rate: 0,
+        videoTime: hasClock ? videoTime : 0,
+        dubClock: state.dubClock,
+        buffered: state.buffered,
+        leadReady: state.leadReady,
+      };
+    }
+
+    if (!hasClock) {
+      return { released: true, rate: videoRate, videoTime: 0, dubClock: state.dubClock, buffered: state.buffered };
+    }
+
+    // The picture may only run while the dub is ahead of it by at least
+    // BUFFER_LEAD_SECONDS. Otherwise it would outrun the dub and the line
+    // would land on the wrong frame.
+    const lead = state.dubClock - videoTime;
+    if (lead <= BUFFER_LEAD_SECONDS) {
+      return { released: true, rate: 0, videoTime, dubClock: state.dubClock, buffered: state.buffered };
+    }
+
+    // The picture runs slightly slower than real time so the dub keeps its
+    // lead and the buffer never drains. It never runs faster than real time:
+    // a picture that overtakes the dub would put the line on the wrong frame.
+    const rate = lead > BUFFER_LEAD_SECONDS * 3 ? 1 : 0.97;
+    return { released: true, rate, videoTime, dubClock: state.dubClock, buffered: state.buffered };
+  }
+
+  // Apply the decision to the video element.
+  function applyBufferDecision(sessionRef, context = {}, decision = null) {
+    const video = typeof context.getVideo === "function" ? context.getVideo() : null;
+    if (!video) return;
+    const d = decision || computeBufferDecision(sessionRef, context);
+    try {
+      if (!d.released) {
+        if (!video.paused) video.pause();
+        video.playbackRate = 1;
+        return;
+      }
+      if (d.rate <= 0) {
+        // Hold the picture still without pausing it: the browser keeps the
+        // frame, and resuming later does not lose the buffered audio.
+        video.playbackRate = 0.03;
+      } else {
+        video.playbackRate = d.rate;
+        if (video.paused) video.play().catch(() => {});
+      }
+    } catch {}
+  }
+
+  function scheduleBufferTick(sessionRef, context = {}) {
+    const state = getBufferState(sessionRef);
+    if (state.timer) return;
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      if (sessionRef !== context.getActiveSession?.() || sessionRef.stopFlag) return;
+      if (sessionRef.bufferState !== state) return;
+      const decision = computeBufferDecision(sessionRef, context);
+      applyBufferDecision(sessionRef, context, decision);
+      scheduleBufferTick(sessionRef, context);
+    }, DRAIN_TICK_MS);
+  }
+
+  function getDubState(sessionRef, startIndex, startMs) {
+    if (!sessionRef.dubState) {
+      const fallback = Number.isFinite(Number(startIndex)) ? Number(startIndex) : 0;
+      const anchor = Number(startMs);
+      sessionRef.dubState = {
+        nextIndex: fallback,
+        // Anchor the first wait window to where the chunk actually started.
+        // Without this, the first post-seek chunk looks stale and is skipped.
+        lastEndMs: Number.isFinite(anchor) && anchor >= 0 ? anchor : 0,
+        ready: new Map(),
+        skipped: 0,
+        dropped: 0,
+        drainTimer: null,
+      };
+    }
+    return sessionRef.dubState;
+  }
+
+  function scheduleDrain(sessionRef, context) {
+    const state = sessionRef.dubState;
+    if (!state || state.drainTimer) return;
+    state.drainTimer = setTimeout(() => {
+      state.drainTimer = null;
+      if (sessionRef !== context.getActiveSession?.() || sessionRef.stopFlag) return;
+      if (sessionRef.dubState !== state) return;
+      drainOrderedDub(sessionRef, context);
+    }, DRAIN_TICK_MS);
+  }
+
+  function enqueueOrderedDub(sessionRef, meta, audioBuffer, context) {
+    const state = getDubState(
+      sessionRef,
+      sessionRef.dubStartIndex ?? meta.index,
+      meta.sourceStartMs,
+    );
+    if (meta.index < state.nextIndex) {
+      state.dropped += 1;
+      return;
+    }
+    if (state.ready.has(meta.index)) {
+      state.dropped += 1;
+      return;
+    }
+    state.ready.set(meta.index, { meta, audioBuffer, context });
+    if (isBufferedMode(sessionRef, context)) {
+      noteDubBuffered(sessionRef);
+      scheduleBufferTick(sessionRef, context);
+    }
+    if (state.ready.size > MAX_READY_CHUNKS) {
+      const keys = [...state.ready.keys()].sort((a, b) => a - b);
+      while (keys.length > MAX_READY_CHUNKS) {
+        const dropIndex = keys.pop();
+        if (dropIndex === state.nextIndex) break;
+        state.ready.delete(dropIndex);
+        state.skipped += 1;
+      }
+    }
+    drainOrderedDub(sessionRef, context);
+  }
+
+  function drainOrderedDub(sessionRef, context) {
+    const state = sessionRef.dubState;
+    if (!state) return;
+    const bufferedMode = isBufferedMode(sessionRef, context);
+    let progress = true;
+    while (progress) {
+      progress = false;
+      while (!state.ready.has(state.nextIndex)) {
+        if (bufferedMode) {
+          // In buffered mode the picture is held back, so a missing chunk is
+          // never "too late": the video has not moved past it. Keep the
+          // timer alive and wait for the chunk to arrive.
+          scheduleDrain(sessionRef, context);
+          scheduleBufferTick(sessionRef, context);
+          return;
+        }
+        // Wait a bounded time for the missing chunk; after that the video has
+        // moved past its slot, so skip it instead of blocking later audio.
+        const videoNowMs = Math.max(0, (Number(context.getVideo?.()?.currentTime) || 0) * 1000);
+        const waitUntil = (state.lastEndMs || 0) + MAX_WAIT_MS;
+        if (videoNowMs > waitUntil) {
+          state.nextIndex += 1;
+          state.skipped += 1;
+          progress = true;
+          continue;
+        }
+        // A later chunk is already buffered: keep a timer alive so the gap is
+        // skipped even when no further chunk arrives to trigger drain again.
+        if (state.ready.size > 0) {
+          scheduleDrain(sessionRef, context);
+        } else {
+          clearDrainTimer(state);
+        }
+        return;
+      }
+      const item = state.ready.get(state.nextIndex);
+      state.ready.delete(state.nextIndex);
+      state.nextIndex += 1;
+      state.lastEndMs = Number(item.meta.sourceEndMs) || state.lastEndMs;
+      playDubItem(sessionRef, item.audioBuffer, item.context || context, item.meta);
+      progress = true;
+    }
+  }
+
+  function resetDubState(sessionRef, startIndex) {
+    const state = sessionRef?.dubState;
+    clearDrainTimer(state);
+    clearDubTextTimers(sessionRef);
+    resetBufferState(sessionRef);
+    if (!sessionRef) return;
+    sessionRef.dubState = null;
+    sessionRef.lastScheduledDubItem = null;
+    if (Number.isFinite(Number(startIndex))) {
+      sessionRef.dubStartIndex = Number(startIndex);
+    }
+  }
+
+  function runChunkLoop(sessionRef, options = {}) {
+    const {
+      getActiveSession = () => null,
+      isVideoPaused = () => false,
+      MediaRecorder: Recorder = window.MediaRecorder,
+      BlobCtor = Blob,
+      setTimeout: setTimer = setTimeout,
+      processChunk = () => Promise.resolve(),
+      chunkMs = DEFAULT_CHUNK_MS,
+      retryPausedMs = 400,
+      retryErrorMs = 1000,
+      getVideoTime = () => 0,
+      // Wall clock used to stamp chunk slots. The video clock cannot be used
+      // for this in buffered mode: the picture is held back while the dub
+      // catches up, so video.currentTime no longer tracks the recording.
+      now = () => Date.now(),
+    } = options;
+
+    const cycle = () => {
+      if (sessionRef !== getActiveSession() || sessionRef.stopFlag) return;
+      if (isVideoPaused()) {
+        setTimer(cycle, retryPausedMs);
+        return;
+      }
+
+      let recorder;
+      try {
+        recorder = new Recorder(sessionRef.stream, { mimeType: sessionRef.recorderMime });
+      } catch {
+        try {
+          recorder = new Recorder(sessionRef.stream);
+        } catch {
+          setTimer(cycle, retryErrorMs);
+          return;
+        }
+      }
+
+      const chunkGeneration = Number(sessionRef.chunkGeneration) || 0;
+      sessionRef.activeRecorder = recorder;
+      const parts = [];
+      recorder.addEventListener("dataavailable", (event) => {
+        if (event.data && event.data.size > 0) parts.push(event.data);
+      });
+      recorder.addEventListener("stop", () => {
+        wallNow = now();
+        if (sessionRef !== getActiveSession() || sessionRef.stopFlag) return;
+        // A seek bumps chunkGeneration and stops the in-flight recorder so a
+        // chunk that straddles the seek boundary is discarded instead of being
+        // transcribed and played at the wrong timestamp.
+        if ((Number(sessionRef.chunkGeneration) || 0) !== chunkGeneration) {
+          cycle();
+          return;
+        }
+        if (parts.length) {
+          const blob = new BlobCtor(parts, { type: sessionRef.recorderMime });
+          const index = Number(sessionRef.nextChunkIndex) || 0;
+          sessionRef.nextChunkIndex = index + 1;
+          // The slot is measured on the wall clock, from the moment the
+          // recording started, so a held-back picture cannot shift it.
+          const sourceEndMs = Math.max(
+            sourceStartMs + chunkMs,
+            (sessionRef.slotOriginMs || 0) + (wallNow - sessionRef.slotOriginWallMs),
+          );
+          blob.__lumeoChunk = {
+            index,
+            sourceStartMs,
+            sourceEndMs,
+          };
+          processChunk(sessionRef, blob).catch(() => {});
+        }
+        cycle();
+      });
+
+      let sourceStartMs = 0;
+      let wallNow = 0;
+      try {
+        // Capture the slot start before recording begins. Reading the video
+        // clock after the 5s stop put every chunk one chunk-length late.
+        //
+        // The slot timeline is the *recording* timeline, which advances with
+        // the wall clock. The picture may be held back (buffered mode), so
+        // video.currentTime is not a reliable source for these stamps.
+        const videoMs = Math.max(0, Math.round((Number(getVideoTime()) || 0) * 1000));
+        if (sessionRef.slotOriginMs == null) {
+          sessionRef.slotOriginMs = videoMs;
+          sessionRef.slotOriginWallMs = now();
+        }
+        wallNow = now();
+        sourceStartMs = videoMs + (wallNow - sessionRef.slotOriginWallMs);
+        recorder.start();
+      } catch {
+        setTimer(cycle, retryErrorMs);
+        return;
+      }
+
+      setTimer(() => {
+        try {
+          if (recorder.state !== "inactive") recorder.stop();
+        } catch {}
+      }, chunkMs);
+    };
+
+    cycle();
+  }
+
+  async function processChunk(sessionRef, blob, context = {}) {
+    const activeSession = context.getActiveSession?.();
+    const pageToken = context.getPageToken?.();
+    if (!shouldProcessChunk(sessionRef, activeSession, pageToken, blob)) return;
+
+    const settings = context.getSettings?.() || {};
+    const kymaKey = sessionRef.kymaKey;
+    const language = settings.targetLanguage || "en";
+    const languageName = context.langNameByCode?.[language] || language;
+    const voiceId = window.LumeoVoicePicker?.resolveStandardVoice?.(settings.standardVoice)
+      || context.standardDefaultVoice || "English_magnetic_voiced_man";
+    const kymaBase = context.kymaBase || DEFAULT_GATEWAY_BASE;
+    const translateModel = context.translateModel || DEFAULT_GATEWAY_TRANSLATE_MODEL;
+    const speechModel = context.speechModel || DEFAULT_GATEWAY_SPEECH_MODEL;
+    const sttModel = context.sttModel || DEFAULT_GATEWAY_STT_MODEL;
+    const audioUtils = context.audioUtils || window.LumeoAudioUtils;
+    const fetchFn = context.fetch || fetch;
+    const FormDataCtor = context.FormData || FormData;
+    const parseKymaError = context.parseKymaError || ((status, body) => ({ status, user: body || "处理管线出错" }));
+    const chunkMeta = blob?.__lumeoChunk || { index: 0, sourceStartMs: 0, sourceEndMs: DEFAULT_CHUNK_MS };
+    const generation = Number(sessionRef.dubGeneration) || 0;
+    const isCurrent = () => sessionRef === context.getActiveSession?.()
+      && sessionRef.token === context.getPageToken?.()
+      && (Number(sessionRef.dubGeneration) || 0) === generation;
+
+    let wavBlob;
+    try {
+      wavBlob = await audioUtils.webmBlobToWav(blob, sessionRef.audioCtx);
+    } catch {
+      return;
+    }
+    if (!isCurrent()) return;
+
+    const formData = new FormDataCtor();
+    formData.append("file", wavBlob, "chunk.wav");
+    formData.append("model", sttModel);
+    formData.append("response_format", "json");
+
+    let transcriptionResponse;
+    try {
+      transcriptionResponse = await fetchFn(`${kymaBase}/audio/transcriptions`, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + kymaKey },
+        body: formData,
+        signal: sessionRef.abortController.signal,
+      });
+    } catch {
+      return;
+    }
+    if (!isCurrent()) return;
+    if (!transcriptionResponse.ok) {
+      const body = await transcriptionResponse.text().catch(() => "");
+      context.onError?.(parseKymaError(transcriptionResponse.status, body));
+      return;
+    }
+
+    const transcription = await transcriptionResponse.json().catch(() => ({}));
+    const sourceText = String(transcription.text || "").trim();
+    if (!sourceText || sourceText.length < 2) return;
+
+    const glossary = String(settings.translationContext || "").trim();
+    const priorLines = Array.isArray(sessionRef.contextLines)
+      ? sessionRef.contextLines.slice(-4)
+      : [];
+    const systemPrompt = [
+      `You are a live dubbing translator. Translate the user's sentence into ${languageName}. Output ONLY the translation. No quotes, no commentary, no explanation, no labels. Preserve names, brand names, and technical terms verbatim.`,
+      glossary ? `Glossary / user context: ${glossary}` : "",
+      priorLines.length
+        ? `Previous transcript (context only, do not translate it):\n${priorLines.join("\n")}`
+        : "",
+    ].filter(Boolean).join("\n");
+
+    let translationResponse;
+    try {
+      translationResponse = await fetchFn(`${kymaBase}/chat/completions`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + kymaKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: translateModel,
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: sourceText },
+          ],
+          temperature: 0.2,
+        }),
+        signal: sessionRef.abortController.signal,
+      });
+    } catch {
+      return;
+    }
+    if (!isCurrent()) return;
+    if (!translationResponse.ok) {
+      const body = await translationResponse.text().catch(() => "");
+      context.onError?.(parseKymaError(translationResponse.status, body));
+      return;
+    }
+
+    const translation = await translationResponse.json().catch(() => ({}));
+    const targetText = String(translation?.choices?.[0]?.message?.content || "").trim();
+    if (!targetText) return;
+
+    if (!Array.isArray(sessionRef.contextLines)) sessionRef.contextLines = [];
+    sessionRef.contextLines.push(sourceText);
+    if (sessionRef.contextLines.length > 8) {
+      sessionRef.contextLines.splice(0, sessionRef.contextLines.length - 8);
+    }
+
+    // The gateway can stream the synthesis, so the first audio arrives while
+    // the rest is still being computed. The player does not need that yet --
+    // it needs the whole line to know how long it is -- but asking for it
+    // keeps the gateway warm and lets a future player start sooner.
+    const speechBody = {
+      model: speechModel,
+      input: targetText,
+      voice_id: voiceId,
+      response_format: "mp3",
+    };
+    // Only a manual speed reaches the gateway. In "auto" mode the speed is
+    // decided per line when it is played, and baking it into the synthesis
+    // would throw the cache away for every line.
+    const voiceSettings = context.getSettings?.() || {};
+    const manualSpeed = voiceSettings.ttsSpeedMode === "manual"
+      ? Number(voiceSettings.ttsSpeed)
+      : Number(voiceSettings.ttsRate);
+    if (Number.isFinite(manualSpeed) && manualSpeed > 0) {
+      speechBody.speed = Math.min(2, Math.max(0.5, manualSpeed));
+    }
+    if (context.getSettings?.()?.gatewayStreaming === true) {
+      speechBody.stream = true;
+    }
+
+    let speechResponse;
+    try {
+      speechResponse = await fetchFn(`${kymaBase}/audio/speech`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + kymaKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(speechBody),
+        signal: sessionRef.abortController.signal,
+      });
+    } catch {
+      return;
+    }
+    if (!isCurrent()) return;
+    if (!speechResponse.ok) {
+      const body = await speechResponse.text().catch(() => "");
+      context.onError?.(parseKymaError(speechResponse.status, body));
+      return;
+    }
+
+    // Read the body chunk by chunk when the gateway streams. The bytes are
+    // collected as they arrive rather than in one lump, so the request is
+    // already half-done while the gateway is still synthesising.
+    let arrayBuffer;
+    try {
+      const reader = speechResponse.body?.getReader?.();
+      if (reader) {
+        const chunks = [];
+        let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value?.byteLength) {
+            chunks.push(value);
+            total += value.byteLength;
+          }
+        }
+        const merged = new Uint8Array(total);
+        let offset = 0;
+        for (const chunk of chunks) {
+          merged.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        arrayBuffer = merged.buffer;
+      } else {
+        arrayBuffer = await speechResponse.arrayBuffer();
+      }
+    } catch {
+      return;
+    }
+    if (!isCurrent()) return;
+
+    let audioBuffer;
+    try {
+      audioBuffer = await sessionRef.audioCtx.decodeAudioData(arrayBuffer);
+    } catch {
+      return;
+    }
+    if (!isCurrent()) return;
+
+    enqueueOrderedDub(sessionRef, { ...chunkMeta, sourceText, targetText }, audioBuffer, context);
+    context.onChunkDone?.();
+  }
+
+  function clearDubTextTimers(sessionRef) {
+    if (!sessionRef?.dubTextTimers) return;
+    for (const timer of sessionRef.dubTextTimers) {
+      try { clearTimeout(timer); } catch {}
+    }
+    sessionRef.dubTextTimers = null;
+  }
+
+  function stopDubPlayback(sessionRef) {
+    clearDubTextTimers(sessionRef);
+    if (sessionRef?.activeSources) {
+      for (const source of sessionRef.activeSources) {
+        try { source.stop(); } catch {}
+      }
+      sessionRef.activeSources.clear();
+    }
+    if (sessionRef) {
+      sessionRef.lastScheduledDubItem = null;
+      sessionRef.nextPlayAt = 0;
+      sessionRef.duckUntil = 0;
+    }
+  }
+
+  // Translate a chunk's source slot into AudioContext time. `startAt` is when
+  // playback should begin, `rate` is the speed needed to fit the slot, and
+  // `expired` means the video already moved past this chunk entirely.
+  function computeDubTiming(meta = {}, audioDuration = 0, context = {}, audioNow = 0) {
+    const slotStart = Math.max(0, (Number(meta.sourceStartMs) || 0) / 1000);
+    const slotEnd = Math.max(slotStart + 0.25, (Number(meta.sourceEndMs) || 0) / 1000);
+    const duration = Math.max(0, Number(audioDuration) || 0);
+    const video = typeof context.getVideo === "function" ? context.getVideo() : null;
+    const rawTime = Number(video?.currentTime);
+    if (!Number.isFinite(rawTime)) {
+      return { anchored: false, slotStart, slotEnd, duration };
+    }
+    const videoRate = Math.max(0.25, Number(video?.playbackRate) || 1);
+    const lateness = Math.max(0, rawTime - slotStart);
+    const expired = rawTime > slotEnd + LATE_GRACE_SECONDS;
+    const slotSeconds = Math.max(0.25, (slotEnd - slotStart) / videoRate);
+    const remaining = Math.max(0, (slotEnd - rawTime) / videoRate);
+    const wait = Math.max(0, (slotStart - rawTime) / videoRate);
+    const startAt = audioNow + 0.05 + (expired ? 0 : wait);
+    let rate = 1;
+    if (duration > slotSeconds) {
+      rate = Math.min(MAX_FIT_RATE, duration / slotSeconds);
+    }
+    if (!expired && lateness > 0 && remaining > 0.15 && duration > remaining) {
+      rate = Math.max(rate, Math.min(MAX_CATCHUP_RATE, duration / remaining));
+    }
+    return {
+      anchored: true,
+      slotStart,
+      slotEnd,
+      duration,
+      lateness,
+      expired,
+      startAt,
+      rate,
+      endAt: startAt + duration / Math.max(0.5, rate),
+    };
+  }
+
+  // Play one chunk in buffered mode.
+  //
+  // The chunk speaks as soon as it is ready, back to back with the previous
+  // one, and its slot length tells the controller how far the dub has moved
+  // along the video timeline. The picture is then released to follow.
+  function playBufferedDubItem(sessionRef, audioBuffer, context = {}, meta = {}) {
+    const audioCtx = sessionRef.audioCtx;
+    const now = audioCtx.currentTime;
+    const duration = Math.max(0, Number(audioBuffer.duration) || 0);
+
+    // Speak right after the previous line instead of stacking on top of it.
+    const previous = sessionRef.lastScheduledDubItem;
+    let startAt = Math.max(now + 0.05, Number(sessionRef.nextPlayAt) || 0);
+    if (previous?.source && Number.isFinite(previous.endAt) && previous.endAt > startAt) {
+      startAt = previous.endAt;
+    }
+
+    // Fit the line into its slot when it is too long, but never speed it up
+    // beyond legibility: the picture stretches to fit the dub, not the other
+    // way round.
+    const slotSeconds = Math.max(
+      0.25,
+      ((Number(meta.sourceEndMs) || 0) - (Number(meta.sourceStartMs) || 0)) / 1000,
+    );
+    let rate = 1;
+    if (duration > slotSeconds) {
+      rate = Math.min(MAX_FIT_RATE, duration / slotSeconds);
+    }
+
+    const source = audioCtx.createBufferSource();
+    source.buffer = audioBuffer;
+    if (source.playbackRate) source.playbackRate.value = rate;
+    const playedDuration = duration / Math.max(0.5, rate);
+
+    let gain = null;
+    if (typeof audioCtx.createGain === "function") {
+      gain = audioCtx.createGain();
+      gain.gain.value = 1;
+      source.connect(gain);
+      gain.connect(sessionRef.outputGain);
+    } else {
+      source.connect(sessionRef.outputGain);
+    }
+
+    // A line that overran its slot may still be speaking when the next cue
+    // comes due; fade it out so the fresh chunk starts cleanly.
+    if (previous?.source && previous.source !== source && startAt < previous.endAt) {
+      const fadeAt = Math.max(now, startAt - 0.12);
+      try {
+        previous.gain?.gain?.cancelScheduledValues?.(now);
+        previous.gain?.gain?.setValueAtTime?.(1, fadeAt);
+        previous.gain?.gain?.linearRampToValueAtTime?.(0, Math.max(fadeAt + 0.02, startAt));
+      } catch {}
+      try { previous.source.stop(Math.max(now + 0.02, startAt)); } catch {}
+    }
+
+    const item = { source, gain, meta, startAt, endAt: startAt + playedDuration };
+    sessionRef.activeSources = sessionRef.activeSources || new Set();
+    sessionRef.activeSources.add(source);
+    sessionRef.lastScheduledDubItem = item;
+    const onEnded = () => {
+      sessionRef.activeSources?.delete(source);
+      if (sessionRef.lastScheduledDubItem === item) sessionRef.lastScheduledDubItem = null;
+    };
+    if (typeof source.addEventListener === "function") {
+      source.addEventListener("ended", onEnded);
+    } else {
+      source.onended = onEnded;
+    }
+
+    try {
+      source.start(startAt);
+    } catch {
+      sessionRef.activeSources.delete(source);
+      if (sessionRef.lastScheduledDubItem === item) sessionRef.lastScheduledDubItem = null;
+      return false;
+    }
+    sessionRef.nextPlayAt = item.endAt;
+
+    // The picture may only be released once the dub is far enough ahead of it.
+    // Until then the picture stays frozen: a picture that runs before the dub
+    // is ready is exactly the desync this mode exists to remove.
+    const bufferState = getBufferState(sessionRef);
+    if (!bufferState.released) {
+      updateBufferLead(sessionRef, context);
+      // The picture needs enough material *ahead* of it: the chunks already
+      // spoken plus the ones still queued.
+      const ahead = bufferState.dubClock + bufferState.buffered * 5;
+      const deepEnough = ahead >= bufferState.targetChunks * 5;
+      // A silent source never fills the buffer, so release as soon as the
+      // dub has spoken once and the picture has something to stay behind.
+      const spokenOnce = bufferState.dubClock > 0 && bufferState.leadReady;
+      if (deepEnough || spokenOnce) bufferState.released = true;
+    }
+    applyBufferDecision(sessionRef, context);
+
+    showBufferedSubtitle(sessionRef, context, meta, startAt);
+    duckOriginalAudio(sessionRef, context, item, startAt, playedDuration);
+    return true;
+  }
+
+  // Show the translated line when its voice actually starts, exactly like the
+  // picture-anchored path does.
+  function showBufferedSubtitle(sessionRef, context, meta, startAt) {
+    if (!meta?.sourceText && !meta?.targetText) return;
+    const audioCtx = sessionRef.audioCtx;
+    const generation = Number(sessionRef.dubGeneration) || 0;
+    const delay = Math.max(0, (startAt - audioCtx.currentTime) * 1000);
+    let timer = null;
+    const showText = () => {
+      sessionRef.dubTextTimers?.delete(timer);
+      if (sessionRef !== context.getActiveSession?.()) return;
+      if (context.getPageToken && sessionRef.token !== context.getPageToken()) return;
+      if ((Number(sessionRef.dubGeneration) || 0) !== generation) return;
+      try { context.onSourceText?.(meta.sourceText || ""); } catch {}
+      try { context.onTargetText?.(meta.targetText || ""); } catch {}
+    };
+    const scheduleTextCheck = (ms) => {
+      timer = setTimeout(showText, ms);
+      sessionRef.dubTextTimers = sessionRef.dubTextTimers || new Set();
+      sessionRef.dubTextTimers.add(timer);
+    };
+    scheduleTextCheck(delay);
+  }
+
+  // Duck the original track while the dub speaks, then bring it back.
+  function duckOriginalAudio(sessionRef, context, item, startAt, duration) {
+    const video = typeof context.getVideo === "function" ? context.getVideo() : null;
+    if (!video) return;
+    const settings = context.getSettings?.() || {};
+    if (settings.muteOriginal) {
+      video.muted = true;
+      video.volume = 0;
+      return;
+    }
+    const audioCtx = sessionRef.audioCtx;
+    const originalVolume = settings.originalVolume ?? 18;
+    const endAt = startAt + duration;
+    sessionRef.duckUntil = endAt;
+
+    const delayToStart = Math.max(0, (startAt - audioCtx.currentTime) * 1000);
+    const delayToEnd = Math.max(0, (endAt - audioCtx.currentTime) * 1000);
+
+    setTimeout(() => {
+      if (sessionRef === context.getActiveSession?.() && sessionRef.token === context.getPageToken?.()) {
+        const liveSettings = context.getSettings?.() || settings;
+        if (!liveSettings.muteOriginal) {
+          const liveVol = liveSettings.originalVolume ?? originalVolume;
+          video.volume = Math.max(0, Math.min(1, (liveVol * 0.15) / 100));
+        }
+      }
+    }, delayToStart);
+
+    setTimeout(() => {
+      if (sessionRef === context.getActiveSession?.() && sessionRef.token === context.getPageToken?.()) {
+        const liveSettings = context.getSettings?.() || settings;
+        if (!liveSettings.muteOriginal) {
+          if (audioCtx.currentTime >= (sessionRef.duckUntil || 0) - 0.05) {
+            const liveVol = liveSettings.originalVolume ?? originalVolume;
+            video.volume = Math.max(0, Math.min(1, liveVol / 100));
+          }
+        }
+      }
+    }, delayToEnd);
+  }
+
+  function playDubItem(sessionRef, audioBuffer, context = {}, meta = {}) {
+    if (!sessionRef || !audioBuffer || !sessionRef.audioCtx) return false;
+    const audioCtx = sessionRef.audioCtx;
+    const now = audioCtx.currentTime;
+    const bufferedMode = isBufferedMode(sessionRef, context);
+
+    if (bufferedMode) {
+      // The dub is the master clock: it speaks the moment the chunk is ready,
+      // and the picture is held back to match it.
+      noteDubSpoken(sessionRef, meta);
+      const played = playBufferedDubItem(sessionRef, audioBuffer, context, meta);
+      if (played) scheduleBufferTick(sessionRef, context);
+      return played;
+    }
+
+    const timing = computeDubTiming(meta, audioBuffer.duration, context, now);
+
+    if (timing.expired) {
+      sessionRef.dubSkippedLate = (Number(sessionRef.dubSkippedLate) || 0) + 1;
+      try { context.onChunkSkipped?.({ ...meta, reason: "late" }); } catch {}
+      return false;
+    }
+
+    const previous = sessionRef.lastScheduledDubItem;
+    let startAt;
+    let rate;
+    if (timing.anchored) {
+      startAt = timing.startAt;
+      rate = timing.rate;
+      // Late chunks start as soon as they are ready. If the previous chunk is
+      // still speaking, run this one right after it instead of stacking both
+      // at the same instant and cutting the older line off.
+      if (timing.lateness > 0
+        && previous?.source
+        && Number.isFinite(previous.endAt)
+        && previous.endAt > startAt) {
+        startAt = previous.endAt;
+      }
+    } else {
+      // Legacy fallback when no video clock is available (tests, detached
+      // players): keep the old bounded queue behavior.
+      if (sessionRef.nextPlayAt < now) sessionRef.nextPlayAt = 0;
+      if (sessionRef.nextPlayAt - now > 2.0) sessionRef.nextPlayAt = now + 0.05;
+      startAt = Math.max(now + 0.05, sessionRef.nextPlayAt);
+      const chunkSeconds = (Number(meta.sourceEndMs) - Number(meta.sourceStartMs)) / 1000;
+      const targetDuration = (chunkSeconds > 0 ? chunkSeconds : 5.0) / (Number(context.getVideo?.()?.playbackRate) || 1);
+      const speedRatio = (Number(audioBuffer.duration) || 0) / targetDuration;
+      rate = speedRatio > 1.05 ? Math.min(speedRatio, MAX_FIT_RATE) : 1.0;
+    }
+
+    const source = audioCtx.createBufferSource();
+    source.buffer = audioBuffer;
+    if (source.playbackRate) source.playbackRate.value = rate;
+    const duration = (Number(audioBuffer.duration) || 0) / Math.max(0.5, rate);
+
+    let gain = null;
+    if (typeof audioCtx.createGain === "function") {
+      gain = audioCtx.createGain();
+      gain.gain.value = 1;
+      source.connect(gain);
+      gain.connect(sessionRef.outputGain);
+    } else {
+      source.connect(sessionRef.outputGain);
+    }
+
+    // A line that overran its slot may still be playing when the next cue is
+    // due. Fade it out at the boundary so the fresh chunk starts on time
+    // instead of stacking behind it.
+    if (previous?.source && previous.source !== source && startAt < previous.endAt) {
+      const fadeAt = Math.max(now, startAt - 0.12);
+      try {
+        previous.gain?.gain?.cancelScheduledValues?.(now);
+        previous.gain?.gain?.setValueAtTime?.(1, fadeAt);
+        previous.gain?.gain?.linearRampToValueAtTime?.(0, Math.max(fadeAt + 0.02, startAt));
+      } catch {}
+      try { previous.source.stop(Math.max(now + 0.02, startAt)); } catch {}
+    }
+
+    const item = {
+      source,
+      gain,
+      meta,
+      startAt,
+      endAt: startAt + duration,
+    };
+    sessionRef.activeSources = sessionRef.activeSources || new Set();
+    sessionRef.activeSources.add(source);
+    sessionRef.lastScheduledDubItem = item;
+    const onEnded = () => {
+      sessionRef.activeSources?.delete(source);
+      if (sessionRef.lastScheduledDubItem === item) sessionRef.lastScheduledDubItem = null;
+    };
+    if (typeof source.addEventListener === "function") {
+      source.addEventListener("ended", onEnded);
+    } else {
+      source.onended = onEnded;
+    }
+
+    try {
+      source.start(startAt);
+    } catch {
+      sessionRef.activeSources.delete(source);
+      if (sessionRef.lastScheduledDubItem === item) sessionRef.lastScheduledDubItem = null;
+      return false;
+    }
+    sessionRef.nextPlayAt = item.endAt;
+
+    // Show the translated line when its voice actually starts. Showing it at
+    // translation time made the subtitle run ahead of the dub by the whole
+    // TTS latency.
+    if (meta.sourceText || meta.targetText) {
+      if (!timing.anchored) {
+        try { context.onSourceText?.(meta.sourceText || ""); } catch {}
+        try { context.onTargetText?.(meta.targetText || ""); } catch {}
+      } else {
+        const generation = Number(sessionRef.dubGeneration) || 0;
+        const delay = Math.max(0, (startAt - audioCtx.currentTime) * 1000);
+        let timer = null;
+        const scheduleTextCheck = (ms) => {
+          timer = setTimeout(showText, ms);
+          sessionRef.dubTextTimers = sessionRef.dubTextTimers || new Set();
+          sessionRef.dubTextTimers.add(timer);
+        };
+        const showText = () => {
+          sessionRef.dubTextTimers?.delete(timer);
+          if (sessionRef !== context.getActiveSession?.()) return;
+          if (context.getPageToken && sessionRef.token !== context.getPageToken()) return;
+          if ((Number(sessionRef.dubGeneration) || 0) !== generation) return;
+          const remainingMs = (startAt - audioCtx.currentTime) * 1000;
+          if (remainingMs > 25) {
+            scheduleTextCheck(remainingMs);
+            return;
+          }
+          try { context.onSourceText?.(meta.sourceText || ""); } catch {}
+          try { context.onTargetText?.(meta.targetText || ""); } catch {}
+        };
+        scheduleTextCheck(delay);
+      }
+    }
+
+    const video = typeof context.getVideo === "function" ? context.getVideo() : null;
+    if (video) {
+      const settings = context.getSettings?.() || {};
+      if (settings.muteOriginal) {
+        video.muted = true;
+        video.volume = 0;
+      } else {
+        const originalVolume = settings.originalVolume ?? 18;
+        const endAt = startAt + duration;
+        sessionRef.duckUntil = endAt;
+
+        const delayToStart = Math.max(0, (startAt - audioCtx.currentTime) * 1000);
+        const delayToEnd = Math.max(0, (endAt - audioCtx.currentTime) * 1000);
+
+        setTimeout(() => {
+          if (sessionRef === context.getActiveSession?.() && sessionRef.token === context.getPageToken?.()) {
+            const liveSettings = context.getSettings?.() || settings;
+            if (!liveSettings.muteOriginal) {
+              const liveVol = liveSettings.originalVolume ?? originalVolume;
+              video.volume = Math.max(0, Math.min(1, (liveVol * 0.15) / 100));
+            }
+          }
+        }, delayToStart);
+
+        setTimeout(() => {
+          if (sessionRef === context.getActiveSession?.() && sessionRef.token === context.getPageToken?.()) {
+            const liveSettings = context.getSettings?.() || settings;
+            if (!liveSettings.muteOriginal) {
+              if (audioCtx.currentTime >= (sessionRef.duckUntil || 0) - 0.05) {
+                const liveVol = liveSettings.originalVolume ?? originalVolume;
+                video.volume = Math.max(0, Math.min(1, liveVol / 100));
+              }
+            }
+          }
+        }, delayToEnd);
+      }
+    }
+    return true;
+  }
+
+  window.LumeoStandardPipeline = {
+    __loaded: true,
+    DEFAULT_CHUNK_MS,
+    MIN_CHUNK_BYTES,
+    RECORDER_MIMES,
+    pickRecorderMime,
+    shouldProcessChunk,
+    MAX_READY_CHUNKS,
+    MAX_WAIT_MS,
+    DRAIN_TICK_MS,
+    MAX_FIT_RATE,
+    MAX_CATCHUP_RATE,
+    LATE_GRACE_SECONDS,
+    BUFFER_TARGET_CHUNKS,
+    BUFFER_LEAD_SECONDS,
+    MAX_VIDEO_CATCHUP_RATE,
+    MIN_BUFFER_CHUNKS,
+    isBufferedMode,
+    getBufferState,
+    resetBufferState,
+    computeBufferDecision,
+    applyBufferDecision,
+    scheduleBufferTick,
+    noteDubBuffered,
+    noteDubSpoken,
+    computeDubTiming,
+    clearDubTextTimers,
+    stopDubPlayback,
+    runChunkLoop,
+    processChunk,
+    enqueueOrderedDub,
+    drainOrderedDub,
+    resetDubState,
+    playDubItem,
+    playBufferedDubItem,
+  };
+})();

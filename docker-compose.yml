@@ -70,6 +70,9 @@ services:
 
       # --- Voices / cache / misc ---
       VOICES_DIR: /models/voices
+      # Emotional reference clips: one .wav per emotion id (sad, happy, ...).
+      # The timbre always comes from the voice; the delivery comes from here.
+      EMOTIONS_DIR: /models/emotions
       DEFAULT_VOICE: ${DEFAULT_VOICE:-default}
       CACHE_DIR: /cache
       MAX_CACHE_MB: ${MAX_CACHE_MB:-2048}
@@ -89,6 +92,8 @@ services:
       - ./models/index-tts-2.5:/models/index-tts-2.5
       # Voice reference clips: one .wav per voice id.
       - ./models/voices:/models/voices
+      # Emotional reference clips: one .wav per emotion id.
+      - ./models/emotions:/models/emotions
       # Hugging Face cache (whisper model download lands here).
       - ./models/hf:/models/hf
       # TTS cache (mp3), survives container restarts.

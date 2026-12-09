@@ -18,7 +18,8 @@ bash scripts/setup.sh        # 检查工具链、生成 token、下模型、起�
 ```
 
 脚本会打印生成的 `GATEWAY_TOKEN`，把它填进 Mac 上的插件设置。
-另外把一段 10–30 秒的干净人声录音放到 `models/voices/default.wav`（IndexTTS 用它克隆音色）。
+
+音色不用自己准备：`scripts/setup.sh` 会自动拉来官方参考片段（中文 11 个 + 英文/日文/西语/阿语 16 个）。想自己录也行 —— 一段 10–30 秒的干净人声放到 `models/voices/default.wav`（IndexTTS 用它克隆音色）。**参考片段的语言决定配音的口音**，想配英文就用英文片段。
 
 **Mac**
 

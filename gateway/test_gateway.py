@@ -52,19 +52,40 @@ from fastapi.testclient import TestClient  # noqa: E402
 @pytest.fixture(scope="module", autouse=True)
 def _stub_models():
     """Replace the GPU engines with cheap stand-ins."""
-    calls: dict[str, list] = {"asr": [], "tts": []}
+    calls: dict[str, list] = {"asr": [], "tts": [], "tts_options": []}
 
     async def fake_transcribe(self, audio_bytes: bytes) -> str:
         calls["asr"].append(audio_bytes)
         return "Hello from the transcription."
 
-    async def fake_synthesize(self, voice_path: str, text: str) -> bytes:
+    async def fake_synthesize(
+        self,
+        voice_path: str,
+        text: str,
+        emotion_path: str = "",
+        emotion_alpha: float = 1.0,
+        speed: float = 1.0,
+    ) -> bytes:
         calls["tts"].append((voice_path, text))
+        calls["tts_options"].append(
+            {"emotion_path": emotion_path, "emotion_alpha": emotion_alpha, "speed": speed}
+        )
         return _make_wav(b"fake-tts")
 
-    async def fake_stream_synthesize(self, voice_path: str, text: str, queue_size: int = 8):
+    async def fake_stream_synthesize(
+        self,
+        voice_path: str,
+        text: str,
+        queue_size: int = 8,
+        emotion_path: str = "",
+        emotion_alpha: float = 1.0,
+        speed: float = 1.0,
+    ):
         """Yield the waveform in pieces, like the real streaming generator."""
         calls["tts"].append((voice_path, text))
+        calls["tts_options"].append(
+            {"emotion_path": emotion_path, "emotion_alpha": emotion_alpha, "speed": speed}
+        )
         for index in range(4):
             yield [0.1 * (index + 1)] * 512
 
@@ -424,6 +445,107 @@ def test_stream_does_not_drop_chunks_when_the_queue_is_full(client, _stub_models
     assert len(body) == 4 * 512 * 2, f"expected every chunk, got {len(body)} bytes"
 
 
+def test_emotion_reference_reaches_the_engine(client, _stub_models, tmp_path):
+    """An emotion clip is a second reference: the timbre from one, the delivery
+    from the other."""
+    emotions = tmp_path / "emotions"
+    emotions.mkdir()
+    (emotions / "sad.wav").write_bytes(_make_wav(b"emotion"))
+    original = gateway.EMOTIONS_DIR
+    gateway.EMOTIONS_DIR = emotions
+    try:
+        response = client.post(
+            "/audio/speech",
+            json={
+                "input": "带情绪的一句",
+                "voice_id": "zh_female_1",
+                "emotion_id": "sad",
+                "emotion_alpha": 0.8,
+            },
+        )
+        assert response.status_code == 200
+    finally:
+        gateway.EMOTIONS_DIR = original
+    options = _stub_models["tts_options"][-1]
+    assert options["emotion_path"].endswith("sad.wav")
+    assert options["emotion_alpha"] == 0.8
+
+
+def test_unknown_emotion_is_not_an_error(client, _stub_models):
+    """An emotion that does not exist falls back to the voice's own delivery."""
+    response = client.post(
+        "/audio/speech",
+        json={"input": "未知情绪", "voice_id": "zh_female_1", "emotion_id": "nope"},
+    )
+    assert response.status_code == 200
+    assert _stub_models["tts_options"][-1]["emotion_path"] == ""
+
+
+def test_emotion_alpha_is_clamped(client, _stub_models, tmp_path):
+    emotions = tmp_path / "emotions"
+    emotions.mkdir()
+    (emotions / "calm.wav").write_bytes(_make_wav(b"emotion"))
+    original = gateway.EMOTIONS_DIR
+    gateway.EMOTIONS_DIR = emotions
+    try:
+        client.post(
+            "/audio/speech",
+            json={
+                "input": "越界情绪",
+                "voice_id": "zh_female_1",
+                "emotion_id": "calm",
+                "emotion_alpha": 99,
+            },
+        )
+    finally:
+        gateway.EMOTIONS_DIR = original
+    assert _stub_models["tts_options"][-1]["emotion_alpha"] == 1.0
+
+
+def test_voices_endpoint_lists_emotions_and_formats(client, _stub_models, tmp_path):
+    emotions = tmp_path / "emotions"
+    emotions.mkdir()
+    (emotions / "sad.wav").write_bytes(_make_wav(b"emotion"))
+    original = gateway.EMOTIONS_DIR
+    gateway.EMOTIONS_DIR = emotions
+    try:
+        body = client.get("/v1/voices").json()
+    finally:
+        gateway.EMOTIONS_DIR = original
+    assert body["emotions"] == ["sad"]
+    assert "mp3" in body["formats"]
+    assert "wav" in body["formats"]
+
+
+def test_voice_label_names_the_language_and_gender():
+    # The reference clip decides the accent of the dub, so the picker has to
+    # say out loud what a voice id sounds like.
+    assert gateway.voice_label("zh_female_1") == "中文女声"
+    assert gateway.voice_label("en_male_2") == "英文男声"
+    assert gateway.voice_label("ja_female_3") == "日文女声"
+    assert gateway.voice_label("es_female_1") == "西语女声"
+    assert gateway.voice_label("ar_male_2") == "阿语男声"
+    # An id that does not follow the convention keeps its own name.
+    assert gateway.voice_label("marin") == "marin"
+
+
+def test_voices_endpoint_returns_ids_and_names(client, _stub_models):
+    body = client.get("/v1/voices").json()
+    entries = {v["id"]: v["name"] for v in body["voices"]}
+    assert "zh_female_1" in entries
+    assert entries["zh_female_1"] == "中文女声"
+
+
+def test_speech_reaches_the_engine_at_the_requested_speed(client, _stub_models):
+    """A speed other than 1 is passed to the model, not only applied to the
+    waveform afterwards, so the model itself speaks faster."""
+    client.post(
+        "/audio/speech",
+        json={"input": "语速", "voice_id": "zh_female_1", "speed": 1.5},
+    )
+    assert _stub_models["tts_options"][-1]["speed"] == 1.5
+
+
 def test_strip_id3_removes_the_tag():
     payload = b"ID3\x04\x00\x00\x00\x00\x00\x0b" + b"\x00" * 11 + b"AUDIO"
     assert gateway._strip_id3(payload) == b"AUDIO"
@@ -453,13 +575,13 @@ def test_health_reports_configuration(client):
     assert body["ok"] is True
     assert body["whisper"]["model"]
     assert body["translate"]["key_present"] is True
-    assert "zh_female_1" in body["voices"]
+    assert "zh_female_1" in [v["id"] for v in body["voices"]]
 
 
 def test_voices_endpoint(client):
     response = client.get("/v1/voices")
     assert response.status_code == 200
-    assert "zh_female_1" in response.json()["voices"]
+    assert "zh_female_1" in [v["id"] for v in response.json()["voices"]]
 
 
 # --------------------------------------------------------------------------
@@ -497,7 +619,7 @@ def test_request_with_wrong_token_is_rejected(client, secured_gateway):
 def test_request_with_correct_token_is_accepted(client, secured_gateway):
     response = client.get("/v1/voices", headers={"Authorization": "Bearer s3cret-token"})
     assert response.status_code == 200
-    assert "zh_female_1" in response.json()["voices"]
+    assert "zh_female_1" in [v["id"] for v in response.json()["voices"]]
 
 
 def test_bearer_scheme_is_case_insensitive(client, secured_gateway):

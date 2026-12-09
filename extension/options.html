@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lumeo 设置 — AI 字幕与配音</title>
+  <link rel="icon" type="image/png" href="icons/icon-32.png" />
+  <link rel="stylesheet" href="options.css" />
+</head>
+<body>
+  <div class="app-layout">
+    <!-- Sidebar Navigation -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <img src="icons/icon-48.png" class="brand-logo-img" alt="Lumeo 标志" />
+        <div>
+          <h1 class="brand-name">Lumeo</h1>
+          <span class="brand-sub">设置与 API 密钥</span>
+        </div>
+      </div>
+
+      <nav class="nav-tabs" role="tablist">
+        <button class="nav-tab is-active" data-tab="providers" role="tab" aria-selected="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+          </svg>
+          <span>API 密钥与服务商</span>
+        </button>
+        <button class="nav-tab" data-tab="subtitles" role="tab" aria-selected="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 6h16v12H4z"/>
+            <path d="M7 10h4M7 14h7"/>
+          </svg>
+          <span>字幕样式</span>
+        </button>
+        <button class="nav-tab" data-tab="audio" role="tab" aria-selected="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+          <span>音频与语音</span>
+        </button>
+        <button class="nav-tab" data-tab="cache" role="tab" aria-selected="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polyline points="21 8 21 21 3 21 3 8"/>
+            <rect x="1" y="3" width="22" height="5"/>
+            <line x1="10" y1="12" x2="14" y2="12"/>
+          </svg>
+          <span>数据与存储</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <span class="version-tag" id="versionTag">Lumeo</span>
+        <a href="https://github.com/ThanhNguyxnOrg/lumeo" target="_blank" rel="noopener" class="github-link">GitHub</a>
+      </div>
+    </aside>
+
+    <!-- Main Content Panels -->
+    <main class="content-area">
+      <header class="content-header">
+        <h2 id="sectionTitle">API 密钥与 AI 服务商</h2>
+        <p id="sectionDesc" class="section-desc">管理你的 AI 服务密钥。所有密钥都安全地保存在本地浏览器中。</p>
+      </header>
+
+      <!-- Panel: API Keys & Providers -->
+      <section class="panel-section is-active" id="panel-providers">
+        <div class="card">
+          <div class="card-header">
+            <h3>配音模式</h3>
+            <span class="badge badge-free">随时可切换</span>
+          </div>
+          <div class="form-group">
+            <label for="tier">当前模式：</label>
+            <select id="tier" class="form-select">
+              <option value="caption">免费字幕 — 仅翻译字幕，可选浏览器语音朗读</option>
+              <option value="standard">标准配音 — 通过你的网关完整配音，约 5 秒延迟</option>
+              <option value="realtime">实时配音 — 最低延迟配音，小于 1 秒延迟</option>
+            </select>
+            <p class="custom-tts-desc" style="margin-top: 4px;">免费字幕模式无需任何 API 密钥。标准配音使用你自建网关的音色；若在会话运行中切换模式，需要先停止再重新开始。</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>翻译服务商</h3>
+            <span class="badge badge-free">免费默认</span>
+          </div>
+          <div class="form-group">
+            <label for="translateProvider">主要翻译引擎：</label>
+            <select id="translateProvider" class="form-select">
+              <option value="google-free">Google 翻译（免费，无需 API 密钥）</option>
+              <option value="gemini">Google Gemini（需要 API 密钥，懂上下文）</option>
+              <option value="openai">OpenAI GPT-4o-mini（需要 API 密钥，准确度高）</option>
+              <option value="groq">Groq Llama（需要 API 密钥，速度极快）</option>
+              <option value="custom-gateway">自定义 AI 网关（OpenAI 兼容：OpenRouter、DeepSeek、Ollama、代理）</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="translationContext">翻译上下文 / 术语表（可选）：</label>
+            <textarea id="translationContext" class="form-input" rows="2" placeholder="需要保持一致的人名、术语或语气说明（例如：Kyma、Lumeo、产品名）"></textarea>
+            <p class="custom-tts-desc" style="margin-top: 4px;">供 AI 翻译服务商和标准配音使用，确保各段落之间的术语保持一致。</p>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>默认目标语言</h3>
+            <span class="badge badge-free">30+ 种语言</span>
+          </div>
+          <div class="form-group">
+            <label for="targetLanguage">翻译与配音的默认目标语言：</label>
+            <select id="targetLanguage" class="form-select">
+              <optgroup label="热门推荐">
+                <option value="vi">越南语 (Tiếng Việt)</option>
+                <option value="en">英语 (English)</option>
+                <option value="ja">日语 (日本語)</option>
+                <option value="ko">韩语 (한국어)</option>
+                <option value="zh-CN">简体中文 (简体中文)</option>
+                <option value="zh-TW">繁体中文 (繁體中文)</option>
+                <option value="es">西班牙语 (Español)</option>
+                <option value="fr">法语 (Français)</option>
+                <option value="de">德语 (Deutsch)</option>
+                <option value="pt">葡萄牙语 (Português)</option>
+                <option value="ru">俄语 (Русский)</option>
+              </optgroup>
+              <optgroup label="全部支持语言">
+                <option value="ar">阿拉伯语 (العربية)</option>
+                <option value="bn">孟加拉语 (বাংলা)</option>
+                <option value="cs">捷克语 (Čeština)</option>
+                <option value="da">丹麦语 (Dansk)</option>
+                <option value="nl">荷兰语 (Nederlands)</option>
+                <option value="fi">芬兰语 (Suomi)</option>
+                <option value="el">希腊语 (Ελληνικά)</option>
+                <option value="he">希伯来语 (עברית)</option>
+                <option value="hi">印地语 (हिन्दी)</option>
+                <option value="hu">匈牙利语 (Magyar)</option>
+                <option value="id">印尼语 (Bahasa Indonesia)</option>
+                <option value="it">意大利语 (Italiano)</option>
+                <option value="ms">马来语 (Bahasa Melayu)</option>
+                <option value="no">挪威语 (Norsk)</option>
+                <option value="pl">波兰语 (Polski)</option>
+                <option value="ro">罗马尼亚语 (Română)</option>
+                <option value="sv">瑞典语 (Svenska)</option>
+                <option value="th">泰语 (ไทย)</option>
+                <option value="tr">土耳其语 (Türkçe)</option>
+                <option value="uk">乌克兰语 (Українська)</option>
+                <option value="ur">乌尔都语 (اردو)</option>
+              </optgroup>
+            </select>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>密钥库</h3>
+            <span class="badge badge-secure">仅本地存储</span>
+          </div>
+
+          <div class="key-field">
+            <div class="key-label-row">
+              <label for="customProxyApiKey">自定义 AI 网关（OpenAI 兼容 / OpenRouter / 本地 LLM）</label>
+              <span class="badge badge-neutral">厂商无关</span>
+            </div>
+            <div class="custom-gateway-grid">
+              <div class="key-sub-options">
+                <label for="customProxyBaseUrl">接口地址（OpenAI 兼容端点：OpenRouter、DeepSeek、Ollama、LM Studio、vLLM）：</label>
+                <input type="text" id="customProxyBaseUrl" class="form-input mono" placeholder="https://openrouter.ai/api/v1、https://api.deepseek.com/v1 或代理地址" />
+              </div>
+              <div class="key-sub-options">
+                <label for="customProxyModelId">模型 ID：</label>
+                <input type="text" id="customProxyModelId" class="form-input mono" placeholder="deepseek-chat, google/gemini-2.5-flash, llama3:8b, mistral..." />
+              </div>
+            </div>
+            <div class="key-input-wrap">
+              <input type="password" id="customProxyApiKey" class="form-input mono" placeholder="API 密钥 / 令牌..." autocomplete="off" />
+              <button type="button" class="btn-eye" data-target="customProxyApiKey" title="显示 / 隐藏">👁</button>
+              <button type="button" class="btn-test" data-test="custom-gateway">测试</button>
+            </div>
+          </div>
+
+          <div class="key-field">
+            <div class="key-label-row">
+              <label for="customTtsApiKey">自定义语音网关（ElevenLabs / 兼容语音接口）</label>
+              <span class="badge badge-neutral">厂商无关</span>
+            </div>
+            <div class="key-sub-options" style="margin-bottom: 8px;">
+              <label for="customTtsPreset">服务商预设（下方字段仍可编辑）：</label>
+              <select id="customTtsPreset" class="form-select">
+                <option value="custom">自定义端点（任意 OpenAI 兼容 / ElevenLabs 地址）</option>
+                <option value="elevenlabs">ElevenLabs — 有免费额度；Flash 模型</option>
+                <option value="openai">OpenAI TTS — 需付费密钥；tts-1</option>
+                <option value="kyma">Kyma MiniMax — 需付费；与标准配音共用 Kyma 密钥</option>
+                <option value="local">本地 Kokoro / Piper — 免费，无需密钥（http://localhost）</option>
+              </select>
+            </div>
+            <div class="custom-gateway-grid">
+              <div class="key-sub-options">
+                <label for="customTtsBaseUrl">接口地址（必填，例如 ElevenLabs、本地 Kokoro/Piper 或自定义端点）：</label>
+                <input type="text" id="customTtsBaseUrl" class="form-input mono" placeholder="https://api.elevenlabs.io/v1 或自定义地址" />
+              </div>
+              <div class="key-sub-options">
+                <label for="customTtsModelId">语音模型 ID（可选，任意文本）：</label>
+                <input type="text" id="customTtsModelId" class="form-input mono" placeholder="eleven_turbo_v2_5、eleven_flash_v2_5、tts-1 或自定义模型..." />
+              </div>
+            </div>
+            <div class="custom-gateway-grid" style="margin-top: 8px;">
+              <div class="key-sub-options" style="width: 100%;">
+                <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; margin-bottom: 4px;">
+                  <label for="customTtsVoiceId" style="margin-bottom: 0;">音色 ID：</label>
+                  <button type="button" class="btn-fetch-voices" id="btnFetchCustomTtsVoices" style="background: rgba(249, 115, 22, 0.15); border: 1px solid rgba(249, 115, 22, 0.4); color: #f97316; font-size: 11px; font-weight: 600; padding: 3px 10px; border-radius: 6px; cursor: pointer; transition: all 0.15s ease;">📋 获取音色</button>
+                </div>
+                <input type="text" id="customTtsVoiceId" class="form-input mono" placeholder="音色 ID（例如 21m00Tcm4TlvDq8ikWAM、自定义 ID，或从下方列表选择）" />
+                <select id="customTtsVoiceSelect" class="form-select select-compact" style="display: none; margin-top: 6px;">
+                  <option value="">-- 从获取到的 ElevenLabs 音色中选择 --</option>
+                </select>
+              </div>
+            </div>
+            <div class="key-input-wrap" style="margin-top: 8px;">
+              <input type="password" id="customTtsApiKey" class="form-input mono" placeholder="API 密钥 / 令牌（xi-api-key 或 Bearer）..." autocomplete="off" />
+              <button type="button" class="btn-eye" data-target="customTtsApiKey" title="显示 / 隐藏">👁</button>
+              <button type="button" class="btn-test" id="btnTestCustomTts" data-test="custom-tts">🔊 测试语音</button>
+            </div>
+          </div>
+
+          <div class="key-field">
+            <div class="key-label-row">
+              <label>语音节奏</label>
+              <span class="badge badge-neutral">推荐自动</span>
+            </div>
+            <div class="custom-gateway-grid">
+              <div class="key-sub-options">
+                <label for="ttsSpeedMode">速度模式：</label>
+                <select id="ttsSpeedMode" class="form-select">
+                  <option value="auto">自动（逐句播完，仅在落后时加速）</option>
+                  <option value="manual">手动（固定速度，绝不超过）</option>
+                </select>
+              </div>
+              <div class="key-sub-options" id="ttsSpeedWrap" style="display: none;">
+                <label for="ttsSpeed">手动速度：<span id="ttsSpeedVal">1.0x</span></label>
+                <input type="range" id="ttsSpeed" class="form-range" min="0.75" max="2" step="0.05" value="1" />
+              </div>
+            </div>
+            <p class="custom-tts-desc" style="margin-top: 6px;">自动模式会让语音紧跟字幕；手动模式固定语速，若视频进度超前，则跳过已过期的句子而不是逐渐失步。</p>
+          </div>
+
+          <div class="key-field">
+            <div class="key-label-row">
+              <label for="geminiKey">Google Gemini API 密钥</label>
+              <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" class="get-key-link">获取免费密钥 ↗</a>
+            </div>
+            <div class="key-input-wrap">
+              <input type="password" id="geminiKey" class="form-input mono" placeholder="AIzaSy..." autocomplete="off" />
+              <button type="button" class="btn-eye" data-target="geminiKey" title="显示 / 隐藏">👁</button>
+              <button type="button" class="btn-test" data-test="gemini">测试</button>
+            </div>
+            <div class="key-sub-options">
+              <label for="geminiModel">模型：</label>
+              <select id="geminiModel" class="form-select select-compact">
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（推荐，快速轻量）</option>
+                <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite（仅限已有 Gemini 2.5 用户）</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="key-field">
+            <div class="key-label-row">
+              <label for="openaiKey">OpenAI API 密钥</label>
+              <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener" class="get-key-link">获取 OpenAI 密钥 ↗</a>
+            </div>
+            <div class="key-input-wrap">
+              <input type="password" id="openaiKey" class="form-input mono" placeholder="sk-proj-..." autocomplete="off" />
+              <button type="button" class="btn-eye" data-target="openaiKey" title="显示 / 隐藏">👁</button>
+              <button type="button" class="btn-test" data-test="openai">测试</button>
+            </div>
+            <div class="key-sub-options">
+              <label for="openaiModel">模型：</label>
+              <select id="openaiModel" class="form-select select-compact">
+                <option value="gpt-4o-mini">gpt-4o-mini（快速，性价比高）</option>
+                <option value="gpt-4o">gpt-4o（推理质量最高）</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="key-field">
+            <div class="key-label-row">
+              <label for="groqApiKey">Groq API 密钥（Whisper 语音识别 / Llama）</label>
+              <a href="https://console.groq.com/keys" target="_blank" rel="noopener" class="get-key-link">获取 Groq 密钥 ↗</a>
+            </div>
+            <div class="key-input-wrap">
+              <input type="password" id="groqApiKey" class="form-input mono" placeholder="gsk_..." autocomplete="off" />
+              <button type="button" class="btn-eye" data-target="groqApiKey" title="显示 / 隐藏">👁</button>
+              <button type="button" class="btn-test" data-test="groq">测试</button>
+            </div>
+          </div>
+
+          <div class="key-field">
+            <div class="key-label-row">
+              <label for="sonioxApiKey">Soniox API 密钥（视频没有字幕时用于实时语音识别）</label>
+              <a href="https://console.soniox.com" target="_blank" rel="noopener" class="get-key-link">获取 Soniox 密钥 ↗</a>
+            </div>
+            <div class="key-input-wrap">
+              <input type="password" id="sonioxApiKey" class="form-input mono" placeholder="Soniox API 密钥..." autocomplete="off" />
+              <button type="button" class="btn-eye" data-target="sonioxApiKey" title="显示 / 隐藏">👁</button>
+            </div>
+          </div>
+
+          <div class="key-field">
+            <div class="key-label-row">
+              <label for="kymaKey">Kyma API 密钥（AI 实时配音）</label>
+              <a href="https://kymaapi.com" target="_blank" rel="noopener" class="get-key-link">Kyma 控制台 ↗</a>
+            </div>
+            <div class="key-input-wrap">
+              <input type="password" id="kymaKey" class="form-input mono" placeholder="kyma-..." autocomplete="off" />
+              <button type="button" class="btn-eye" data-target="kymaKey" title="显示 / 隐藏">👁</button>
+            </div>
+          </div>
+
+          <div class="key-field">
+            <div class="key-label-row">
+              <label for="gatewayBaseUrl">自建网关地址（本地 Whisper + IndexTTS + 你自己的 LLM）</label>
+              <span class="get-key-link" style="cursor:default;">运行在 GPU 机器上的 Docker 网关</span>
+            </div>
+            <div class="key-input-wrap">
+              <input type="text" id="gatewayBaseUrl" class="form-input mono" placeholder="http://192.168.1.20:8000/v1" autocomplete="off" />
+              <button type="button" class="btn-test" data-test="gateway">测试</button>
+            </div>
+            <div class="key-sub-options">
+              <label for="gatewayToken">令牌：</label>
+              <input type="password" id="gatewayToken" class="form-input mono" placeholder="网关不要求时留空即可" autocomplete="off" />
+            </div>
+            <p class="form-hint">
+              填写后，标准配音档将使用你自己的网关而非 Kyma：
+              本地 faster-whisper 负责语音识别，你自己的 LLM 负责翻译，
+              本地 IndexTTS-2.5 负责配音合成。网关会自行改写模型 ID，
+              因此下面的默认值仅为占位符。
+            </p>
+            <div class="key-sub-options">
+              <label for="gatewayTranslateModel">翻译模型：</label>
+              <input type="text" id="gatewayTranslateModel" class="form-input mono" placeholder="gemini-3.5-flash-lite" autocomplete="off" />
+            </div>
+            <div class="key-sub-options">
+              <label for="gatewaySpeechModel">语音模型：</label>
+              <input type="text" id="gatewaySpeechModel" class="form-input mono" placeholder="minimax-speech-turbo" autocomplete="off" />
+            </div>
+            <div class="key-sub-options">
+              <label for="gatewaySttModel">语音识别模型：</label>
+              <input type="text" id="gatewaySttModel" class="form-input mono" placeholder="whisper-v3-turbo" autocomplete="off" />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Panel: Subtitle Styling -->
+      <section class="panel-section" id="panel-subtitles">
+        <div class="card">
+          <div class="card-header">
+            <h3>实时影院字幕预览</h3>
+            <span class="badge badge-accent">所见即所得</span>
+          </div>
+          <div class="preview-stage" id="previewStage">
+            <div class="cinema-mock-player" id="cinemaMockPlayer">
+              <div class="cinema-mock-scenery">
+                <div class="cinema-mock-badge">16:9 影院模拟播放器</div>
+                <div class="cinema-mock-center-icon">
+                  <svg viewBox="0 0 24 24" width="44" height="44" fill="rgba(255,255,255,0.18)">
+                    <polygon points="5 3 19 12 5 21 5 3"/>
+                  </svg>
+                </div>
+              </div>
+              <div class="lumeo-video-sub" id="previewSubBox">
+                <div class="lumeo-video-sub-line lumeo-video-sub-translated" id="previewSubTranslated">你好！这是 Lumeo 实时翻译的字幕。</div>
+                <div class="lumeo-video-sub-line lumeo-video-sub-source" id="previewSubSource">下方紧跟原文字幕，方便双语对照阅读。</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="controls-grid">
+            <div class="form-group">
+              <label for="fontSize">字幕字号：<span id="fontSizeVal">22px</span></label>
+              <input type="range" id="fontSize" min="14" max="36" step="1" value="22" class="form-range" />
+            </div>
+
+            <div class="form-group">
+              <label for="bottomOffset">底部间距：<span id="bottomOffsetVal">14%</span></label>
+              <input type="range" id="bottomOffset" min="5" max="35" step="1" value="14" class="form-range" />
+            </div>
+
+            <div class="form-group">
+              <label for="subBackgroundOpacity">背景不透明度：<span id="subBackgroundOpacityVal">75%</span></label>
+              <input type="range" id="subBackgroundOpacity" min="0" max="100" step="5" value="75" class="form-range" />
+            </div>
+
+            <div class="form-group">
+              <label for="layoutPreset">显示布局：</label>
+              <select id="layoutPreset" class="form-select">
+                <option value="stacked">双语（原文与译文同时显示）</option>
+                <option value="translated-only">仅显示译文</option>
+                <option value="source-only">仅显示原文字幕</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="subtitleOrder">双语字幕上下顺序：</label>
+              <select id="subtitleOrder" class="form-select">
+                <option value="translation-top">译文在上，原文在下</option>
+                <option value="source-top">原文在上，译文在下</option>
+              </select>
+            </div>
+
+            <div class="form-group">
+              <label for="subShadowStyle">阴影与背景样式：</label>
+              <select id="subShadowStyle" class="form-select">
+                <option value="drop-shadow">影院式投影（推荐）</option>
+                <option value="outline">均匀描边</option>
+                <option value="raised">凸起边缘</option>
+                <option value="depressed">凹陷边缘</option>
+                <option value="none">无</option>
+              </select>
+            </div>
+
+            <div class="form-group checkbox-group span-2">
+              <label class="checkbox-label">
+                <input type="checkbox" id="highContrast" />
+                <span>高对比度模式（纯黑背景，最大可读性）</span>
+              </label>
+            </div>
+
+            <div class="form-group span-2">
+              <button type="button" class="btn btn-secondary" id="btnResetPosition" title="把拖动过的字幕位置重置回默认的底部居中">
+                ↺ 将拖动过的字幕位置重置回居中
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>播放与自动化</h3>
+            <span class="badge badge-accent">需手动开启</span>
+          </div>
+          <p class="card-desc">简化你的观看流程。所有自动化功能默认关闭。</p>
+          <div class="controls-grid">
+            <div class="form-group checkbox-group span-2">
+              <label class="checkbox-label">
+                <input type="checkbox" id="autoStart" />
+                <span>YouTube 视频加载后自动开始翻译</span>
+              </label>
+            </div>
+            <div class="form-group checkbox-group span-2">
+              <label class="checkbox-label">
+                <input type="checkbox" id="smartSkipNative" />
+                <span>当原声已是目标语言时智能跳过翻译</span>
+              </label>
+            </div>
+            <div class="form-group checkbox-group span-2">
+              <label class="checkbox-label">
+                <input type="checkbox" id="autoPauseOnHover" />
+                <span>鼠标悬停在字幕层上时暂停视频，方便阅读</span>
+              </label>
+            </div>
+            <div class="form-group checkbox-group span-2">
+              <label class="checkbox-label">
+                <input type="checkbox" id="navHotkeys" />
+                <span>启用字幕条快捷键（A：上一句、S：重播当前句、D：下一句）</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>键盘快捷键</h3>
+            <span class="badge badge-free">快速访问</span>
+          </div>
+          <div class="shortcuts-grid">
+            <div class="shortcut-item">
+              <span class="shortcut-action">开关播放器内的 Lumeo</span>
+              <kbd class="shortcut-key" id="shortcutToggle">Alt + L</kbd>
+            </div>
+            <div class="shortcut-item">
+              <span class="shortcut-action">最小化 / 展开 Lumeo 菜单</span>
+              <kbd class="shortcut-key">Esc</kbd>
+            </div>
+            <div class="shortcut-item">
+              <span class="shortcut-action">显示快捷键帮助提示</span>
+              <kbd class="shortcut-key">?</kbd>
+            </div>
+            <div class="shortcut-item">
+              <span class="shortcut-action">显示 / 隐藏 HUD</span>
+              <kbd class="shortcut-key">Ctrl + Shift + L</kbd>
+            </div>
+          </div>
+          <div style="margin-top: 14px; display: flex; align-items: center; justify-content: space-between;">
+            <p class="shortcut-hint" style="margin: 0;">随时可自定义扩展的全局快捷键：</p>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnConfigureShortcuts">在 Chrome 中配置 ↗</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Panel: Audio & Dubbing -->
+      <section class="panel-section" id="panel-audio">
+        <div class="card">
+          <div class="card-header">
+            <h3>语音与音量平衡</h3>
+          </div>
+
+          <div class="form-group">
+            <label for="captionTtsProvider">语音服务商 / 朗读方式：</label>
+            <select id="captionTtsProvider" class="form-select">
+              <option value="off">关闭（仅字幕）</option>
+              <option value="browser">浏览器原生语音（免费默认）</option>
+              <option value="openai">OpenAI TTS（标准云端 TTS）</option>
+              <option value="custom-voice-engine">ElevenLabs / 自定义神经语音</option>
+            </select>
+          </div>
+
+          <!-- Standard Voice Selection (Hidden when Custom Neural Voice Engine is selected) -->
+          <div class="form-group" id="browserVoiceWrap">
+            <label for="browserVoice">默认 AI 音色：</label>
+            <select id="browserVoice" class="form-select">
+              <option value="">自动匹配该语言最自然的音色</option>
+            </select>
+          </div>
+
+          <!-- Custom Neural Voice Engine (Vendor-Neutral, Voice selection driven by Voice ID) -->
+          <div class="custom-tts-box" id="customVoiceEngineWrap" style="display: none;">
+            <div class="custom-tts-header">
+              <h4>自定义神经语音已启用</h4>
+              <span class="badge badge-neutral">厂商无关</span>
+            </div>
+            <p class="custom-tts-desc" style="margin-bottom: 0;">语音完全由你在<strong>密钥库</strong>中配置的音色 ID 驱动（支持 ElevenLabs、云端 TTS 或本地 Kokoro/Piper 模型）。标准音色下拉框已隐藏。</p>
+          </div>
+
+          <div class="form-group">
+            <label for="voiceVolume">配音音量：<span id="voiceVolumeVal">100%</span></label>
+            <input type="range" id="voiceVolume" min="0" max="100" step="1" value="100" class="form-range" />
+          </div>
+
+          <div class="form-group">
+            <label for="originalVolume">原视频音量：<span id="originalVolumeVal">18%</span></label>
+            <input type="range" id="originalVolume" min="0" max="100" step="1" value="18" class="form-range" />
+          </div>
+
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="muteOriginal" />
+              <span>配音生效时完全静音原视频声音</span>
+            </label>
+          </div>
+
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="bufferedPlayback" checked />
+              <span>缓冲配音（画面等配音，保证音画同步）</span>
+            </label>
+            <p class="form-hint">
+              开启后，开头会先停顿几秒等待首批配音合成完成，之后画面会始终跟着配音走。
+              这是本地语音识别 + 语音合成必然有延迟时唯一能保证音画同步的方式。
+            </p>
+          </div>
+
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label">
+              <input type="checkbox" id="gatewayStreaming" checked />
+              <span>网关流式合成（更快拿到首批配音）</span>
+            </label>
+            <p class="form-hint">
+              要求网关使用支持流式推理的 IndexTTS 版本。流式下首批音频能早约 3–4 秒到达，
+              开头的等待更短。若网关不支持会自动回退为一次性合成。
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Panel: Cache & Data -->
+      <section class="panel-section" id="panel-cache">
+        <div class="card">
+          <div class="card-header">
+            <h3>字幕缓存与导出</h3>
+          </div>
+          <p class="card-desc">Lumeo 会在本地缓存已翻译的句子，以节省额度并避免拖动进度条时重复调用 API。</p>
+
+          <div class="actions-row">
+            <button type="button" class="btn btn-secondary" id="btnClearCache">清除字幕缓存</button>
+            <button type="button" class="btn btn-secondary" id="btnExportSrt">导出字幕（SRT）</button>
+          </div>
+          <p class="status-msg" id="cacheStatusMsg"></p>
+        </div>
+
+        <div class="card card-danger">
+          <div class="card-header">
+            <h3>恢复默认设置</h3>
+          </div>
+          <p class="card-desc">清除所有已保存的 API 密钥和自定义字幕样式，并把扩展恢复为默认状态。</p>
+          <button type="button" class="btn btn-danger" id="btnResetAll">恢复全部默认值</button>
+        </div>
+      </section>
+
+      <!-- Save Toast Feedback -->
+      <div class="save-toast" id="saveToast">已保存 ✓</div>
+    </main>
+  </div>
+
+  <script src="lib/browser-api.js"></script>
+  <script src="ui/voice-picker.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>

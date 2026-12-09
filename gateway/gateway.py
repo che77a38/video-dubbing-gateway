@@ -77,6 +77,10 @@ EMO_AUDIO_PATH = os.environ.get("EMO_AUDIO_PATH", "").strip()
 # Voice registry. Each entry maps a voice id (sent by the extension) to a
 # reference audio file. Voices live in ${VOICES_DIR}/<voice_id>.wav
 VOICES_DIR = Path(os.environ.get("VOICES_DIR", "/models/voices"))
+# Emotion references are separate clips: the timbre comes from the voice
+# reference, the delivery from the emotion reference. Keeping them in their
+# own directory stops the two from being confused.
+EMOTIONS_DIR = Path(os.environ.get("EMOTIONS_DIR", "/models/emotions"))
 DEFAULT_VOICE = os.environ.get("DEFAULT_VOICE", "default")
 
 # Audio output
@@ -311,7 +315,15 @@ class IndexTTSEngine:
             use_bf16=INDEXTTS_BF16,
         )
 
-    def _infer_kwargs(self, voice_path: str, text: str, out_path: str) -> dict[str, Any]:
+    def _infer_kwargs(
+        self,
+        voice_path: str,
+        text: str,
+        out_path: str,
+        emotion_path: str = "",
+        emotion_alpha: float = 1.0,
+        speed: float = 1.0,
+    ) -> dict[str, Any]:
         kwargs = {
             "spk_audio_prompt": voice_path,
             "text": text,
@@ -319,14 +331,43 @@ class IndexTTSEngine:
             "output_path": out_path,
             "verbose": False,
         }
-        if INDEXTTS_USE_EMO and EMO_AUDIO_PATH and Path(EMO_AUDIO_PATH).exists():
+        # The emotion reference is separate from the voice reference: the
+        # timbre comes from one clip and the delivery from another. It is
+        # optional and only sent when a file really exists.
+        if emotion_path and Path(emotion_path).exists():
+            kwargs["emo_audio_prompt"] = emotion_path
+            kwargs["emo_alpha"] = max(0.0, min(1.0, emotion_alpha))
+        elif INDEXTTS_USE_EMO and EMO_AUDIO_PATH and Path(EMO_AUDIO_PATH).exists():
             kwargs["emo_audio_prompt"] = EMO_AUDIO_PATH
+        # IndexTTS-2.5 speaks at a controllable rate. Older builds do not know
+        # the argument, so it is added only for 2.5 and only when it differs
+        # from the default.
+        if INDEXTTS_VERSION == "2.5" and abs(speed - 1.0) >= 1e-3:
+            kwargs["speed"] = max(0.5, min(2.0, speed))
         return kwargs
 
-    def _infer_blocking(self, voice_path: str, text: str, out_path: str) -> None:
-        self._tts.infer(**self._infer_kwargs(voice_path, text, out_path))
+    def _infer_blocking(
+        self,
+        voice_path: str,
+        text: str,
+        out_path: str,
+        emotion_path: str = "",
+        emotion_alpha: float = 1.0,
+        speed: float = 1.0,
+    ) -> None:
+        self._tts.infer(
+            **self._infer_kwargs(voice_path, text, out_path, emotion_path, emotion_alpha, speed)
+        )
 
-    def _infer_stream_blocking(self, voice_path: str, text: str, out_path: str):
+    def _infer_stream_blocking(
+        self,
+        voice_path: str,
+        text: str,
+        out_path: str,
+        emotion_path: str = "",
+        emotion_alpha: float = 1.0,
+        speed: float = 1.0,
+    ):
         """Run IndexTTS in streaming mode and yield WAV chunks.
 
         IndexTTS-2.5's ``infer`` accepts ``stream=True`` and then behaves like
@@ -338,13 +379,28 @@ class IndexTTSEngine:
         kwargs["stream"] = True
         return self._tts.infer(**kwargs)
 
-    async def synthesize(self, voice_path: str, text: str) -> bytes:
+    async def synthesize(
+        self,
+        voice_path: str,
+        text: str,
+        emotion_path: str = "",
+        emotion_alpha: float = 1.0,
+        speed: float = 1.0,
+    ) -> bytes:
         """Return the raw WAV payload for the given text."""
         await self.load()
         async with self._lock:
             with tempfile.TemporaryDirectory() as tmp:
                 out_path = str(Path(tmp) / "out.wav")
-                await asyncio.to_thread(self._infer_blocking, voice_path, text, out_path)
+                await asyncio.to_thread(
+                    self._infer_blocking,
+                    voice_path,
+                    text,
+                    out_path,
+                    emotion_path,
+                    emotion_alpha,
+                    speed,
+                )
                 wav = Path(out_path)
                 if not wav.exists():
                     raise RuntimeError("IndexTTS produced no output file")
@@ -355,6 +411,9 @@ class IndexTTSEngine:
         voice_path: str,
         text: str,
         queue_size: int = TTS_STREAM_QUEUE_SIZE,
+        emotion_path: str = "",
+        emotion_alpha: float = 1.0,
+        speed: float = 1.0,
     ) -> AsyncIterator[bytes]:
         """Yield WAV chunks of the synthesised audio as they become available.
 
@@ -393,7 +452,9 @@ class IndexTTSEngine:
             try:
                 with tempfile.TemporaryDirectory() as tmp:
                     out_path = str(Path(tmp) / "out.wav")
-                    for chunk in self._infer_stream_blocking(voice_path, text, out_path):
+                    for chunk in self._infer_stream_blocking(
+                        voice_path, text, out_path, emotion_path, emotion_alpha, speed
+                    ):
                         if not chunk:
                             continue
                         _push(chunk)
@@ -408,7 +469,9 @@ class IndexTTSEngine:
                 try:
                     with tempfile.TemporaryDirectory() as tmp:
                         out_path = str(Path(tmp) / "out.wav")
-                        self._infer_blocking(voice_path, text, out_path)
+                        self._infer_blocking(
+                            voice_path, text, out_path, emotion_path, emotion_alpha, speed
+                        )
                         wav = Path(out_path)
                         if wav.exists():
                             _push(wav.read_bytes())
@@ -485,10 +548,67 @@ def voice_path_for(voice_id: str) -> Path:
     )
 
 
-def list_voices() -> list[str]:
+def voice_label(voice_id: str) -> str:
+    """A readable name for a voice id.
+
+    The ids follow the ``<language>_<gender>_<number>`` convention that
+    ``scripts/fetch-voices.sh`` installs, so the label can be derived without
+    shipping a name table. The language is the important part: the reference
+    clip decides the accent of the dub, and a user picking "zh_female_1" for
+    an English video has to be told what it sounds like.
+    """
+    stem = str(voice_id or "")
+    languages = {
+        "zh": "中文",
+        "en": "英文",
+        "ja": "日文",
+        "es": "西语",
+        "ar": "阿语",
+        "ko": "韩语",
+        "fr": "法语",
+        "de": "德语",
+    }
+    genders = {"female": "女声", "male": "男声", "long": "长句"}
+    parts = stem.split("_")
+    lang = languages.get(parts[0].lower()) if parts else None
+    gender = genders.get(parts[1].lower()) if len(parts) > 1 else None
+    if lang and gender:
+        return f"{lang}{gender}"
+    if lang:
+        return lang
+    return stem
+
+
+def list_voices() -> list[dict[str, str]]:
+    """Every reference clip the gateway can clone, with a readable label."""
     if not VOICES_DIR.exists():
         return []
-    return sorted(p.stem for p in VOICES_DIR.glob("*.wav"))
+    out = []
+    for path in sorted(VOICES_DIR.glob("*.wav")):
+        out.append({"id": path.stem, "name": voice_label(path.stem)})
+    return out
+
+
+def list_emotions() -> list[str]:
+    """The emotion references that can be paired with any voice."""
+    if not EMOTIONS_DIR.exists():
+        return []
+    return sorted(p.stem for p in EMOTIONS_DIR.glob("*.wav"))
+
+
+def emotion_path_for(emotion_id: str) -> str:
+    """Resolve an emotion id to a reference clip, or "" when there is none.
+
+    The emotion reference is optional. An unknown id is not an error: the
+    request falls back to the emotion of the voice reference itself.
+    """
+    safe = "".join(ch for ch in (emotion_id or "") if ch.isalnum() or ch in "-_.")
+    if not safe:
+        return ""
+    candidate = EMOTIONS_DIR / f"{safe}.wav"
+    if candidate.exists():
+        return str(candidate)
+    return ""
 
 
 def tts_cache_key(voice_id: str, text: str) -> str:
@@ -860,7 +980,14 @@ async def health() -> dict[str, Any]:
 @app.get("/v1/voices")
 async def voices(request: Request) -> dict[str, Any]:
     await access_guard(request)
-    return {"voices": list_voices(), "default": DEFAULT_VOICE}
+    return {
+        "voices": list_voices(),
+        "default": DEFAULT_VOICE,
+        # The emotion references that can be paired with any voice.
+        "emotions": list_emotions(),
+        # The output formats the endpoint can produce.
+        "formats": list(AUDIO_FORMATS),
+    }
 
 
 @app.post("/audio/transcriptions")
@@ -910,7 +1037,15 @@ def _speech_options(payload: dict[str, Any]) -> tuple[str, str, float, bool, flo
     except (TypeError, ValueError):
         pitch = 0.0
     pitch = max(-12.0, min(12.0, pitch))
-    return voice_id, fmt, speed, stream, pitch
+    # The emotion reference is a second clip: it carries the delivery while
+    # the voice reference carries the timbre.
+    emotion_id = str(payload.get("emotion_id") or payload.get("emotion") or "").strip()
+    try:
+        emotion_alpha = float(payload.get("emotion_alpha", payload.get("emo_alpha", 1.0)))
+    except (TypeError, ValueError):
+        emotion_alpha = 1.0
+    emotion_alpha = max(0.0, min(1.0, emotion_alpha))
+    return voice_id, fmt, speed, stream, pitch, emotion_id, emotion_alpha
 
 
 @app.post("/audio/speech")
@@ -923,13 +1058,17 @@ async def speech(request: Request) -> Response:
     if not INDEXTTS_ENABLED:
         raise HTTPException(status_code=503, detail="IndexTTS is disabled on this gateway.")
 
-    voice_id, fmt, speed, stream, pitch = _speech_options(payload)
+    voice_id, fmt, speed, stream, pitch, emotion_id, emotion_alpha = _speech_options(payload)
     voice_path = voice_path_for(voice_id)
+    emotion_path = emotion_path_for(emotion_id)
 
     # The cache only holds the default mp3 rendering, because that is what
     # everyone asked for before. Any other format or speed has to be produced
     # again - the cache key includes them so they do not collide.
     cache_key = tts_cache_key(voice_id, text)
+    # An emotion reference changes the result, so it takes part in the key.
+    if emotion_path:
+        cache_key = tts_cache_key(f"{voice_id}+{emotion_id}@{emotion_alpha:.2f}", text)
     if fmt == "mp3" and abs(speed - 1.0) < 1e-3 and abs(pitch) < 1e-3:
         cached = TTS_CACHE_DIR / f"{cache_key}.mp3"
         if cached.exists():
@@ -938,11 +1077,19 @@ async def speech(request: Request) -> Response:
             return Response(payload_bytes, media_type=audio_media_type(payload_bytes))
 
     if stream:
-        return await _speech_streaming(voice_path, text, voice_id, fmt, speed, pitch)
+        return await _speech_streaming(
+            voice_path, text, voice_id, fmt, speed, pitch, emotion_path, emotion_alpha, speed
+        )
 
     try:
         wav_bytes = await asyncio.wait_for(
-            indextts_engine.synthesize(str(voice_path), text),
+            indextts_engine.synthesize(
+                str(voice_path),
+                text,
+                emotion_path,
+                emotion_alpha,
+                speed if abs(speed - 1.0) >= 1e-3 else 1.0,
+            ),
             timeout=TTS_MAX_WAIT_SECONDS,
         )
     except asyncio.TimeoutError:
@@ -974,6 +1121,9 @@ async def _speech_streaming(
     fmt: str,
     speed: float,
     pitch: float,
+    emotion_path: str = "",
+    emotion_alpha: float = 1.0,
+    model_speed: float = 1.0,
 ) -> StreamingResponse:
     """Stream the synthesised audio as it becomes available.
 
@@ -985,7 +1135,10 @@ async def _speech_streaming(
 
     async def _produce() -> None:
         try:
-            async for chunk in indextts_engine.stream_synthesize(str(voice_path), text):
+            async for chunk in indextts_engine.stream_synthesize(
+                str(voice_path), text, emotion_path=emotion_path,
+                emotion_alpha=emotion_alpha, speed=model_speed,
+            ):
                 await queue.put(chunk)
         except asyncio.TimeoutError:
             await queue.put(_StreamError(HTTPException(status_code=504, detail="IndexTTS timed out.")))

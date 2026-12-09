@@ -1,0 +1,50 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# Vendor source archives kept locally for reference, not committed
+echoly-main.zip
+_echoly_extracted/
+_design_reference/
+ext/
+
+# Built release zips
+dist/
+*.zip
+!store-assets/*.zip
+
+# Editor
+.vscode/
+.idea/
+
+# Logs
+*.log
+
+# Test / tooling artefacts
+node_modules/
+coverage/
+.playwright-mcp/
+output/playwright/profile-*/
+output/playwright/*.png
+
+yt_console_errors.log
+
+# Local caches
+.playwright-mcp/
+.sisyphus/
+output/
+
+# Environment
+.env
+.env.*
+
+# Node
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Python
+__pycache__/
+*.pyc

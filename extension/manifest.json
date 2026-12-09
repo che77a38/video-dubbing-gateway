@@ -1,0 +1,140 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_extensionName__",
+  "short_name": "__MSG_extensionShortName__",
+  "version": "2.0.9",
+  "version_name": "2.0.9",
+  "default_locale": "en",
+  "description": "__MSG_extensionDescription__",
+  "homepage_url": "https://github.com/ThanhNguyxnOrg/lumeo",
+  "minimum_chrome_version": "116",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'"
+  },
+  "host_permissions": [
+    "https://*.youtube.com/*",
+    "https://youtube.com/*",
+    "https://api.kymaapi.com/*",
+    "https://api.openai.com/*",
+    "https://openrouter.ai/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://api.groq.com/*",
+    "https://translate.googleapis.com/*",
+    "https://translation.googleapis.com/*",
+    "https://texttospeech.googleapis.com/*",
+    "https://stt-rt.soniox.com/*",
+    "https://libretranslate.com/*",
+    "https://api.elevenlabs.io/*",
+    "https://api.deepseek.com/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "optional_host_permissions": [],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "action": {
+    "default_title": "__MSG_actionTitle__",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "options_page": "options.html",
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+L",
+        "mac": "Alt+L"
+      },
+      "description": "__MSG_commandToggleDescription__"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.youtube.com/*",
+        "https://youtube.com/*"
+      ],
+      "js": [
+        "services/sniffer.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://*.youtube.com/*",
+        "https://youtube.com/*",
+        "https://*.bilibili.com/*",
+        "https://*.bilivideo.com/*",
+        "https://*.youku.com/*",
+        "https://*.iqiyi.com/*",
+        "https://*.v.qq.com/*",
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "lib/browser-api.js",
+        "lib/platform-adapters.js",
+        "lib/token-guard.js",
+        "lib/audio-utils.js",
+        "ui/overlay.js",
+        "ui/subtitle-overlay.js",
+        "ui/transcript.js",
+        "ui/voice-picker.js",
+        "ui/caption-fallback-choice.js",
+        "services/providers.js",
+        "services/translate.js",
+        "services/srt-export.js",
+        "services/tts-browser.js",
+        "services/tts-openai.js",
+        "services/stt-soniox.js",
+        "services/stt-groq.js",
+        "services/stt-gemini.js",
+        "services/captions.js",
+        "services/kyma-client.js",
+        "pipelines/caption.js",
+        "pipelines/caption-orchestrator.js",
+        "pipelines/realtime.js",
+        "pipelines/standard.js",
+        "services/session-manager.js",
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "services/audio-processor.js"
+      ],
+      "matches": [
+        "https://*.youtube.com/*",
+        "https://youtube.com/*",
+        "https://*.bilibili.com/*",
+        "http://*/*",
+        "https://*/*"
+      ]
+    }
+  ]
+}

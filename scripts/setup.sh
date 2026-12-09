@@ -85,13 +85,31 @@ fi
 # --------------------------------------------------------------------------
 say "Checking the voice clips"
 # --------------------------------------------------------------------------
+mkdir -p models/voices models/emotions
+
 if ls models/voices/*.wav >/dev/null 2>&1; then
   say "Voice clips found: $(ls models/voices/*.wav | wc -l | tr -d ' ')"
 else
-  warn "No voice clip in models/voices/."
-  printf '    Put a 10-30 second clean recording at models/voices/default.wav.\n'
-  printf '    IndexTTS clones the speaker from that file, so this is what makes the\n'
-  printf '    dubbing sound natural.\n'
+  # Nothing there yet, so pull the starter set. It is the upstream sample
+  # voices plus the official English, Japanese, Spanish and Arabic
+  # reference prompts. The fetch is best-effort: a machine without a route
+  # to the internet still works, it just has no voices.
+  warn "No voice clip in models/voices/ - fetching the starter set."
+  if bash scripts/fetch-voices.sh; then
+    say "Voice clips installed: $(ls models/voices/*.wav 2>/dev/null | wc -l | tr -d ' ')"
+  else
+    warn "The voice download did not finish."
+    printf '    Put a 10-30 second clean recording at models/voices/default.wav.\n'
+    printf '    IndexTTS clones the speaker from that file, so this is what makes the\n'
+    printf '    dubbing sound natural.\n'
+  fi
+fi
+
+if ls models/emotions/*.wav >/dev/null 2>&1; then
+  say "Emotion clips found: $(ls models/emotions/*.wav | wc -l | tr -d ' ')"
+else
+  say "No emotion clips yet - the voices keep their own delivery until you add some."
+  printf '    Run scripts/fetch-voices.sh to pull emotion references too.\n'
 fi
 
 # --------------------------------------------------------------------------

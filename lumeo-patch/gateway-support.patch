@@ -1915,7 +1915,7 @@ index 3fd2e29..fc55421 100644
    </div>
  
 diff --git a/options.js b/options.js
-index 59435ee..348324c 100644
+index 59435ee..4304cfe 100644
 --- a/options.js
 +++ b/options.js
 @@ -14,7 +14,7 @@
@@ -2180,7 +2180,7 @@ index 59435ee..348324c 100644
    ].forEach(([input, label]) => {
      input?.addEventListener("change", async () => {
        const value = input.value.trim();
-@@ -695,89 +761,112 @@
+@@ -695,89 +761,117 @@
      btn.addEventListener("click", async () => {
        const provider = btn.dataset.test;
        const prevText = btn.textContent;
@@ -2257,8 +2257,13 @@ index 59435ee..348324c 100644
 +                voices = Array.isArray(data) ? data : (data?.voices || []);
 +              }
 +            } catch {}
++            // The gateway sends {id, name}; fall back to the raw id when a
++            // different gateway only sends strings.
++            const voiceNames = voices.map((v) => (
++              Array.isArray(v) ? v[0] : (v.name || v.label || v.id || v)
++            ));
 +            msg = voices.length
-+              ? `网关已连通，共 ${voices.length} 个音色：${voices.map(v => Array.isArray(v) ? v[0] : (v.id || v)).join(", ")}`
++              ? `网关已连通，共 ${voices.length} 个音色：${voiceNames.join("、")}`
 +              : "网关已连通，但服务器上还没有语音片段。";
 +          }
          } else if (provider === "custom-tts") {
@@ -2319,7 +2324,7 @@ index 59435ee..348324c 100644
        } finally {
          btn.textContent = prevText;
          btn.disabled = false;
-@@ -789,7 +878,7 @@
+@@ -789,7 +883,7 @@
    btnFetchCustomTtsVoices?.addEventListener("click", async () => {
      const key = customTtsApiKeyInput?.value?.trim();
      if (!key) {
@@ -2328,7 +2333,7 @@ index 59435ee..348324c 100644
        return;
      }
      const origText = btnFetchCustomTtsVoices.textContent;
-@@ -797,17 +886,17 @@
+@@ -797,17 +891,17 @@
      btnFetchCustomTtsVoices.disabled = true;
      try {
        const base = (customTtsBaseUrlInput?.value?.trim() || "https://api.elevenlabs.io/v1").replace(/\/+$/, "");
@@ -2349,7 +2354,7 @@ index 59435ee..348324c 100644
          return;
        }
        if (customTtsVoiceSelect) {
-@@ -834,7 +923,7 @@
+@@ -834,7 +928,7 @@
        }
        alert(`Successfully loaded ${voices.length} voices from your account! Select a voice from the dropdown.`);
      } catch (err) {
@@ -2358,7 +2363,7 @@ index 59435ee..348324c 100644
      } finally {
        btnFetchCustomTtsVoices.textContent = origText;
        btnFetchCustomTtsVoices.disabled = false;
-@@ -859,10 +948,10 @@
+@@ -859,10 +953,10 @@
        if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
          chrome.runtime.sendMessage({ action: "captionCacheClear" }, () => {});
        }
@@ -2371,7 +2376,7 @@ index 59435ee..348324c 100644
      }
    });
  
-@@ -873,7 +962,7 @@
+@@ -873,7 +967,7 @@
        const entries = cache.entries || {};
        const keys = Object.keys(entries);
        if (!keys.length) {
@@ -2380,7 +2385,7 @@ index 59435ee..348324c 100644
          setTimeout(() => cacheStatusMsg.textContent = "", 3000);
          return;
        }
-@@ -912,12 +1001,12 @@
+@@ -912,12 +1006,12 @@
        cacheStatusMsg.textContent = `Exported ${index - 1} subtitle cues!`;
        setTimeout(() => cacheStatusMsg.textContent = "", 3000);
      } catch (err) {
@@ -2395,7 +2400,7 @@ index 59435ee..348324c 100644
      try {
        await STORAGE.clear();
        localStorage.clear();
-@@ -925,9 +1014,9 @@
+@@ -925,9 +1019,9 @@
        populateInputs();
        updatePreview();
        updateTtsSectionsVisibility();
@@ -7014,7 +7019,7 @@ index 2d0cf5a..3f870b6 100644
  
    it("surfaces OpenAI errors with status and truncated detail", async () => {
 diff --git a/tests/voice-picker.test.mjs b/tests/voice-picker.test.mjs
-index d87aa20..322381e 100644
+index d87aa20..69f5c0e 100644
 --- a/tests/voice-picker.test.mjs
 +++ b/tests/voice-picker.test.mjs
 @@ -31,7 +31,7 @@ describe("ui/voice-picker.js", () => {
@@ -7026,7 +7031,7 @@ index d87aa20..322381e 100644
  
      // When custom-voice-engine is active
      api.populate(select, "caption", { captionTtsProvider: "custom-voice-engine", customTtsVoiceId: "21m00Tcm4TlvDq8ikWAM" });
-@@ -40,18 +40,29 @@ describe("ui/voice-picker.js", () => {
+@@ -40,18 +40,50 @@ describe("ui/voice-picker.js", () => {
      expect(select.value).toBe("custom-voice-engine");
    });
  
@@ -7039,8 +7044,17 @@ index d87aa20..322381e 100644
 -    expect(select.getAttribute("aria-label")).toBe("Dub voice");
 +    // The gateway serves these; offering anything else would 404 on the first
 +    // dub.
-+    expect(optionValues(select)).toEqual(["zh_female_1", "default"]);
++    expect(optionValues(select)).toEqual([
++      "zh_female_1",
++      "zh_male_1",
++      "en_female_1",
++      "en_male_1",
++      "default",
++    ]);
 +    expect(optionLabels(select)).toContain("中文女声");
++    // The reference clip decides the accent of the dub, so the language has
++    // to be visible in the picker.
++    expect(optionLabels(select)).toContain("英文女声");
 +    expect(select.value).toBe("zh_female_1");
 +    expect(api.STANDARD_DEFAULT_VOICE).toBe("zh_female_1");
 +    expect(select.getAttribute("aria-label")).toBe("配音音色");
@@ -7057,6 +7071,18 @@ index d87aa20..322381e 100644
 +    expect(select.value).toBe("zh_female_1");
 +  });
 +
++  it("accepts the {id, name} objects the gateway returns", () => {
++    // The gateway answers with objects so it can spell out the language of
++    // each reference clip.
++    api.setGatewayVoices([
++      { id: "zh_female_1", name: "中文女声" },
++      { id: "en_male_1", name: "英文男声" },
++    ]);
++    api.populate(select, "standard", {});
++    expect(optionValues(select)).toEqual(["zh_female_1", "en_male_1"]);
++    expect(optionLabels(select)).toContain("英文男声");
++  });
++
 +  it("honors a selected gateway Standard voice", () => {
 +    api.setGatewayVoices([["zh_female_1", "中文女声"], ["zh_male_1", "中文男声"]]);
 +    api.populate(select, "standard", { standardVoice: "zh_male_1" });
@@ -7064,7 +7090,7 @@ index d87aa20..322381e 100644
    });
  
    it("shows the Standard default instead of a stored Caption browser voice", () => {
-@@ -59,6 +70,12 @@ describe("ui/voice-picker.js", () => {
+@@ -59,6 +91,12 @@ describe("ui/voice-picker.js", () => {
      expect(select.value).toBe(api.STANDARD_DEFAULT_VOICE);
    });
  
@@ -7077,7 +7103,7 @@ index d87aa20..322381e 100644
    it("renders realtime Auto plus named voices", () => {
      api.populate(select, "realtime", { realtimeVoice: "verse" });
      expect(optionValues(select)[0]).toBe("");
-@@ -66,7 +83,7 @@ describe("ui/voice-picker.js", () => {
+@@ -66,7 +104,7 @@ describe("ui/voice-picker.js", () => {
      expect(optionValues(select)).toContain("marin");
      expect(optionLabels(select)).toContain("Marin");
      expect(select.value).toBe("verse");
@@ -7966,10 +7992,10 @@ index 0f55f2e..5ce37fc 100644
      }
  
 diff --git a/ui/voice-picker.js b/ui/voice-picker.js
-index 2d93901..945a10a 100644
+index 2d93901..934bb39 100644
 --- a/ui/voice-picker.js
 +++ b/ui/voice-picker.js
-@@ -9,25 +9,63 @@
+@@ -9,25 +9,70 @@
    ]);
  
    const CAPTION_TTS_OPTIONS = Object.freeze([
@@ -7993,8 +8019,15 @@ index 2d93901..945a10a 100644
 +  // the file stems of the reference clips in the gateway's VOICES_DIR. The
 +  // list is fetched from the gateway at runtime; this constant is only the
 +  // fallback used when the gateway cannot be reached.
++  //
++  // The ids follow the convention that scripts/fetch-voices.sh installs, and
++  // the gateway turns them into readable names. The reference clip decides
++  // the accent of the dub, so the language is spelled out here too.
 +  const GATEWAY_FALLBACK_VOICES = Object.freeze([
 +    ["zh_female_1", "中文女声"],
++    ["zh_male_1", "中文男声"],
++    ["en_female_1", "英文女声"],
++    ["en_male_1", "英文男声"],
 +    ["default", "默认（网关）"],
    ]);
  
@@ -8045,7 +8078,7 @@ index 2d93901..945a10a 100644
    }
  
    function titleCase(value) {
-@@ -162,13 +200,13 @@
+@@ -162,13 +207,13 @@
      selectEl.replaceChildren();
  
      if (tier === "caption") {
@@ -8063,7 +8096,7 @@ index 2d93901..945a10a 100644
          selectEl.value = "custom-voice-engine";
          return;
        }
-@@ -182,7 +220,7 @@
+@@ -182,7 +227,7 @@
        // so instead of silently reading with the default (often EN) voice.
        const autoText = matchingCount === 0
          ? `Auto (No ${targetLang} voice installed — uses default)`
@@ -8072,7 +8105,7 @@ index 2d93901..945a10a 100644
  
        appendOption(selectEl, "auto", autoText);
  
-@@ -191,7 +229,7 @@
+@@ -191,7 +236,7 @@
          appendOption(selectEl, v.name, cleanVoiceLabel(v.name));
        }
  
@@ -8081,7 +8114,7 @@ index 2d93901..945a10a 100644
  
        const offered = new Set(Array.from(selectEl.options).map((o) => o.value));
        if (settings.captionTtsProvider === "off") {
-@@ -207,14 +245,17 @@
+@@ -207,14 +252,17 @@
      }
  
      if (tier === "standard") {
@@ -8102,7 +8135,7 @@ index 2d93901..945a10a 100644
      selectEl.removeAttribute("title");
      appendOption(selectEl, "", "Auto");
      for (const voice of REALTIME_VOICES) appendOption(selectEl, voice, titleCase(voice));
-@@ -227,8 +268,11 @@
+@@ -227,8 +275,11 @@
      REALTIME_VOICES,
      REALTIME_DEFAULT_VOICE,
      STANDARD_VOICES,

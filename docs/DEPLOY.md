@@ -204,14 +204,43 @@ bash scripts/download-models.sh
 
 ### 2.4 准备音色（这一步决定配音像不像）
 
-把你想要的**参考音频**（一段清晰的真人说话录音，10–30 秒，WAV 格式）放进：
+IndexTTS 没有内置音色：**每一个音色都是一段参考音频的零样本克隆**，所以「装哪些音色」完全等于「放哪些参考片段」。
+
+先让脚本把官方样例拉下来（中文 11 个 + 英文/日文/西文/阿语 16 个）：
+
+```bash
+bash scripts/fetch-voices.sh          # 下载
+bash scripts/fetch-voices.sh --list   # 先看看有什么
+```
+
+拉下来的文件长这样：
 
 ```
 models/voices/default.wav        ← 默认音色
-models/voices/zh_female_1.wav    ← 其它音色，文件名就是 voice id
+models/voices/zh_female_1.wav    ← 中文女声
+models/voices/en_male_1.wav      ← 英文男声
+models/voices/ja_female_2.wav    ← 日文女声
 ```
 
-要求：单人、无背景音乐、无混响、语速正常。**文件名 = 插件里显示的音色名**。
+文件名就是 **voice id**，插件里显示的名字由网关按 `zh_female_1` 这种约定翻译成「中文女声」。
+
+> ⚠️ **参考片段的语言决定配音的口音**。用中文参考片段去念英文，会有中式口音；想要纯正的英文配音，就得用英文参考片段。官方样例里中文片段最多，英/日/西/阿各有几个。
+
+自己录的效果最好：
+
+```
+models/voices/default.wav        ← 默认音色
+models/voices/my_voice.wav       ← 其它音色，文件名就是 voice id
+```
+
+要求：单人、无背景音乐、无混响、语速正常，**10–30 秒**最稳（IndexTTS 在 15 秒处截断）。随时把自己的 `.wav` 丢进去，网关下次启动就会自动列出来。
+
+情绪参考片段单独放一个目录，音色不变、只换语气：
+
+```
+models/emotions/sad.wav
+models/emotions/happy.wav
+```
 
 IndexTTS 会用这段音频克隆音色，所以这一步是「自然语音」的关键。
 

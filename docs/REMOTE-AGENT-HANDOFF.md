@@ -24,7 +24,7 @@ other device (agent + cloudflared)  ──tunnel──▶  public URL
 | Auth | **Bearer token required** (`REQUIRE_AUTH=1`) |
 | Rate limit | 60 requests/minute per client IP |
 | ASR | faster-whisper `large-v3`, CUDA float16 |
-| TTS | IndexTTS-2.5, bf16, voices: `default`, `zh_female_1`, `zh_pro_1` |
+| TTS | IndexTTS-2.5, bf16, voices: `default`, `zh_female_1`, `zh_male_1`, `zh_female_2`, `zh_female_3`, `zh_female_4`, `zh_male_2`, `zh_male_3`, `zh_male_4`, `zh_long_1`, `zh_long_2` plus the multilingual set (`en_*`, `ja_*`, `es_*`, `ar_*`). `scripts/fetch-voices.sh` installs all 27. |
 | Translation | MiniMax `MiniMax-M3.1-Flash` via `api.minimaxi.com` |
 
 Verified end to end from the LAN address on 2026-12-08: health 200, voices 200,
@@ -196,7 +196,51 @@ grep -i "x-lumeo-stream" stream.headers   # expect: chunked
 
 ---
 
-## 7. Where things live
+## 7. Updating this box from the repo
+
+The repo is the source of truth. When the Mac side pushes a change, pull it
+here and restart the gateway.
+
+```powershell
+cd D:\project\FORai\video-dubbing-gateway
+git pull
+
+# Stop the old process first, otherwise the port stays busy.
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+  Where-Object { $_.CommandLine -like "*gateway.py*" } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+powershell -ExecutionPolicy Bypass -File scripts\run-native.ps1 -Background
+```
+
+`run-native.ps1` reads `.env` into the process environment, so a new variable
+in `.env` takes effect without touching the script.
+
+### Voices
+
+`models/` is gitignored, so a `git pull` never touches the voice clips. To
+install the starter set — the upstream Mandarin samples plus the official
+English, Japanese, Spanish and Arabic reference prompts — run:
+
+```powershell
+# Git for Windows ships bash, so the script works as-is.
+bash scripts/fetch-voices.sh
+```
+
+It is idempotent: clips that are already there are kept. The English and
+Japanese clips come from the upstream demo sites as `.aac`, so `ffmpeg` has to
+be on `PATH` for those to be converted; without it the script skips them and
+says so, and the Mandarin ones still land.
+
+To add your own voice, drop a 10–30 second clean recording into
+`models/voices/<voice_id>.wav` and restart the gateway. The id shows up in the
+extension's voice list; `zh_female_1` becomes "中文女声" and anything that
+does not follow the `<language>_<gender>_<number>` convention keeps its own
+name.
+
+---
+
+## 8. Where things live
 
 | Path | What |
 |---|---|
