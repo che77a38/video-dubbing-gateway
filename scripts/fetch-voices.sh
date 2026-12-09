@@ -126,15 +126,21 @@ fetch() {
   echo "  fetch    $(basename "$dest")"
   local ok=0
   for base in "$BASE" "$MIRROR"; do
-    if curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 20 -o "$dest.part" "$base/$remote"; then
-      # Guard against an HTML error page saved as audio.
-      if [ "$(wc -c <"$dest.part")" -ge 4096 ]; then
-        mv "$dest.part" "$dest"
-        ok=1
-        break
+    # curl's own --retry does not cover a dropped TLS handshake, so the
+    # attempt is looped here instead.
+    for attempt in 1 2 3; do
+      if curl -fsSL --connect-timeout 20 -o "$dest.part" "$base/$remote"; then
+        # Guard against an HTML error page saved as audio.
+        if [ "$(wc -c <"$dest.part")" -ge 4096 ]; then
+          mv "$dest.part" "$dest"
+          ok=1
+          break
+        fi
       fi
-    fi
-    rm -f "$dest.part"
+      rm -f "$dest.part"
+      if [ "$attempt" -lt 3 ]; then sleep $((attempt * 2)); fi
+    done
+    [ "$ok" -eq 1 ] && break
   done
   if [ "$ok" -eq 0 ]; then
     echo "  FAILED   $(basename "$dest") <- $remote"
@@ -164,12 +170,15 @@ fetch_raw() {
     return 0
   fi
   echo "  fetch    $(basename "$dest")"
-  if curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 20 -o "$dest.part" "$base/$remote" \
-    && [ "$(wc -c <"$dest.part")" -ge 4096 ]; then
-    mv "$dest.part" "$dest"
-    return 0
-  fi
-  rm -f "$dest.part"
+  for attempt in 1 2 3; do
+    if curl -fsSL --connect-timeout 20 -o "$dest.part" "$base/$remote" \
+      && [ "$(wc -c <"$dest.part")" -ge 4096 ]; then
+      mv "$dest.part" "$dest"
+      return 0
+    fi
+    rm -f "$dest.part"
+    if [ "$attempt" -lt 3 ]; then sleep $((attempt * 2)); fi
+  done
   echo "  FAILED   $(basename "$dest") <- $remote"
   return 1
 }
@@ -187,9 +196,21 @@ fetch_aac() {
     echo "  SKIP     $(basename "$dest") (ffmpeg is not installed)"
     return 0
   fi
-  local tmp="$dest.part.aac"
-  if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 20 -o "$tmp" "$PAGES25_BASE/$remote"; then
+  local tmp="$dest.part.aac" ok=0
+  # curl's own --retry does not cover a dropped TLS handshake, which the
+  # GitHub Pages site does occasionally, so the attempt is looped here.
+  for attempt in 1 2 3 4; do
+    if curl -fsSL --connect-timeout 20 -o "$tmp" "$PAGES25_BASE/$remote" \
+      && [ "$(wc -c <"$tmp")" -ge 4096 ]; then
+      ok=1
+      break
+    fi
     rm -f "$tmp"
+    if [ "$attempt" -lt 4 ]; then
+      sleep $((attempt * 2))
+    fi
+  done
+  if [ "$ok" -eq 0 ]; then
     echo "  FAILED   $(basename "$dest") <- $remote"
     return 1
   fi
