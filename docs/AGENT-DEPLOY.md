@@ -24,17 +24,28 @@ cd video-dubbing-gateway
 
 ## 如果这台机器上已经跑着一份旧版
 
-用户很可能已经让你部署过一次。现在只需要**更新代码并重启**：
+用户很可能已经让你部署过一次。现在只需要**更新代码并重启**。
+
+这台机器是**原生 Windows 部署**（不用 Docker，见 `scripts/run-native.ps1`）：
 
 ```powershell
-cd video-dubbing-gateway
+cd D:\project\FORai\video-dubbing-gateway
 git pull
-docker compose up -d --build
-docker compose logs -f --tail=50
+
+# 停掉正在跑的旧进程（否则端口被占，新进程起不来）
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+  Where-Object { $_.CommandLine -like "*gateway.py*" } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+# 重新拉起
+powershell -ExecutionPolicy Bypass -File scripts\run-native.ps1 -Background
 ```
 
-`docker compose up -d --build` 会重建镜像并替换容器，**`.env`、模型权重和音色都在卷里，不会丢**。
+**`.env`、模型权重和音色都在磁盘上，`git pull` 不会碰它们**（都在 `.gitignore` 里）。
 TTS 缓存也保留着，更新后老句子的配音仍然命中缓存。
+
+> 如果这台机器上跑的是 Docker 版本，改用：
+> `git pull && docker compose up -d --build && docker compose logs -f --tail=50`
 
 这次更新带来三样东西：
 
@@ -113,6 +124,47 @@ ls -la /tmp/f.wav /tmp/g.wav   # g.wav 应该明显短于 f.wav
 第 5 步能出音频，说明 ASR / 翻译 / TTS 三条链路都通了。
 第 6、7 步验证这次更新的新能力。
 
+### 原生 Windows 部署的检查点
+
+这台机器用的是 `scripts/run-native.ps1`（不用 Docker）。上面的检查点换成 PowerShell：
+
+```powershell
+# 1. 服务起来了
+curl.exe -s http://127.0.0.1:8000/health
+
+# 2. 带 token 能取到音色列表
+$token = (Select-String -Path .env -Pattern "^GATEWAY_TOKEN=").Line -replace "^GATEWAY_TOKEN=",""
+curl.exe -s -H "Authorization: Bearer $token" http://127.0.0.1:8000/v1/voices
+
+# 3. 配音真的能合成出声音
+curl.exe -s -X POST http://127.0.0.1:8000/v1/audio/speech `
+  -H "Authorization: Bearer $token" -H "Content-Type: application/json" `
+  -d '{"input":"你好，这是一次测试。","voice_id":"default"}' -o t.mp3
+(Get-Item t.mp3).Length   # 应该有几 MB 的音频，不是 0 字节
+
+# 4. 新能力：流式合成（音频边生成边发）
+curl.exe -s -N -X POST http://127.0.0.1:8000/v1/audio/speech `
+  -H "Authorization: Bearer $token" -H "Content-Type: application/json" `
+  -d '{"input":"这是一次流式合成测试。","voice_id":"default","stream":true}' `
+  -o s.mp3 -D s.headers
+Select-String -Path s.headers -Pattern "x-lumeo-stream"   # 应该看到 chunked
+
+# 5. 新能力：格式与语速
+curl.exe -s -X POST http://127.0.0.1:8000/v1/audio/speech `
+  -H "Authorization: Bearer $token" -H "Content-Type: application/json" `
+  -d '{"input":"格式测试。","voice_id":"default","response_format":"wav"}' -o f.wav
+curl.exe -s -X POST http://127.0.0.1:8000/v1/audio/speech `
+  -H "Authorization: Bearer $token" -H "Content-Type: application/json" `
+  -d '{"input":"语速测试。","voice_id":"default","response_format":"wav","speed":1.5}' -o g.wav
+(Get-Item f.wav).Length; (Get-Item g.wav).Length   # g.wav 应该明显短于 f.wav
+
+# 6. 看网关日志里流式有没有真的走通
+Get-Content gateway-native.err.log -Tail 50 | Select-String "streaming|stream"
+```
+
+> 原生部署没有 ffmpeg 在服务账户的 PATH 上，但 `lameenc` 是纯 Python 的，mp3 照样能出。
+> 只有 `opus` / `flac` 需要 ffmpeg，没有时会自动回退成 wav。
+
 **如果第 6 步的 `x-lumeo-stream` 没出现**，说明走的不是流式分支。检查容器日志里有没有
 `IndexTTS build has no streaming mode; falling back` —— 有这行说明装的 IndexTTS
 版本不支持流式，网关已自动回退到一次性合成，**功能正常，只是首批音频慢一点**。
@@ -139,6 +191,8 @@ ls -la /tmp/f.wav /tmp/g.wav   # g.wav 应该明显短于 f.wav
 | 症状 | 解决 |
 |---|---|
 | `docker compose up` 报 token 未设置 | 跑 `bash scripts/setup.sh` |
+| 更新后端口被占、网关起不来 | 旧的 python.exe 还在跑，先按上面的命令停掉它 |
+| 流式没生效但配音正常 | IndexTTS 版本不支持 `stream=True`，网关已自动回退，功能不受影响 |
 | `docker run --gpus all` 报错 | Docker Desktop → Settings → General → 勾 WSL2 engine → 重启 |
 | 容器里 `nvidia-smi` 看不到卡 | 更新 NVIDIA 驱动 + `wsl --update` |
 | 配音 404 | `models/voices/` 里没有 `.wav` |

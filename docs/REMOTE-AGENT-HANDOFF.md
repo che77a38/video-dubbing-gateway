@@ -35,7 +35,7 @@ content exactly.
 
 | Endpoint | Status | Notes |
 |---|---|---|
-| `/v1/audio/speech` | working | Fully local (IndexTTS-2.5 on the local GPU). Returns a real MP3: 22050 Hz, mono, 128 kb/s, `Content-Type: audio/mpeg`. |
+| `/v1/audio/speech` | working | Fully local (IndexTTS-2.5 on the local GPU). Returns a real MP3: 22050 Hz, mono, 128 kb/s, `Content-Type: audio/mpeg`. Takes `response_format` (mp3/wav/opus/flac/pcm), `speed` (0.5-2.0), `pitch` (+/-12 semitones) and `stream` (true streams the synthesis as it is produced). |
 | `/v1/audio/transcriptions` | working | Fully local (faster-whisper large-v3 on the local GPU). |
 | `/v1/chat/completions` | degraded | The MiniMax account hit its Token Plan quota and now answers `429` with error code 2056 ("已达到 Token Plan 用量上限"). This is a provider-side quota, not a gateway fault — the request reaches MiniMax and comes back rejected. TTS and ASR are unaffected because they never leave the machine. Top up the MiniMax plan or point `TRANSLATE_BASE_URL` at another provider to restore it. |
 
@@ -59,6 +59,9 @@ remote agent should know:
   fails on the read-only `C:\Users\...\AppData\Local\Temp`.
 - `TTS_MAX_WAIT_SECONDS=180`. A cold IndexTTS load takes ~45 s, so the
   default 60 s budget made the first `/audio/speech` call time out.
+- `lameenc` is installed in the IndexTTS venv, so MP3 encoding works even
+  though ffmpeg is not on the service account's PATH. `opus` and `flac` do
+  need ffmpeg and fall back to WAV without it.
 - The whisper model lives under
   `gateway/checkpoints/hf_cache/` (faster-whisper resolves it relative to its
   own working directory), not under `models/`.
@@ -153,6 +156,14 @@ curl -s -X POST https://dubbing.example.com/v1/audio/speech \
   -H "Authorization: Bearer $GATEWAY_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"input":"隧道测试。","voice_id":"default"}' -o test.mp3
+
+# 5. streaming synthesis (audio arrives while it is still being produced)
+curl -s -N -X POST https://dubbing.example.com/v1/audio/speech \
+  -H "Authorization: Bearer $GATEWAY_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"input":"隧道流式测试。","voice_id":"default","stream":true}' \
+  -o stream.mp3 -D stream.headers
+grep -i "x-lumeo-stream" stream.headers   # expect: chunked
 ```
 
 ---
