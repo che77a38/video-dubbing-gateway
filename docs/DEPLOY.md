@@ -252,21 +252,30 @@ curl http://localhost:8000/v1/voices
 
 ### 3.1 加载扩展
 
-```bash
-cd lumeo-selfhost/lumeo
-node scripts/build-targets.mjs --targets chrome --out dist --version 2.0.9
-```
+直接用仓库里构建好的包：
 
-产物：`dist/lumeo-v2.0.9-chrome.zip` 和 `dist/chrome/`（未打包目录）。
+```bash
+unzip lumeo-selfhost/release/lumeo-v2.0.9-chrome.zip -d ~/lumeo-extension
+```
 
 Chrome 里：
 
 1. 打开 `chrome://extensions`
 2. 右上角开 **开发者模式**
-3. 点 **加载已解压的扩展程序**，选 `lumeo-selfhost/lumeo/dist/chrome/` 目录
+3. 点 **加载已解压的扩展程序**，选 `~/lumeo-extension/` 目录
 4. 完成。插件图标出现。
 
+从源码构建（需要 Node 18+）：
+
+```bash
+cd lumeo-selfhost
+bash scripts/build-extension.sh     # 跑测试 + 构建 + 刷新 release/
+# 产物：lumeo/dist/lumeo-v2.0.9-chrome.zip 和 lumeo/dist/chrome/（未打包目录）
+```
+
 > 也可以直接解压 zip 后「加载已解压的扩展程序」选解压出来的文件夹。
+>
+> 校验下载的包：`cd release && shasum -a 256 -c SHA256SUMS.txt`
 
 ### 3.2 配置
 
@@ -385,6 +394,17 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/v1/voices
 curl -X POST http://localhost:8000/v1/audio/speech \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"input":"你好","voice_id":"default"}' -o /tmp/t.mp3 && ls -la /tmp/t.mp3
+
+# 流式合成（音频边生成边发）
+curl -N -X POST http://localhost:8000/v1/audio/speech \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"input":"流式测试","voice_id":"default","stream":true}' -o /tmp/s.mp3 -D /tmp/h.txt
+grep -i x-lumeo-stream /tmp/h.txt
+
+# 格式与语速
+curl -X POST http://localhost:8000/v1/audio/speech \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"input":"格式测试","voice_id":"default","response_format":"wav"}' -o /tmp/f.wav
 ```
 
 ---
@@ -407,7 +427,7 @@ lumeo-selfhost/
 │   ├── Dockerfile              # CUDA 12.8 + IndexTTS + faster-whisper
 │   ├── gateway.py              # FastAPI 网关（三个 OpenAI 形状端点 + 三道安全锁）
 │   ├── requirements.txt
-│   └── test_gateway.py         # 22 个契约测试
+│   └── test_gateway.py         # 32 个契约测试（含流式 / 格式 / 语速）
 ├── scripts/
 │   ├── setup.sh                # 一键部署（5070Ti 上跑这个）
 │   └── download-models.sh      # IndexTTS-2.5 checkpoint 下载

@@ -60,6 +60,14 @@ services:
       INDEXTTS_USE_EMO: ${INDEXTTS_USE_EMO:-0}
       EMO_AUDIO_PATH: ${EMO_AUDIO_PATH:-}
 
+      # --- Audio output ---
+      DEFAULT_AUDIO_FORMAT: ${DEFAULT_AUDIO_FORMAT:-mp3}
+      AUDIO_SAMPLE_RATE: ${AUDIO_SAMPLE_RATE:-24000}
+      DEFAULT_SPEED: ${DEFAULT_SPEED:-1.0}
+      MIN_SPEED: ${MIN_SPEED:-0.5}
+      MAX_SPEED: ${MAX_SPEED:-2.0}
+      TTS_STREAM_QUEUE_SIZE: ${TTS_STREAM_QUEUE_SIZE:-8}
+
       # --- Voices / cache / misc ---
       VOICES_DIR: /models/voices
       DEFAULT_VOICE: ${DEFAULT_VOICE:-default}

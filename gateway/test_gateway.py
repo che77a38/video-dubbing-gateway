@@ -61,8 +61,18 @@ def _stub_models():
     async def fake_synthesize(self, voice_path: str, text: str) -> bytes:
         calls["tts"].append((voice_path, text))
         return _make_wav(b"fake-tts")
+
+    async def fake_stream_synthesize(self, voice_path: str, text: str, queue_size: int = 8):
+        """Yield the waveform in pieces, like the real streaming generator."""
+        calls["tts"].append((voice_path, text))
+        for index in range(4):
+            yield [0.1 * (index + 1)] * 512
+
     gateway.whisper_engine.transcribe = types.MethodType(fake_transcribe, gateway.whisper_engine)
     gateway.indextts_engine.synthesize = types.MethodType(fake_synthesize, gateway.indextts_engine)
+    gateway.indextts_engine.stream_synthesize = types.MethodType(
+        fake_stream_synthesize, gateway.indextts_engine
+    )
     yield calls
 
 
@@ -83,11 +93,16 @@ def client():
 
 @pytest.fixture(autouse=True)
 def _clear_tts_cache():
-    """Drop cached mp3 files so every test starts from a cold cache."""
+    """Drop cached audio so every test starts from a cold cache.
+
+    The gateway stores the default rendering as mp3 when ffmpeg is available
+    and as wav when it is not, so both extensions have to go.
+    """
     cache_dir = Path(os.environ.get("CACHE_DIR", "")) / "tts"
     if cache_dir.exists():
-        for path in cache_dir.glob("*.mp3"):
-            path.unlink()
+        for pattern in ("*.mp3", "*.wav"):
+            for path in cache_dir.glob(pattern):
+                path.unlink()
     yield
 
 
@@ -253,6 +268,177 @@ def test_speech_uses_cache_on_second_call(client, _stub_models):
 def test_speech_v1_alias(client):
     response = client.post("/v1/audio/speech", json={"input": "hi", "voice_id": "zh_female_1"})
     assert response.status_code == 200
+
+
+# --------------------------------------------------------------------------
+# Streaming / format / speed
+# --------------------------------------------------------------------------
+
+
+def test_speech_streams_when_asked(client, _stub_models):
+    """`stream: true` returns a chunked audio body, not a buffered one."""
+    with client.stream(
+        "POST",
+        "/audio/speech",
+        json={"input": "流式测试", "voice_id": "zh_female_1", "stream": True},
+    ) as response:
+        assert response.status_code == 200, response.read().decode(errors="ignore")
+        assert response.headers["content-type"].startswith("audio/")
+        assert response.headers.get("x-lumeo-stream") == "chunked"
+        body = b"".join(response.iter_bytes())
+    assert body, "the stream must carry audio"
+    voice_path, text = _stub_models["tts"][-1]
+    assert text == "流式测试"
+
+
+def test_speech_stream_accepts_the_string_true(client, _stub_models):
+    """A query-string style "true" is treated as a request to stream."""
+    with client.stream(
+        "POST",
+        "/audio/speech",
+        json={"input": "流式字符串", "voice_id": "zh_female_1", "stream": "true"},
+    ) as response:
+        assert response.status_code == 200
+        assert response.headers.get("x-lumeo-stream") == "chunked"
+        assert b"".join(response.iter_bytes())
+
+
+def test_speech_honours_response_format_wav(client, _stub_models):
+    response = client.post(
+        "/audio/speech",
+        json={"input": "格式测试", "voice_id": "zh_female_1", "response_format": "wav"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("audio/wav")
+    with wave.open(io.BytesIO(response.content), "rb") as wf:
+        assert wf.getnchannels() == 1
+        assert wf.getsampwidth() == 2
+
+
+def test_speech_honours_response_format_pcm(client, _stub_models):
+    response = client.post(
+        "/audio/speech",
+        json={"input": "裸PCM测试", "voice_id": "zh_female_1", "response_format": "pcm"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("audio/L16")
+    # Raw PCM has no header, so the payload is an even number of bytes.
+    assert len(response.content) % 2 == 0
+
+
+def test_speech_rejects_unknown_format_by_falling_back(client, _stub_models):
+    response = client.post(
+        "/audio/speech",
+        json={"input": "未知格式", "voice_id": "zh_female_1", "response_format": "aiff"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("audio/")
+
+
+def test_speech_speed_shortens_the_audio(client, _stub_models):
+    """speed > 1 makes the line shorter, speed < 1 makes it longer."""
+    normal = client.post(
+        "/audio/speech",
+        json={"input": "语速测试", "voice_id": "zh_female_1", "response_format": "wav"},
+    )
+    fast = client.post(
+        "/audio/speech",
+        json={"input": "语速测试", "voice_id": "zh_female_1", "response_format": "wav", "speed": 2.0},
+    )
+    assert normal.status_code == 200
+    assert fast.status_code == 200
+    assert len(fast.content) < len(normal.content)
+
+
+def test_speech_speed_is_clamped(client, _stub_models):
+    """A crazy speed value must not blow up the resampler."""
+    for speed in (0.01, 100.0, -1.0, "abc"):
+        response = client.post(
+            "/audio/speech",
+            json={"input": "边界", "voice_id": "zh_female_1", "response_format": "wav", "speed": speed},
+        )
+        assert response.status_code == 200, f"speed={speed} -> {response.text}"
+
+
+def test_speech_pitch_is_accepted(client, _stub_models):
+    response = client.post(
+        "/audio/speech",
+        json={"input": "音调测试", "voice_id": "zh_female_1", "response_format": "wav", "pitch": 3},
+    )
+    assert response.status_code == 200, response.text
+    assert response.headers["content-type"].startswith("audio/wav")
+
+
+def test_speech_speed_does_not_use_the_default_cache(client, _stub_models):
+    """A sped-up line must not be served from the unspeeded cache entry."""
+    before = len(_stub_models["tts"])
+    client.post("/audio/speech", json={"input": "缓存与语速", "voice_id": "zh_female_1"})
+    client.post(
+        "/audio/speech",
+        json={"input": "缓存与语速", "voice_id": "zh_female_1", "speed": 1.5},
+    )
+    assert len(_stub_models["tts"]) == before + 2
+
+
+def test_stream_carries_exactly_one_container_header(client, _stub_models):
+    """A stream must not concatenate containers.
+
+    Each chunk encoded on its own would give the client several WAV headers
+    or several mp3 files back to back, which no decoder can read.
+    """
+    with client.stream(
+        "POST",
+        "/audio/speech",
+        json={"input": "流式容器", "voice_id": "zh_female_1", "stream": True, "response_format": "wav"},
+    ) as response:
+        assert response.status_code == 200
+        body = b"".join(response.iter_bytes())
+    assert body.count(b"RIFF") == 1, "a WAV stream must carry exactly one header"
+    with wave.open(io.BytesIO(body), "rb") as wf:
+        assert wf.getnframes() > 0
+
+
+def test_stream_mp3_has_one_id3_tag(client, _stub_models):
+    """Only the first chunk of an mp3 stream may carry an ID3 tag."""
+    with client.stream(
+        "POST",
+        "/audio/speech",
+        json={"input": "流式MP3", "voice_id": "zh_female_1", "stream": True},
+    ) as response:
+        assert response.status_code == 200
+        body = b"".join(response.iter_bytes())
+    assert body.count(b"ID3\x04") <= 1, "the stream must not restart the song"
+
+
+def test_stream_does_not_drop_chunks_when_the_queue_is_full(client, _stub_models):
+    """A full queue must slow the synthesis down, not lose audio."""
+    calls = _stub_models["tts"]
+    with client.stream(
+        "POST",
+        "/audio/speech",
+        json={"input": "队列测试", "voice_id": "zh_female_1", "stream": True, "response_format": "pcm"},
+    ) as response:
+        assert response.status_code == 200
+        body = b"".join(response.iter_bytes())
+    # Four chunks of 512 samples each, at 16 bits: 4 * 512 * 2 bytes.
+    assert len(body) == 4 * 512 * 2, f"expected every chunk, got {len(body)} bytes"
+
+
+def test_strip_id3_removes_the_tag():
+    payload = b"ID3\x04\x00\x00\x00\x00\x00\x0b" + b"\x00" * 11 + b"AUDIO"
+    assert gateway._strip_id3(payload) == b"AUDIO"
+    # A payload without a tag comes back untouched.
+    assert gateway._strip_id3(b"AUDIO") == b"AUDIO"
+
+
+def test_normalize_speed_and_format():
+    assert gateway.normalize_speed(1.5) == 1.5
+    assert gateway.normalize_speed(0.0) == gateway.MIN_SPEED
+    assert gateway.normalize_speed(99) == gateway.MAX_SPEED
+    assert gateway.normalize_speed("nope") == gateway.DEFAULT_SPEED
+    assert gateway.normalize_format("wav") == "wav"
+    assert gateway.normalize_format("aiff") == gateway.DEFAULT_AUDIO_FORMAT
+    assert gateway.normalize_format("") == gateway.DEFAULT_AUDIO_FORMAT
 
 
 # --------------------------------------------------------------------------

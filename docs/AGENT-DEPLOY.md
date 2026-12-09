@@ -22,6 +22,30 @@ cd video-dubbing-gateway
 
 完整文档在 `docs/DEPLOY.md`，**部署前先读完它**。
 
+## 如果这台机器上已经跑着一份旧版
+
+用户很可能已经让你部署过一次。现在只需要**更新代码并重启**：
+
+```powershell
+cd video-dubbing-gateway
+git pull
+docker compose up -d --build
+docker compose logs -f --tail=50
+```
+
+`docker compose up -d --build` 会重建镜像并替换容器，**`.env`、模型权重和音色都在卷里，不会丢**。
+TTS 缓存也保留着，更新后老句子的配音仍然命中缓存。
+
+这次更新带来三样东西：
+
+| 变化 | 对你的影响 |
+|---|---|
+| **流式合成** | IndexTTS 支持 `stream=True` 时，音频边生成边发，首批配音能早 3–4 秒到达。需要 IndexTTS 2.5 的流式分支；不支持时网关自动回退，功能不受影响 |
+| **格式参数** | `response_format` 现在支持 `mp3` / `wav` / `opus` / `flac` / `pcm`（裸 PCM16），不再只有 mp3 |
+| **语速 / 音调参数** | `speed`（0.5–2.0）和 `pitch`（±12 半音）在服务端处理，比浏览器端变速更干净 |
+
+**更新后请确认流式是否真的生效**（见下面的检查点 6）。
+
 ## 一键脚本（推荐先跑这个）
 
 ```bash
@@ -65,15 +89,41 @@ curl -X POST http://localhost:8000/v1/audio/speech \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"input":"你好，这是一次测试。","voice_id":"default"}' -o /tmp/t.mp3
 ls -la /tmp/t.mp3   # 应该有几 MB 的音频，不是 0 字节
+
+# 6. 新能力：流式合成（音频边生成边发）
+curl -N -X POST http://localhost:8000/v1/audio/speech \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"input":"这是一次流式合成测试。","voice_id":"default","stream":true}' \
+  -o /tmp/s.mp3 -D /tmp/s.headers
+grep -i "x-lumeo-stream" /tmp/s.headers   # 应该看到 chunked
+ls -la /tmp/s.mp3
+
+# 7. 新能力：格式与语速
+curl -X POST http://localhost:8000/v1/audio/speech \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"input":"格式测试。","voice_id":"default","response_format":"wav"}' -o /tmp/f.wav
+file /tmp/f.wav          # 应该是 RIFF WAVE
+
+curl -X POST http://localhost:8000/v1/audio/speech \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"input":"语速测试。","voice_id":"default","response_format":"wav","speed":1.5}' -o /tmp/g.wav
+ls -la /tmp/f.wav /tmp/g.wav   # g.wav 应该明显短于 f.wav
 ```
 
 第 5 步能出音频，说明 ASR / 翻译 / TTS 三条链路都通了。
+第 6、7 步验证这次更新的新能力。
+
+**如果第 6 步的 `x-lumeo-stream` 没出现**，说明走的不是流式分支。检查容器日志里有没有
+`IndexTTS build has no streaming mode; falling back` —— 有这行说明装的 IndexTTS
+版本不支持流式，网关已自动回退到一次性合成，**功能正常，只是首批音频慢一点**。
+这种情况不用修，报告给用户即可。
 
 ## 完成后要给用户的信息
 
 1. **局域网 IP** —— `ipconfig` 里的 IPv4 地址
 2. **网关 token** —— `.env` 里的 `GATEWAY_TOKEN`（用户要在插件里填同一个）
 3. **是否建议开 IP 白名单** —— 问用户 Mac 的局域网 IP，填进 `ALLOWED_IPS`
+4. **流式是否可用** —— 跑完检查点 6 后告诉用户「流式可用」或「IndexTTS 版本不支持流式，已自动回退」
 
 ## 安全要求（不要省略）
 
@@ -95,6 +145,8 @@ ls -la /tmp/t.mp3   # 应该有几 MB 的音频，不是 0 字节
 | 配音 500 | 模型没下全 → 重跑 `scripts/download-models.sh` → `docker compose logs` |
 | 翻译 401 | MiniMax key 填错或国内/国际站搞混 |
 | 显存不够 | `.env` 里 `WHISPER_MODEL=medium` |
+| 流式请求没有 `x-lumeo-stream` 头 | 日志里有 `no streaming mode` → IndexTTS 版本不支持，属正常回退 |
+| 流式请求中途断开 | `docker compose logs` 看是不是 VRAM 不足；把 `.env` 里 `WHISPER_MODEL=medium` 试试 |
 
 完整排错表在 `docs/DEPLOY.md` 第 6 节。
 

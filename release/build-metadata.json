@@ -3,8 +3,9 @@
   "targets": {
     "chrome": {
       "file": "lumeo-v2.0.9-chrome.zip",
-      "sha256": "f3c03cb60c6675043aa9f2e6ac3391590058fe4bf1521127698803323cbda7dc",
-      "files": 38
+      "sha256": "8d51d2691a17036ca3c2d7b00857a02f78ce7c2b86b5ad4025b339fd29bcc927",
+      "files": 39
     }
-  }
+  },
+  "note": "Built from the feature/self-hosted-gateway branch: buffered playback, streaming synthesis, gateway voice list."
 }

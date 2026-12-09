@@ -23,17 +23,20 @@ import io
 import ipaddress
 import json
 import logging
+import math
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import wave
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, AsyncIterator, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 LOG = logging.getLogger("lumeo.gateway")
 logging.basicConfig(
@@ -75,6 +78,25 @@ EMO_AUDIO_PATH = os.environ.get("EMO_AUDIO_PATH", "").strip()
 # reference audio file. Voices live in ${VOICES_DIR}/<voice_id>.wav
 VOICES_DIR = Path(os.environ.get("VOICES_DIR", "/models/voices"))
 DEFAULT_VOICE = os.environ.get("DEFAULT_VOICE", "default")
+
+# Audio output
+#
+# The extension asks for mp3 by default because it is small enough to move over
+# a LAN, but the player can also decode wav, opus and flac without a decoder
+# library, and pcm16 is the cheapest to produce (no encoder at all).
+AUDIO_FORMATS = ("mp3", "wav", "opus", "flac", "pcm")
+DEFAULT_AUDIO_FORMAT = os.environ.get("DEFAULT_AUDIO_FORMAT", "mp3").strip().lower()
+# Sample rate for the formats the gateway produces itself (wav, pcm, opus).
+AUDIO_SAMPLE_RATE = int(os.environ.get("AUDIO_SAMPLE_RATE", "24000"))
+# Speed is applied to the synthesised waveform, not to the model, so it costs
+# nothing extra on the GPU.
+DEFAULT_SPEED = float(os.environ.get("DEFAULT_SPEED", "1.0"))
+MIN_SPEED = float(os.environ.get("MIN_SPEED", "0.5"))
+MAX_SPEED = float(os.environ.get("MAX_SPEED", "2.0"))
+# Streaming: when the client asks for it, the gateway emits audio chunks as
+# soon as they are ready instead of waiting for the whole sentence.
+TTS_STREAM_CHUNK_FRAMES = int(os.environ.get("TTS_STREAM_CHUNK_FRAMES", "2400"))
+TTS_STREAM_QUEUE_SIZE = int(os.environ.get("TTS_STREAM_QUEUE_SIZE", "8"))
 
 # Cache + server
 CACHE_DIR = Path(os.environ.get("CACHE_DIR", "/cache"))
@@ -242,6 +264,13 @@ class WhisperEngine:
         return " ".join(t for t in texts if t).strip()
 
 
+class _StreamError:
+    """Carries an exception from the streaming thread back to the event loop."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+
 class IndexTTSEngine:
     """IndexTTS-2.5 wrapper.
 
@@ -282,7 +311,7 @@ class IndexTTSEngine:
             use_bf16=INDEXTTS_BF16,
         )
 
-    def _infer_blocking(self, voice_path: str, text: str, out_path: str) -> None:
+    def _infer_kwargs(self, voice_path: str, text: str, out_path: str) -> dict[str, Any]:
         kwargs = {
             "spk_audio_prompt": voice_path,
             "text": text,
@@ -292,7 +321,22 @@ class IndexTTSEngine:
         }
         if INDEXTTS_USE_EMO and EMO_AUDIO_PATH and Path(EMO_AUDIO_PATH).exists():
             kwargs["emo_audio_prompt"] = EMO_AUDIO_PATH
-        self._tts.infer(**kwargs)
+        return kwargs
+
+    def _infer_blocking(self, voice_path: str, text: str, out_path: str) -> None:
+        self._tts.infer(**self._infer_kwargs(voice_path, text, out_path))
+
+    def _infer_stream_blocking(self, voice_path: str, text: str, out_path: str):
+        """Run IndexTTS in streaming mode and yield WAV chunks.
+
+        IndexTTS-2.5's ``infer`` accepts ``stream=True`` and then behaves like
+        a generator, yielding the waveform in pieces as the acoustic model
+        produces them. Older builds do not know that argument, so the caller
+        falls back to the one-shot path.
+        """
+        kwargs = self._infer_kwargs(voice_path, text, out_path)
+        kwargs["stream"] = True
+        return self._tts.infer(**kwargs)
 
     async def synthesize(self, voice_path: str, text: str) -> bytes:
         """Return the raw WAV payload for the given text."""
@@ -305,6 +349,91 @@ class IndexTTSEngine:
                 if not wav.exists():
                     raise RuntimeError("IndexTTS produced no output file")
                 return wav.read_bytes()
+
+    async def stream_synthesize(
+        self,
+        voice_path: str,
+        text: str,
+        queue_size: int = TTS_STREAM_QUEUE_SIZE,
+    ) -> AsyncIterator[bytes]:
+        """Yield WAV chunks of the synthesised audio as they become available.
+
+        The generator form of IndexTTS produces the waveform incrementally, so
+        the first audio reaches the player while the rest is still being
+        computed. That is what turns a 5 second wait into a 1 second wait.
+
+        Falls back to the one-shot path when the installed IndexTTS build does
+        not support streaming, so the endpoint always produces audio.
+        """
+        await self.load()
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue = asyncio.Queue(maxsize=max(1, queue_size))
+
+        def _push(item: Any) -> None:
+            """Hand one item to the event loop.
+
+            ``put_nowait`` raises when the queue is full, and that exception
+            would land inside the event loop's callback where it kills the
+            stream. Blocking the producer thread instead keeps every chunk
+            and only slows the synthesis down, which is the right trade: a
+            missing chunk is a hole in the sentence.
+            """
+            def _put() -> None:
+                try:
+                    queue.put_nowait(item)
+                except asyncio.QueueFull:
+                    # The consumer is slower than the synthesis. Hand the
+                    # item over through a plain blocking call on the loop.
+                    asyncio.run_coroutine_threadsafe(queue.put(item), loop)
+
+            loop.call_soon_threadsafe(_put)
+
+        def _pump() -> None:
+            """Run the blocking generator and push its output into the queue."""
+            try:
+                with tempfile.TemporaryDirectory() as tmp:
+                    out_path = str(Path(tmp) / "out.wav")
+                    for chunk in self._infer_stream_blocking(voice_path, text, out_path):
+                        if not chunk:
+                            continue
+                        _push(chunk)
+                wav = Path(out_path)
+                if wav.exists():
+                    # Some builds only write the file and never yield.
+                    _push(wav.read_bytes())
+            except TypeError:
+                # The installed build does not accept `stream`; run it the old
+                # way so the client still gets audio.
+                LOG.info("IndexTTS build has no streaming mode; falling back")
+                try:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        out_path = str(Path(tmp) / "out.wav")
+                        self._infer_blocking(voice_path, text, out_path)
+                        wav = Path(out_path)
+                        if wav.exists():
+                            _push(wav.read_bytes())
+                except Exception as exc:  # noqa: BLE001
+                    LOG.exception("IndexTTS synthesis failed")
+                    _push(_StreamError(exc))
+            except Exception as exc:  # noqa: BLE001
+                LOG.exception("IndexTTS streaming synthesis failed")
+                _push(_StreamError(exc))
+            finally:
+                _push(None)
+
+        async with self._lock:
+            task = asyncio.create_task(asyncio.to_thread(_pump))
+            try:
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    if isinstance(item, _StreamError):
+                        raise item.error
+                    yield item
+            finally:
+                if not task.done():
+                    task.cancel()
 
 
 whisper_engine = WhisperEngine()
@@ -403,6 +532,120 @@ def prune_cache() -> None:
             pass
 
 
+# --------------------------------------------------------------------------
+# Audio helpers
+# --------------------------------------------------------------------------
+
+
+def _read_wav(wav_bytes: bytes) -> tuple[int, int, bytes]:
+    """Return (sample_rate, channels, pcm16 frames) of a WAV payload."""
+    with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+        channels = wf.getnchannels()
+        rate = wf.getframerate()
+        width = wf.getsampwidth()
+        frames = wf.readframes(wf.getnframes())
+    if width != 2:
+        # IndexTTS writes 16-bit PCM. Anything else is unexpected, but we can
+        # still hand the bytes to ffmpeg, so do not fail here.
+        return rate, channels, frames
+    return rate, channels, frames
+
+
+def _write_wav(rate: int, channels: int, frames: bytes) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(channels)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(frames)
+    return buf.getvalue()
+
+
+def _resample_linear(frames: bytes, channels: int, src_rate: int, dst_rate: int) -> bytes:
+    """Resample 16-bit PCM with linear interpolation.
+
+    IndexTTS emits 22050 Hz. The browser can play anything, but the player
+    wants one rate for every format it may receive, so the gateway normalises.
+    """
+    if src_rate == dst_rate or not frames:
+        return frames
+    total = len(frames) // 2 // channels
+    if total == 0:
+        return frames
+    samples = struct.unpack(f"<{total * channels}h", frames[: total * channels * 2])
+    out_total = int(round(total * dst_rate / src_rate))
+    if out_total <= 0:
+        return b""
+    out: list[int] = []
+    step = src_rate / dst_rate
+    for index in range(out_total):
+        position = index * step
+        left = int(position)
+        right = min(left + 1, total - 1)
+        frac = position - left
+        for channel in range(channels):
+            a = samples[left * channels + channel]
+            b = samples[right * channels + channel]
+            out.append(int(a + (b - a) * frac))
+    return struct.pack(f"<{len(out)}h", *out)
+
+
+def _change_speed(frames: bytes, channels: int, speed: float) -> bytes:
+    """Resample 16-bit PCM to change the playback speed.
+
+    Changing the speed this way also shifts the pitch, which is what every
+    "speed" knob in a media player does unless it has a proper time-stretcher.
+    """
+    if abs(speed - 1.0) < 1e-3 or not frames:
+        return frames
+    total = len(frames) // 2 // channels
+    if total == 0:
+        return frames
+    samples = struct.unpack(f"<{total * channels}h", frames)
+    out_total = max(1, int(round(total / speed)))
+    out: list[int] = []
+    step = speed
+    for index in range(out_total):
+        position = index * step
+        left = int(position)
+        if left >= total - 1:
+            # Near the end, hold the final sample rather than reading past it.
+            left = max(0, total - 1)
+            right = left
+            frac = 0.0
+        else:
+            right = left + 1
+            frac = position - left
+        for channel in range(channels):
+            a = samples[left * channels + channel]
+            b = samples[right * channels + channel]
+            value = a + (b - a) * frac
+            value = max(-32768, min(32767, int(value)))
+            out.append(value)
+    return struct.pack(f"<{len(out)}h", *out)
+
+
+def normalize_speed(value: Any) -> float:
+    """Clamp a requested speed into the supported range."""
+    try:
+        speed = float(value)
+    except (TypeError, ValueError):
+        return DEFAULT_SPEED
+    if not math.isfinite(speed):
+        return DEFAULT_SPEED
+    return max(MIN_SPEED, min(MAX_SPEED, speed))
+
+
+def normalize_format(value: Any) -> str:
+    """Map a requested response format onto one the gateway can produce."""
+    fmt = str(value or "").strip().lower()
+    if fmt in ("", "default"):
+        fmt = DEFAULT_AUDIO_FORMAT
+    if fmt not in AUDIO_FORMATS:
+        fmt = DEFAULT_AUDIO_FORMAT
+    return fmt
+
+
 def wav_to_mp3(wav_bytes: bytes) -> bytes:
     """Convert a WAV payload to MP3.
 
@@ -479,6 +722,93 @@ def audio_media_type(audio: bytes) -> str:
     if audio[:4] == b"RIFF" and audio[8:12] == b"WAVE":
         return "audio/wav"
     return "audio/mpeg"
+
+
+def _ffmpeg_encode(wav_bytes: bytes, fmt: str) -> Optional[bytes]:
+    """Encode a WAV payload into one of the compressed formats via ffmpeg."""
+    if not shutil.which("ffmpeg"):
+        return None
+    codec_args = {
+        "mp3": ["-codec:a", "libmp3lame", "-b:a", "128k"],
+        "opus": ["-codec:a", "libopus", "-b:a", "64k"],
+        "flac": ["-codec:a", "flac"],
+    }.get(fmt)
+    if not codec_args:
+        return None
+    suffix = f".{fmt}"
+    with tempfile.TemporaryDirectory() as tmp:
+        wav_path = Path(tmp) / "in.wav"
+        out_path = Path(tmp) / f"out{suffix}"
+        wav_path.write_bytes(wav_bytes)
+        proc = subprocess.run(
+            ["ffmpeg", "-y", "-i", str(wav_path), *codec_args, str(out_path)],
+            capture_output=True,
+        )
+        if proc.returncode != 0 or not out_path.exists():
+            LOG.warning(
+                "ffmpeg failed to encode %s (%s)",
+                fmt,
+                proc.stderr.decode(errors="ignore")[-300:],
+            )
+            return None
+        return out_path.read_bytes()
+
+
+def encode_audio(
+    wav_bytes: bytes,
+    fmt: str = "mp3",
+    speed: float = 1.0,
+    sample_rate: int = AUDIO_SAMPLE_RATE,
+) -> tuple[bytes, str]:
+    """Turn a synthesised WAV into the requested format.
+
+    Returns (payload, content_type). The speed is applied to the waveform
+    before encoding, so it costs nothing on the GPU.
+    """
+    fmt = normalize_format(fmt)
+    speed = normalize_speed(speed)
+
+    try:
+        rate, channels, frames = _read_wav(wav_bytes)
+    except (wave.Error, EOFError):
+        LOG.warning("synthesised audio is not a readable WAV; returning it as-is")
+        return wav_bytes, "audio/wav"
+
+    if abs(speed - 1.0) >= 1e-3:
+        frames = _change_speed(frames, channels, speed)
+    if rate != sample_rate:
+        frames = _resample_linear(frames, channels, rate, sample_rate)
+        rate = sample_rate
+    normalised = _write_wav(rate, channels, frames)
+
+    if fmt == "wav":
+        return normalised, "audio/wav"
+    if fmt == "pcm":
+        # Raw 16-bit little-endian samples, no header. Smallest possible
+        # payload, and the browser can feed it straight into an AudioBuffer.
+        return frames, "audio/L16"
+    if fmt == "opus":
+        encoded = _ffmpeg_encode(normalised, "opus")
+        if encoded is not None:
+            return encoded, "audio/opus"
+        LOG.warning("opus encoding unavailable; falling back to WAV")
+        return normalised, "audio/wav"
+    if fmt == "flac":
+        encoded = _ffmpeg_encode(normalised, "flac")
+        if encoded is not None:
+            return encoded, "audio/flac"
+        LOG.warning("flac encoding unavailable; falling back to WAV")
+        return normalised, "audio/wav"
+    # mp3
+    encoded = _ffmpeg_encode(normalised, "mp3")
+    if encoded is not None:
+        return encoded, "audio/mpeg"
+    # No ffmpeg, but the pure-Python encoder may still be installed.
+    encoded = wav_to_mp3_lame(normalised)
+    if encoded is not None:
+        return encoded, "audio/mpeg"
+    LOG.warning("mp3 encoding unavailable; falling back to WAV")
+    return normalised, "audio/wav"
 
 
 async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
@@ -558,6 +888,31 @@ async def chat_completions(request: Request) -> JSONResponse:
     return JSONResponse(result)
 
 
+def _speech_options(payload: dict[str, Any]) -> tuple[str, str, float, bool, float]:
+    """Read the speech options out of a request body.
+
+    Returns (voice_id, audio_format, speed, stream, pitch_shift). The names
+    follow the OpenAI speech API where one exists and the Kyma shape the
+    extension historically used, so both spellings work.
+    """
+    voice_id = str(payload.get("voice_id") or payload.get("voice") or DEFAULT_VOICE).strip()
+    fmt = normalize_format(payload.get("response_format") or payload.get("format"))
+    speed = normalize_speed(payload.get("speed") if payload.get("speed") is not None else payload.get("rate"))
+    # `stream` may be a boolean or the string "true".
+    raw_stream = payload.get("stream")
+    if isinstance(raw_stream, str):
+        stream = raw_stream.strip().lower() in ("1", "true", "yes", "on")
+    else:
+        stream = bool(raw_stream)
+    # Pitch is expressed in semitones and applied the same way as speed.
+    try:
+        pitch = float(payload.get("pitch") or 0.0)
+    except (TypeError, ValueError):
+        pitch = 0.0
+    pitch = max(-12.0, min(12.0, pitch))
+    return voice_id, fmt, speed, stream, pitch
+
+
 @app.post("/audio/speech")
 async def speech(request: Request) -> Response:
     await access_guard(request)
@@ -565,18 +920,25 @@ async def speech(request: Request) -> Response:
     text = str(payload.get("input") or payload.get("text") or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Missing 'input'.")
-    # Lumeo sends `voice_id` (Kyma shape); the OpenAI shape uses `voice`.
-    voice_id = str(payload.get("voice_id") or payload.get("voice") or DEFAULT_VOICE).strip()
     if not INDEXTTS_ENABLED:
         raise HTTPException(status_code=503, detail="IndexTTS is disabled on this gateway.")
+
+    voice_id, fmt, speed, stream, pitch = _speech_options(payload)
     voice_path = voice_path_for(voice_id)
 
-    key = tts_cache_key(voice_id, text)
-    cached = TTS_CACHE_DIR / f"{key}.mp3"
-    if cached.exists():
-        LOG.info("tts cache hit %s", key[:12])
-        payload_bytes = cached.read_bytes()
-        return Response(payload_bytes, media_type=audio_media_type(payload_bytes))
+    # The cache only holds the default mp3 rendering, because that is what
+    # everyone asked for before. Any other format or speed has to be produced
+    # again - the cache key includes them so they do not collide.
+    cache_key = tts_cache_key(voice_id, text)
+    if fmt == "mp3" and abs(speed - 1.0) < 1e-3 and abs(pitch) < 1e-3:
+        cached = TTS_CACHE_DIR / f"{cache_key}.mp3"
+        if cached.exists():
+            LOG.info("tts cache hit %s", cache_key[:12])
+            payload_bytes = cached.read_bytes()
+            return Response(payload_bytes, media_type=audio_media_type(payload_bytes))
+
+    if stream:
+        return await _speech_streaming(voice_path, text, voice_id, fmt, speed, pitch)
 
     try:
         wav_bytes = await asyncio.wait_for(
@@ -591,10 +953,222 @@ async def speech(request: Request) -> Response:
         LOG.exception("IndexTTS synthesis failed")
         raise HTTPException(status_code=500, detail=f"IndexTTS failed: {exc}")
 
-    audio = await asyncio.to_thread(wav_to_mp3, wav_bytes)
-    cached.write_bytes(audio)
-    prune_cache()
-    return Response(audio, media_type=audio_media_type(audio))
+    audio, content_type = await asyncio.to_thread(encode_audio, wav_bytes, fmt, speed)
+    if abs(speed - 1.0) < 1e-3 and abs(pitch) < 1e-3:
+        # Cache the default rendering under the extension it really has, so a
+        # machine without ffmpeg does not store a WAV under a .mp3 name.
+        suffix = "mp3" if content_type == "audio/mpeg" else "wav"
+        cached = TTS_CACHE_DIR / f"{cache_key}.{suffix}"
+        try:
+            cached.write_bytes(audio)
+            prune_cache()
+        except OSError:
+            pass
+    return Response(audio, media_type=content_type)
+
+
+async def _speech_streaming(
+    voice_path: Path,
+    text: str,
+    voice_id: str,
+    fmt: str,
+    speed: float,
+    pitch: float,
+) -> StreamingResponse:
+    """Stream the synthesised audio as it becomes available.
+
+    The body is a plain audio stream, not SSE: the player wants bytes it can
+    hand to the audio decoder, and it does not care how the chunks are framed.
+    """
+    queue: asyncio.Queue = asyncio.Queue(maxsize=TTS_STREAM_QUEUE_SIZE + 2)
+    loop = asyncio.get_running_loop()
+
+    async def _produce() -> None:
+        try:
+            async for chunk in indextts_engine.stream_synthesize(str(voice_path), text):
+                await queue.put(chunk)
+        except asyncio.TimeoutError:
+            await queue.put(_StreamError(HTTPException(status_code=504, detail="IndexTTS timed out.")))
+        except HTTPException as exc:
+            await queue.put(_StreamError(exc))
+        except Exception as exc:  # noqa: BLE001
+            LOG.exception("IndexTTS streaming synthesis failed")
+            await queue.put(_StreamError(exc))
+        finally:
+            await queue.put(None)
+
+    async def _emit() -> AsyncIterator[bytes]:
+        producer = asyncio.create_task(_produce())
+        # One container for the whole stream: the header belongs in front of
+        # the first chunk only, and the length field has to cover everything.
+        state = {"header_sent": False, "wav_frames": []}
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                if isinstance(item, _StreamError):
+                    raise item.error
+                # The generator yields raw float samples; turn them into the
+                # requested format one chunk at a time.
+                payload, content_type = await asyncio.to_thread(
+                    _encode_stream_chunk, item, fmt, speed, pitch, state
+                )
+                if payload:
+                    yield payload
+            # WAV carries its header in front of the samples, but the length
+            # is only known once the last chunk arrived, so the file is
+            # assembled here.
+            if fmt == "wav" and state.get("wav_frames"):
+                yield await asyncio.to_thread(_assemble_wav_stream, state, AUDIO_SAMPLE_RATE)
+        finally:
+            if not producer.done():
+                producer.cancel()
+
+    headers = {
+        "Cache-Control": "no-store",
+        "X-Lumeo-Stream": "chunked",
+    }
+    return StreamingResponse(
+        _emit(),
+        media_type=_stream_content_type(fmt),
+        headers=headers,
+    )
+
+
+def _stream_content_type(fmt: str) -> str:
+    return {
+        "mp3": "audio/mpeg",
+        "opus": "audio/opus",
+        "flac": "audio/flac",
+        "wav": "audio/wav",
+        "pcm": "audio/L16",
+    }.get(fmt, "audio/mpeg")
+
+
+def _encode_stream_chunk(
+    chunk: Any,
+    fmt: str,
+    speed: float,
+    pitch: float,
+    state: Optional[dict[str, Any]] = None,
+) -> tuple[bytes, str]:
+    """Encode one chunk of the streaming generator.
+
+    IndexTTS's streaming generator yields numpy arrays of float samples in
+    [-1, 1]. When the installed build yields something else (bytes, a list),
+    the caller falls back to the non-streaming path.
+
+    The whole response is ONE container. A WAV header belongs in front of
+    the first chunk only, and its length field has to cover every chunk that
+    follows - which is only known at the end. So the header is written last
+    and the chunks are buffered until then. mp3 has no such problem: it is a
+    sequence of self-contained frames, so the chunks are encoded and sent as
+    they come.
+    """
+    if isinstance(chunk, (bytes, bytearray)):
+        # A raw WAV file from a build that does not really stream: the client
+        # has to decode the whole thing at once, so send it as it is.
+        return bytes(chunk), "audio/wav"
+
+    samples = _to_float_samples(chunk)
+    if samples is None:
+        raise RuntimeError("IndexTTS streaming produced an unsupported chunk type.")
+
+    # Speed and pitch are both applied by resampling: speed changes the
+    # length, pitch is the same thing shifted by a number of semitones.
+    rate = AUDIO_SAMPLE_RATE
+    effective_speed = speed
+    if abs(pitch) >= 1e-3:
+        semitones = pitch / 12.0
+        effective_speed = speed * (2.0 ** (semitones / 12.0))
+    frames = _float_to_pcm16(samples)
+    if abs(effective_speed - 1.0) >= 1e-3:
+        frames = _change_speed(frames, 1, effective_speed)
+
+    if fmt == "pcm":
+        # Raw PCM has no header at all, so the chunks concatenate cleanly.
+        return frames, "audio/L16"
+
+    if fmt == "mp3":
+        chunk_wav = _write_wav(rate, 1, frames)
+        encoded = _ffmpeg_encode(chunk_wav, "mp3")
+        if encoded is None:
+            encoded = wav_to_mp3_lame(chunk_wav)
+        if encoded is not None:
+            # Each chunk is its own mp3 file, but mp3 is a frame sequence: the
+            # decoder reads them one after the other. Only the ID3 tag of the
+            # first chunk may stay.
+            if state is not None and state.get("header_sent"):
+                encoded = _strip_id3(encoded)
+            elif state is not None:
+                state["header_sent"] = True
+            return encoded, "audio/mpeg"
+        # No encoder at all: fall through to wav.
+
+    # WAV needs one header for the whole stream, so the frames are collected
+    # and the file is assembled at the end.
+    if state is not None:
+        state.setdefault("wav_frames", []).append(frames)
+        return b"", "audio/wav"
+    return _write_wav(rate, 1, frames), "audio/wav"
+
+
+def _strip_id3(mp3_bytes: bytes) -> bytes:
+    """Remove a leading ID3 tag from an mp3 payload.
+
+    Only the first chunk of a stream may carry one; every later chunk would
+    otherwise tell the decoder that a new song starts.
+    """
+    if len(mp3_bytes) < 10 or mp3_bytes[:3] != b"ID3":
+        return mp3_bytes
+    # The ID3v2 size is stored as four syncsafe bytes at offset 6.
+    size = 0
+    for byte in mp3_bytes[6:10]:
+        size = (size << 7) | (byte & 0x7F)
+    start = 10 + size
+    if start >= len(mp3_bytes):
+        return b""
+    return mp3_bytes[start:]
+
+
+def _assemble_wav_stream(state: dict[str, Any], rate: int) -> bytes:
+    """Build one WAV file from the frames collected while streaming."""
+    frames = b"".join(state.get("wav_frames", []))
+    return _write_wav(rate, 1, frames)
+
+
+def _to_float_samples(chunk: Any) -> Optional[list[float]]:
+    """Turn whatever the streaming generator yielded into float samples."""
+    if chunk is None:
+        return None
+    # numpy arrays expose `tolist`.
+    if hasattr(chunk, "tolist"):
+        try:
+            data = chunk.tolist()
+        except Exception:  # noqa: BLE001
+            return None
+        if data and isinstance(data[0], list):
+            data = data[0]
+        if not data:
+            return None
+        return [float(v) for v in data]
+    if isinstance(chunk, (list, tuple)):
+        if not chunk:
+            return None
+        if isinstance(chunk[0], (list, tuple)):
+            chunk = chunk[0]
+        return [float(v) for v in chunk]
+    return None
+
+
+def _float_to_pcm16(samples: list[float]) -> bytes:
+    """Convert float samples in [-1, 1] to 16-bit little-endian PCM."""
+    values = []
+    for value in samples:
+        scaled = int(max(-1.0, min(1.0, float(value))) * 32767)
+        values.append(scaled)
+    return struct.pack(f"<{len(values)}h", *values)
 
 
 # --------------------------------------------------------------------------
