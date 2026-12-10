@@ -1245,10 +1245,76 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 
+_PROVIDER_HEALTH_TTL = 60.0
+# time.monotonic() starts near zero on a fresh process, so a timestamp of 0
+# would look like "just checked" rather than "never checked". None is the
+# honest value for that.
+_provider_health_cache: dict[str, Any] = {"at": None, "status": "", "code": None}
+
+
+async def _provider_health() -> tuple[str, Optional[int]]:
+    """Ask the provider how it is, at most once a minute.
+
+    The answer is cached because /health is polled, and a poll that costs a
+    token would make the gateway spend the plan it is trying to protect.
+    """
+    now = time.monotonic()
+    checked_at = _provider_health_cache["at"]
+    if checked_at is not None and now - checked_at < _PROVIDER_HEALTH_TTL:
+        return _provider_health_cache["status"], _provider_health_cache["code"]
+
+    status = "unknown"
+    code: Optional[int] = None
+    if not TRANSLATE_API_KEY:
+        status = "no key configured"
+    else:
+        try:
+            import httpx
+
+            async with _translate_client() as client:
+                response = await client.post(
+                    f"{TRANSLATE_BASE_URL}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {TRANSLATE_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": TRANSLATE_MODEL,
+                        "messages": [{"role": "user", "content": "ping"}],
+                        "max_tokens": 1,
+                    },
+                    timeout=15.0,
+                )
+            code = response.status_code
+            if code < 400:
+                status = "ok"
+            elif code == 429:
+                status = "quota exhausted (429)"
+            elif code in (401, 403):
+                status = "the provider rejected the key"
+            else:
+                status = f"the provider answered {code}"
+        except Exception as exc:  # noqa: BLE001 - the health check must never raise
+            status = f"unreachable: {type(exc).__name__}"
+
+    _provider_health_cache.update({"at": now, "status": status, "code": code})
+    return status, code
+
+
 @app.get("/health")
 async def health() -> dict[str, Any]:
+    """Report what the gateway can do right now.
+
+    The provider is the one part that lives outside this machine, and it can
+    fail on its own -- a plan that ran out, a key that was revoked. The
+    dubbing pipeline stops when it does, so saying "ok" while translation is
+    dead would be a lie that hides the only part that needs attention.
+    """
+    translate_status, provider_status = await _provider_health()
     return {
-        "ok": True,
+        # ASR and TTS are local and keep working; the pipeline is only fully
+        # usable when the provider answers too.
+        "ok": provider_status is None or provider_status < 400,
         "whisper": {"model": WHISPER_MODEL, "device": WHISPER_DEVICE, "compute_type": WHISPER_COMPUTE_TYPE},
         "indextts": {"enabled": INDEXTTS_ENABLED, "version": INDEXTTS_VERSION, "checkpoints": INDEXTTS_CHECKPOINTS},
         "translate": {
@@ -1257,6 +1323,8 @@ async def health() -> dict[str, Any]:
             "key_present": bool(TRANSLATE_API_KEY),
             "proxy": TRANSLATE_PROXY or None,
             "verify_tls": TRANSLATE_VERIFY_TLS,
+            "provider_status": provider_status,
+            "status": translate_status,
         },
         "voices": list_voices(),
         "cache_mb": round(cache_size_mb(), 1),

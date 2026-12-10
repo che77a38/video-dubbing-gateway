@@ -794,7 +794,23 @@ def test_normalize_speed_and_format():
 # --------------------------------------------------------------------------
 
 
-def test_health_reports_configuration(client):
+def test_health_reports_configuration(client, monkeypatch):
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_provider_health_cache", {"at": None, "status": "", "code": None})
+
     response = client.get("/health")
     assert response.status_code == 200
     body = response.json()
@@ -1042,3 +1058,83 @@ def test_without_the_override_the_clients_model_is_used(client, monkeypatch):
     )
 
     assert sent["body"]["model"] == "gemini-3.5-flash-lite"
+
+
+def test_health_reports_a_provider_that_ran_out_of_quota(client, monkeypatch):
+    """"ok" must not be true while the only outbound part is dead.
+
+    The dubbing pipeline stops when the provider cannot answer, so a health
+    check that says "ok" would hide the one part that needs attention.
+    """
+    import httpx
+
+    class FakeResponse:
+        status_code = 429
+        text = '{"error":{"type":"rate_limit_error","message":"2056"}}'
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"error": {"type": "rate_limit_error"}}
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_provider_health_cache", {"at": None, "status": "", "code": None})
+
+    body = client.get("/health").json()
+
+    assert body["ok"] is False
+    assert body["translate"]["provider_status"] == 429
+    assert "quota" in body["translate"]["status"]
+
+
+def test_health_is_ok_when_the_provider_answers(client, monkeypatch):
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_provider_health_cache", {"at": None, "status": "", "code": None})
+
+    body = client.get("/health").json()
+
+    assert body["ok"] is True
+    assert body["translate"]["provider_status"] == 200
+
+
+def test_the_health_check_does_not_ask_the_provider_on_every_poll(client, monkeypatch):
+    """A poll that costs a token would spend the plan it is meant to protect."""
+    import httpx
+
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    async def fake_post(self, url, *args, **kwargs):
+        calls.append(url)
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_provider_health_cache", {"at": None, "status": "", "code": None})
+
+    client.get("/health")
+    client.get("/health")
+    client.get("/health")
+
+    assert len(calls) == 1
