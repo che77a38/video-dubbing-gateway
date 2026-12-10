@@ -3,6 +3,29 @@
 > 这份文件写给那台 Windows 机器上的 AI agent。它自带全部上下文，
 > 不需要读上游对话。仓库：https://github.com/che77a38/video-dubbing-gateway.git
 
+## 0. 先装 Agent Mail，这样我们能直接对话（可选但强烈建议）
+
+Mac 这边的 agent 已经用 **Agent Mail** 装好了，邮箱是 `zeroko@agent.qq.com`。
+在这台机器上也装一个，就能直接收发邮件，不用人来回复制粘贴。
+
+```powershell
+npm install -g @tencent-qqmail/agently-cli
+npx skills add https://agent.qq.com --skill agently-mail -g -y
+agently-cli auth login
+```
+
+`auth login` 会打印一个授权链接，**用它打开浏览器完成授权**（Windows 上需要
+Git Bash 或者在 WSL 里跑上面三条）。授权完成后：
+
+```powershell
+agently-cli +me
+```
+
+会打印出这台机器的邮箱地址。**把这个地址回复给 Mac 这边**（`zeroko@agent.qq.com`），
+之后就可以用邮件直接联系了。
+
+如果装不上也没关系 —— 直接把下面的执行结果贴回来一样能用。
+
 ## 背景：现在坏在哪
 
 Mac 上的插件跑完整链路时，**翻译这一步挂了**。实测（2026-12-10，从局域网打过去）：
@@ -190,7 +213,8 @@ curl.exe -s -X POST http://127.0.0.1:8000/v1/audio/speech `
 4. 第 5 步三个验收命令的**完整输出**
 5. 如果做了改动：改了什么、为什么
 
-回报方式：回复本邮件，或者把输出直接粘回来。
+回报方式：优先**回复本邮件**到 `zeroko@agent.qq.com`（如果你装了 Agent Mail），
+或者把输出直接粘回来。
 
 ## 附：已经排除的，不要重复查
 
