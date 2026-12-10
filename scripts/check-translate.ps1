@@ -25,7 +25,7 @@ function Warn([string]$m) { Write-Host "  [warn] $m" -ForegroundColor Yellow }
 # --- where the gateway reads its settings from --------------------------------
 $envFile = Join-Path $Root ".env"
 $baseUrl = "https://api.minimaxi.com/v1"
-$model = "MiniMax-M2"
+$model = "MiniMax-M3.1-Flash"
 $apiKey = ""
 if (Test-Path $envFile) {
     Get-Content $envFile -Encoding UTF8 | ForEach-Object {

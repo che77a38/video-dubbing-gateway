@@ -153,7 +153,7 @@ Do not spend time on these again — they were checked from the Mac side on
 | Check | Result |
 |---|---|
 | The gateway code | Fine. The same `proxy_chat_completion` runs against MiniMax from the Mac and gets a normal `401` for a bad key. |
-| The model id | `MiniMax-M2` and `MiniMax-M3.1-Flash` are both current MiniMax model ids. |
+| The model id | `MiniMax-M3.1-Flash` is a current MiniMax model id. `MiniMax-M2` and `MiniMax-M2.1` have been retired and now answer 404 (2069). |
 | MiniMax's status page | All systems normal, 99.8 % uptime on text models. |
 | The API key | Not the problem — a bad key gives `401`, not `500`. |
 | The provider's TLS certificate | Chain is `*.minimaxi.com` → WoTrus DV → USERTrust → Comodo, valid until 2027-01-14, verifies with `Verify return code: 0`. |

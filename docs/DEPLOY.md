@@ -160,7 +160,7 @@ cp .env.example .env
 ```ini
 TRANSLATE_API_KEY=你的_minimax_key
 TRANSLATE_BASE_URL=https://api.minimaxi.com/v1     # 国内站
-TRANSLATE_MODEL_OVERRIDE=MiniMax-M2
+TRANSLATE_MODEL_OVERRIDE=MiniMax-M3.1-Flash
 
 GATEWAY_TOKEN=用 openssl rand -hex 32 生成
 ```
