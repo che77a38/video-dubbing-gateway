@@ -37,9 +37,51 @@ content exactly.
 |---|---|---|
 | `/v1/audio/speech` | working | Fully local (IndexTTS-2.5 on the local GPU). Returns a real MP3: 22050 Hz, mono, 128 kb/s, `Content-Type: audio/mpeg`. Takes `response_format` (mp3/wav/opus/flac/pcm), `speed` (0.5-2.0), `pitch` (+/-12 semitones) and `stream` (true streams the synthesis as it is produced). |
 | `/v1/audio/transcriptions` | working | Fully local (faster-whisper large-v3 on the local GPU). |
-| `/v1/chat/completions` | **broken** | Fails after ~1-2 s with an opaque `500 Internal Server Error`. The user reports the MiniMax plan has quota, so this is **not** the quota problem the earlier note described: a quota or a rejected key comes back as `429`/`401` from the provider and the gateway passes it through unchanged, and a `2056` never reaches the client as a 500. A 500 with a `text/plain` body means an **exception** was raised while talking to the provider, so the request never got a reply from MiniMax. ASR and TTS are unaffected because they never leave the machine. See "Translation is unreachable" below. |
+| `/v1/chat/completions` | working | The provider is reached and answers normally. It was broken between 2026-12-08 and 2026-12-10 — see "Translation was unreachable" below for what turned out to be the cause and what to do if it comes back. |
 
-### Translation is unreachable
+### Translation was unreachable (2026-12-08 → 2026-12-10, fixed)
+
+Between those two dates the translation leg failed with an opaque
+`500 Internal Server Error` while ASR and TTS kept working. It was **not**
+a quota problem, even though the plan has quota: the gateway passes a
+provider's `4xx` through unchanged, so a quota shows up as `429` and a
+rejected key as `401`. A `500` with a `text/plain` body means an exception
+was raised while opening the connection, so the request never left the box.
+
+**What actually fixed it: restarting the gateway process.** No setting
+changed — same base URL, same key, same model, no proxy, no fallback. The
+process had been running since 2026-12-08 and had picked up a bad DNS
+answer for `api.minimaxi.com`, which MiniMax load-balances across five
+addresses. A restart re-resolves the name and rebuilds the TLS session.
+
+The tell was the latency. Failing requests came back in 1.0-2.1 s, which
+is a handshake that dies early; working ones take 3.5-5.9 s, which is a
+real round trip to the provider.
+
+**If it comes back**, restart the gateway before hunting for anything
+else:
+
+```powershell
+cd D:\project\FORai\video-dubbing-gateway
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+  Where-Object { $_.CommandLine -like "*gateway.py*" } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+powershell -ExecutionPolicy Bypass -File scripts\run-native.ps1 -Background
+```
+
+Then confirm:
+
+```powershell
+$token = (Select-String -Path "D:\project\FORai\video-dubbing-gateway\.env" -Pattern "^GATEWAY_TOKEN=").Line -replace "^GATEWAY_TOKEN=",""
+curl.exe -s -H "Authorization: Bearer $token" http://127.0.0.1:8000/v1/translate-check
+```
+
+`"ok": true` means the provider answered. `scripts/check-translate.ps1`
+does the same check without touching the gateway, and reports whether the
+provider was reachable, what status it answered with, and whether the key
+or the route is at fault.
+
+### The old diagnosis, for the record
 
 The provider is the only part of the pipeline that leaves this machine, and
 right now it cannot get out. Measured from the LAN on 2026-12-10:
