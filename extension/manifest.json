@@ -92,6 +92,7 @@
       ],
       "js": [
         "lib/browser-api.js",
+        "lib/languages.js",
         "lib/platform-adapters.js",
         "lib/token-guard.js",
         "lib/audio-utils.js",

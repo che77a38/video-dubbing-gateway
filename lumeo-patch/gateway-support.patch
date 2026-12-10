@@ -439,13 +439,15 @@ index 778ec04..dabc739 100644
      } catch (err) {
        sendResponse({ ok: false, error: err?.message || String(err) });
 diff --git a/content.js b/content.js
-index 757d3f6..830cbcf 100644
+index 757d3f6..7905bc8 100644
 --- a/content.js
 +++ b/content.js
-@@ -26,38 +26,38 @@
+@@ -24,42 +24,10 @@
+   const LAYOUT_KEY = "lumeoOverlayLayout";
+   const RTL_LANGS = new Set(["ar", "fa", "he", "ur"]);
  
-   const LANGUAGES = [
-     // Popular & Recommended
+-  const LANGUAGES = [
+-    // Popular & Recommended
 -    ["vi", "Vietnamese (Tiếng Việt)"],
 -    ["en", "English"],
 -    ["ja", "Japanese (日本語)"],
@@ -454,15 +456,7 @@ index 757d3f6..830cbcf 100644
 -    ["es", "Spanish (Español)"],
 -    ["fr", "French (Français)"],
 -    ["de", "German (Deutsch)"],
-+    ["vi", "越南语 (Tiếng Việt)"],
-+    ["en", "英语 (English)"],
-+    ["ja", "日语 (日本語)"],
-+    ["ko", "韩语 (한국어)"],
-+    ["zh", "中文 (中文)"],
-+    ["es", "西班牙语 (Español)"],
-+    ["fr", "法语 (Français)"],
-+    ["de", "德语 (Deutsch)"],
-     // Alphabetical Index
+-    // Alphabetical Index
 -    ["ar", "Arabic (العربية)"],
 -    ["bn", "Bengali (বাংলা)"],
 -    ["cs", "Czech (Čeština)"],
@@ -486,33 +480,16 @@ index 757d3f6..830cbcf 100644
 -    ["tr", "Turkish (Türkçe)"],
 -    ["uk", "Ukrainian (Українська)"],
 -    ["ur", "Urdu (اردو)"],
-+    ["ar", "阿拉伯语 (العربية)"],
-+    ["bn", "孟加拉语 (বাংলা)"],
-+    ["cs", "捷克语 (Čeština)"],
-+    ["da", "丹麦语 (Dansk)"],
-+    ["nl", "荷兰语 (Nederlands)"],
-+    ["el", "希腊语 (Ελληνικά)"],
-+    ["he", "希伯来语 (עברית)"],
-+    ["hi", "印地语 (हिन्दी)"],
-+    ["hu", "匈牙利语 (Magyar)"],
-+    ["id", "印尼语 (Bahasa Indonesia)"],
-+    ["it", "意大利语 (Italiano)"],
-+    ["ms", "马来语 (Bahasa Melayu)"],
-+    ["no", "挪威语 (Norsk)"],
-+    ["fa", "波斯语 (فارسی)"],
-+    ["pl", "波兰语 (Polski)"],
-+    ["pt", "葡萄牙语 (Português)"],
-+    ["ro", "罗马尼亚语 (Română)"],
-+    ["ru", "俄语 (Русский)"],
-+    ["sv", "瑞典语 (Svenska)"],
-+    ["th", "泰语 (ไทย)"],
-+    ["tr", "土耳其语 (Türkçe)"],
-+    ["uk", "乌克兰语 (Українська)"],
-+    ["ur", "乌尔都语 (اردو)"],
-   ];
-   const LANG_NAME = Object.fromEntries(LANGUAGES);
+-  ];
+-  const LANG_NAME = Object.fromEntries(LANGUAGES);
++  // The language table lives in lib/languages.js so that the settings page,
++  // the overlay and the dubbing pipeline cannot drift apart.
++  const LANGUAGES = globalThis.LumeoLanguages?.LANGUAGES || [];
++  const LANG_NAME = globalThis.LumeoLanguages?.LANG_NAME || {};
    const browserApi = globalThis.LumeoBrowserApi;
-@@ -165,7 +165,7 @@
+ 
+   const SMART_VOICE_PREFERENCES = {
+@@ -165,7 +133,7 @@
      },
      onSummarize: async (cues) => {
        if (!cues || cues.length === 0) {
@@ -521,7 +498,7 @@ index 757d3f6..830cbcf 100644
          return;
        }
        transcriptController?.showSummaryLoading?.();
-@@ -178,9 +178,9 @@
+@@ -178,9 +146,9 @@
        if (res?.ok) {
          transcriptController?.setSummary?.(res.summary);
        } else {
@@ -533,7 +510,7 @@ index 757d3f6..830cbcf 100644
          }
        }
      },
-@@ -205,6 +205,9 @@
+@@ -205,6 +173,9 @@
      onVoiceChange: (newVoice) => {
        handleVoiceChange(newVoice);
      },
@@ -543,7 +520,7 @@ index 757d3f6..830cbcf 100644
      onLayoutChange: (preset) => {
        applyLayoutPreset(preset);
        saveCaptionStyle();
-@@ -245,10 +248,10 @@
+@@ -245,10 +216,10 @@
          overlayController?.setSessionState?.({
            isTranslating: true,
            isLoading: true,
@@ -556,7 +533,7 @@ index 757d3f6..830cbcf 100644
          });
        }
      },
-@@ -384,6 +387,10 @@
+@@ -384,6 +355,10 @@
      "customTtsBaseUrl",
      "customTtsVoiceId",
      "customTtsModelId",
@@ -567,7 +544,7 @@ index 757d3f6..830cbcf 100644
    ];
    const CONTENT_STORAGE_KEY_SET = new Set(CONTENT_STORAGE_KEYS);
  
-@@ -502,7 +509,7 @@
+@@ -502,7 +477,7 @@
    }
  
    async function handleStartSession() {
@@ -576,7 +553,7 @@ index 757d3f6..830cbcf 100644
      const stored = await browserApi.sendRuntimeMessage({ type: "GET_STATE" }).catch(() => null);
      const currentSettings = stored?.state || settings || { tier: "caption", targetLanguage: "en", translateProvider: "google-free" };
      settings = currentSettings;
-@@ -515,8 +522,8 @@
+@@ -515,8 +490,8 @@
  
    function handleStopSession() {
      LumeoSessionManager.stopSession("user-stop");
@@ -587,7 +564,7 @@ index 757d3f6..830cbcf 100644
    }
  
    function handleLanguageChange(newLang) {
-@@ -548,20 +555,52 @@
+@@ -548,20 +523,52 @@
          overlayController?.setSessionState?.({
            isTranslating: true,
            isLoading: true,
@@ -643,7 +620,7 @@ index 757d3f6..830cbcf 100644
    function handleVoiceChange(newVoice) {
      if (!newVoice) return;
      settings = settings || {};
-@@ -607,6 +646,7 @@
+@@ -607,6 +614,7 @@
        elements.langSelect.value = settings.targetLanguage;
      }
      populateVoicePicker();
@@ -651,7 +628,7 @@ index 757d3f6..830cbcf 100644
      overlayController?.syncCaptionControls?.(captionStyle);
      overlayController?.updateMenuLabels?.();
  
-@@ -643,10 +683,10 @@
+@@ -643,10 +651,10 @@
      elements.pipBtn?.addEventListener("click", async () => {
        const result = await subtitleOverlay?.togglePictureInPicture?.();
        if (!result?.ok) {
@@ -664,7 +641,7 @@ index 757d3f6..830cbcf 100644
      });
  
      document.addEventListener("lumeopipopened", () => {
-@@ -732,7 +772,7 @@
+@@ -732,7 +740,7 @@
  
      if (elements.pipBtn && !subtitleOverlay?.isPictureInPictureSupported?.()) {
        elements.pipBtn.setAttribute("aria-disabled", "true");
@@ -673,7 +650,7 @@ index 757d3f6..830cbcf 100644
      }
      overlayController.syncCaptionControls(captionStyle);
      applyCaptionStyle();
-@@ -748,6 +788,21 @@
+@@ -748,6 +756,21 @@
      overlayController?.updateMenuLabels?.();
    }
  
@@ -695,7 +672,7 @@ index 757d3f6..830cbcf 100644
    function populateVoicePicker() {
      window.LumeoVoicePicker?.populate(elements.voiceSelect, getActiveTier(), settings || {});
    }
-@@ -772,7 +827,10 @@
+@@ -772,7 +795,10 @@
        const lang = settings?.targetLanguage;
        elements.target.dir = RTL_LANGS.has(lang) ? "rtl" : "ltr";
      }
@@ -707,7 +684,7 @@ index 757d3f6..830cbcf 100644
      if (!isStatusMessage) {
        subtitleOverlay?.updateCue(value ? { text: value, translated: value } : null, {
          captionStyle,
-@@ -823,17 +881,17 @@
+@@ -823,17 +849,17 @@
        e.preventDefault();
        const targetTime = lastDisplayedCue?.start != null ? Math.max(0, lastDisplayedCue.start - 0.1) : Math.max(0, video.currentTime - 5);
        video.currentTime = targetTime;
@@ -728,7 +705,7 @@ index 757d3f6..830cbcf 100644
      }
    });
  
-@@ -981,7 +1039,7 @@
+@@ -981,7 +1007,7 @@
        overlayController?.ensureYouTubeControlButton?.();
        if (LumeoSessionManager.getSession() || LumeoSessionManager.isStarting()) {
          LumeoSessionManager.stopSession("yt-navigation");
@@ -737,7 +714,7 @@ index 757d3f6..830cbcf 100644
        }
      }
    };
-@@ -1054,6 +1112,11 @@
+@@ -1054,6 +1080,11 @@
              applyTierToolbar();
              overlayController?.syncCaptionControls?.(captionStyle);
              overlayController?.updateMenuLabels?.();
@@ -749,7 +726,7 @@ index 757d3f6..830cbcf 100644
              const startRes = await LumeoSessionManager.startSession(settings);
              sendResponse(startRes || { ok: true });
              break;
-@@ -1106,7 +1169,7 @@
+@@ -1106,7 +1137,7 @@
              sendResponse({ ok: true });
              break;
            default:
@@ -1033,6 +1010,97 @@ index c4b3853..110e48e 100644
      return callbackToPromise(
        (done) => done ? api.storage.local.set(items, done) : api.storage.local.set(items),
        api,
+diff --git a/lib/languages.js b/lib/languages.js
+new file mode 100644
+index 0000000..ae9f050
+--- /dev/null
++++ b/lib/languages.js
+@@ -0,0 +1,85 @@
++// The language table the settings page offers.
++//
++// This lives in one place on purpose. The settings page, the overlay and the
++// dubbing pipeline all have to agree on what a language is called, and the
++// display name is what ends up in the instruction to the translation model --
++// a locale string such as "zh-CN" is for the interface, not for the model.
++//
++// The table is keyed by plain language code. Region variants ("zh-CN",
++// "zh-TW", "en-US") are resolved through the prefix fallback, so every
++// language benefits from it and none has to be listed twice.
++//
++// Loaded before anything that needs it, so both the content script and the
++// background service worker see the same list.
++(function (global) {
++  if (global.LumeoLanguages?.__loaded) return;
++
++  // The first block is the one the settings page shows under "popular".
++  const LANGUAGES = [
++    ["vi", "越南语 (Tiếng Việt)"],
++    ["en", "英语 (English)"],
++    ["ja", "日语 (日本語)"],
++    ["ko", "韩语 (한국어)"],
++    ["zh", "中文 (中文)"],
++    ["es", "西班牙语 (Español)"],
++    ["fr", "法语 (Français)"],
++    ["de", "德语 (Deutsch)"],
++    ["ar", "阿拉伯语 (العربية)"],
++    ["bn", "孟加拉语 (বাংলা)"],
++    ["cs", "捷克语 (Čeština)"],
++    ["da", "丹麦语 (Dansk)"],
++    ["nl", "荷兰语 (Nederlands)"],
++    ["fi", "芬兰语 (Suomi)"],
++    ["el", "希腊语 (Ελληνικά)"],
++    ["he", "希伯来语 (עברית)"],
++    ["hi", "印地语 (हिन्दी)"],
++    ["hu", "匈牙利语 (Magyar)"],
++    ["id", "印尼语 (Bahasa Indonesia)"],
++    ["it", "意大利语 (Italiano)"],
++    ["ms", "马来语 (Bahasa Melayu)"],
++    ["no", "挪威语 (Norsk)"],
++    ["fa", "波斯语 (فارسی)"],
++    ["pl", "波兰语 (Polski)"],
++    ["pt", "葡萄牙语 (Português)"],
++    ["ro", "罗马尼亚语 (Română)"],
++    ["ru", "俄语 (Русский)"],
++    ["sv", "瑞典语 (Svenska)"],
++    ["th", "泰语 (ไทย)"],
++    ["tr", "土耳其语 (Türkçe)"],
++    ["uk", "乌克兰语 (Українська)"],
++    ["ur", "乌尔都语 (اردو)"],
++  ];
++
++  const LANG_NAME = Object.fromEntries(LANGUAGES);
++
++  // A region variant falls back to its language: "zh-CN" -> "zh".
++  const LANG_NAME_BY_PREFIX = Object.fromEntries(
++    LANGUAGES.map(([code, name]) => [code.split("-")[0], name]),
++  );
++
++  // The name to use in an instruction to the model. An unknown code is
++  // returned as it is, which is still a better instruction than nothing.
++  function nameFor(code) {
++    const key = String(code || "").trim();
++    if (!key) return "";
++    return LANG_NAME[key] || LANG_NAME_BY_PREFIX[key.split("-")[0]] || key;
++  }
++
++  // The lookup is done by key, so the map has to answer for the region
++  // variants too. A Proxy keeps it in step with the table above.
++  const LANG_NAME_LOOKUP = new Proxy(LANG_NAME, {
++    get(target, prop) {
++      if (typeof prop !== "string") return target[prop];
++      return target[prop] ?? LANG_NAME_BY_PREFIX[prop.split("-")[0]];
++    },
++  });
++
++  global.LumeoLanguages = {
++    __loaded: true,
++    LANGUAGES,
++    LANG_NAME,
++    nameFor,
++    // For code lookups. Use nameFor() when the code is already in hand.
++    byCode: LANG_NAME_LOOKUP,
++  };
++})(globalThis);
 diff --git a/lib/token-guard.js b/lib/token-guard.js
 index 9f4f07b..e9f85e3 100644
 --- a/lib/token-guard.js
@@ -1047,7 +1115,7 @@ index 9f4f07b..e9f85e3 100644
          const err = new Error(message);
          err.name = "StaleSessionError";
 diff --git a/manifest.json b/manifest.json
-index f73f13b..6e57ad4 100644
+index f73f13b..f51323f 100644
 --- a/manifest.json
 +++ b/manifest.json
 @@ -1,7 +1,7 @@
@@ -1094,7 +1162,7 @@ index f73f13b..6e57ad4 100644
      }
    },
    "background": {
-@@ -82,7 +81,14 @@
+@@ -82,10 +81,18 @@
      {
        "matches": [
          "https://*.youtube.com/*",
@@ -1110,7 +1178,11 @@ index f73f13b..6e57ad4 100644
        ],
        "js": [
          "lib/browser-api.js",
-@@ -124,7 +130,10 @@
++        "lib/languages.js",
+         "lib/platform-adapters.js",
+         "lib/token-guard.js",
+         "lib/audio-utils.js",
+@@ -124,8 +131,11 @@
        ],
        "matches": [
          "https://*.youtube.com/*",
@@ -1122,6 +1194,9 @@ index f73f13b..6e57ad4 100644
        ]
      }
    ]
+-}
++}
+\ No newline at end of file
 diff --git a/node_modules b/node_modules
 deleted file mode 120000
 index 3f0bdcc..0000000
@@ -4868,55 +4943,33 @@ index ad863a7..8e7c1bb 100644
  
      if (providerId === "gemini") {
 diff --git a/services/session-manager.js b/services/session-manager.js
-index 5872c38..7d0ba8c 100644
+index 5872c38..f59c13a 100644
 --- a/services/session-manager.js
 +++ b/services/session-manager.js
-@@ -9,13 +9,39 @@
+@@ -8,14 +8,14 @@
+   const HEARTBEAT_MS = 30_000;
    const VOICE_GAIN_MAX = 2.0;
  
-   const LANGUAGES = [
+-  const LANGUAGES = [
 -    ["en", "English"], ["vi", "Vietnamese"], ["ja", "Japanese"],
 -    ["ko", "Korean"], ["zh", "Chinese"], ["fr", "French"],
 -    ["es", "Spanish"], ["de", "German"], ["pt", "Portuguese"],
 -    ["hi", "Hindi"], ["id", "Indonesian"], ["it", "Italian"],
 -    ["ru", "Russian"],
-+    ["en", "英语 (English)"], ["vi", "越南语 (Tiếng Việt)"], ["ja", "日语 (日本語)"],
-+    ["ko", "韩语 (한국어)"], ["zh", "中文 (中文)"], ["fr", "法语 (Français)"],
-+    ["es", "西班牙语 (Español)"], ["de", "德语 (Deutsch)"], ["pt", "葡萄牙语 (Português)"],
-+    ["hi", "印地语 (हिन्दी)"], ["id", "印尼语 (Bahasa Indonesia)"], ["it", "意大利语 (Italiano)"],
-+    ["ru", "俄语 (Русский)"],
-   ];
-   const LANG_NAME = Object.fromEntries(LANGUAGES);
-+  // The settings page offers region variants such as "zh-CN" and "zh-TW",
-+  // but the language table above is keyed by plain language codes. Without
-+  // this the standard tier would prompt the model with "translate into
-+  // zh-CN" instead of the readable name it expects.
-+  const LANG_NAME_BY_PREFIX = Object.fromEntries(
-+    LANGUAGES.map(([code, name]) => [code.split("-")[0], name]),
-+  );
-+
-+  function langNameFor(code) {
-+    const key = String(code || "").trim();
-+    if (!key) return "";
-+    // The raw code is the last resort: it is still a better instruction for
-+    // the model than an empty string.
-+    return LANG_NAME[key] || LANG_NAME_BY_PREFIX[key.split("-")[0]] || key;
-+  }
-+
-+  // The map is looked up by code, so it has to carry the region variants as
-+  // well. A Proxy keeps it in step with the table above without listing
-+  // every variant by hand.
-+  const LANG_NAME_LOOKUP = new Proxy(LANG_NAME, {
-+    get(target, prop) {
-+      if (typeof prop !== "string") return target[prop];
-+      return target[prop] ?? LANG_NAME_BY_PREFIX[prop.split("-")[0]];
-+    },
-+  });
+-  ];
+-  const LANG_NAME = Object.fromEntries(LANGUAGES);
++  // The language table lives in lib/languages.js so that the settings page,
++  // the overlay and the dubbing pipeline cannot drift apart. The display
++  // name is what ends up in the instruction to the translation model, and a
++  // region variant such as "zh-CN" has to be resolved to "中文 (中文)".
++  const LANGUAGES = window.LumeoLanguages?.LANGUAGES || [];
++  const langNameFor = (code) => window.LumeoLanguages?.nameFor?.(code) || "";
++  const LANG_NAME_LOOKUP = window.LumeoLanguages?.byCode || {};
 +
    const STANDARD_DEFAULT_VOICE = window.LumeoVoicePicker?.STANDARD_DEFAULT_VOICE || "English_magnetic_voiced_man";
  
    let session = null;
-@@ -70,11 +96,11 @@
+@@ -70,11 +70,11 @@
      warningTimer = setTimeout(() => {
        if (warningShown) return;
        warningShown = true;
@@ -4930,7 +4983,7 @@ index 5872c38..7d0ba8c 100644
      }, SESSION_LIMIT_MS);
    }
  
-@@ -98,7 +124,7 @@
+@@ -98,7 +98,7 @@
        onConnectionLost: (newSession) => {
          if (newSession === session) {
            stopSession("connection-lost");
@@ -4939,7 +4992,7 @@ index 5872c38..7d0ba8c 100644
          }
        },
        computeGain,
-@@ -186,7 +212,7 @@
+@@ -186,7 +186,7 @@
        settings = oldSettings;
        callbacks.notifyBackground?.({ type: "UPDATE_SETTINGS", settings: oldSettings });
        callbacks.onHandoverSettingsApplied?.(oldSettings);
@@ -4948,7 +5001,7 @@ index 5872c38..7d0ba8c 100644
        callbacks.setOverlayState?.("live");
        callbacks.showToast?.(err.message, { cta: err.cta, ctaLabel: err.ctaLabel }, 9000);
        return;
-@@ -194,7 +220,7 @@
+@@ -194,7 +194,7 @@
  
      prevSession = oldSession;
      session = newSession;
@@ -4957,7 +5010,7 @@ index 5872c38..7d0ba8c 100644
      callbacks.setOverlayState?.("live");
  
      setTimeout(() => {
-@@ -208,11 +234,26 @@
+@@ -208,11 +208,26 @@
      applyVolumes(settings.originalVolume, settings.voiceVolume);
    }
  
@@ -4986,7 +5039,7 @@ index 5872c38..7d0ba8c 100644
          errorCode: "missing-dub-key",
          missingProviders: ["kyma"],
          slotsMissingKeys: ["dubPipeline"],
-@@ -220,7 +261,7 @@
+@@ -220,7 +235,7 @@
      }
      const audioUtils = window.LumeoAudioUtils;
      const video = audioUtils?.findVideo();
@@ -4995,7 +5048,7 @@ index 5872c38..7d0ba8c 100644
      videoEl = video;
  
      const token = fallbackSession ? pageToken : ++pageToken;
-@@ -228,23 +269,23 @@
+@@ -228,23 +243,23 @@
      let stream;
      try {
        callbacks.buildOverlay?.();
@@ -5024,7 +5077,7 @@ index 5872c38..7d0ba8c 100644
      }
  
      let audioCtx;
-@@ -254,7 +295,7 @@
+@@ -254,7 +269,7 @@
      } catch (err) {
        stream.getTracks().forEach((t) => t.stop());
        if (!fallbackSession) callbacks.removeOverlay?.();
@@ -5033,7 +5086,7 @@ index 5872c38..7d0ba8c 100644
      }
      const outputGain = audioCtx.createGain();
      outputGain.gain.value = computeGain(settings.voiceVolume ?? 100);
-@@ -274,7 +315,9 @@
+@@ -274,7 +289,9 @@
        pc: null,
        dc: null,
        kymaSessionId: null,
@@ -5044,7 +5097,7 @@ index 5872c38..7d0ba8c 100644
        recorderMime,
        activeRecorder: null,
        nextPlayAt: 0,
-@@ -285,11 +328,18 @@
+@@ -285,11 +302,18 @@
        chunkGeneration: 0,
        stopFlag: false,
        abortController: new AbortController(),
@@ -5064,7 +5117,7 @@ index 5872c38..7d0ba8c 100644
      callbacks.setOverlayState?.("live");
      startSessionTimer();
      applyVolumes(settings.originalVolume, settings.voiceVolume);
-@@ -300,17 +350,17 @@
+@@ -300,17 +324,17 @@
        if (session?.audioCtx && session.audioCtx.state === "running") {
          session.audioCtx.suspend().catch(() => {});
        }
@@ -5086,7 +5139,7 @@ index 5872c38..7d0ba8c 100644
      };
      onYTSeeked = () => {
        if (session?.activeSources) {
-@@ -325,7 +375,19 @@
+@@ -325,7 +349,19 @@
          session.dubGeneration = (Number(session.dubGeneration) || 0) + 1;
          session.chunkGeneration = (Number(session.chunkGeneration) || 0) + 1;
          session.dubStartIndex = Number(session.nextChunkIndex) || 0;
@@ -5106,7 +5159,7 @@ index 5872c38..7d0ba8c 100644
          // Drop the in-flight chunk: it may straddle the seek boundary.
          try {
            if (session.activeRecorder && session.activeRecorder.state !== "inactive") {
-@@ -353,23 +415,40 @@
+@@ -353,23 +389,40 @@
        processChunk: (sessionRef, blob) => window.LumeoStandardPipeline.processChunk(sessionRef, blob, standardPipelineContext()),
        chunkMs: window.LumeoStandardPipeline.DEFAULT_CHUNK_MS || 5000,
      });
@@ -5150,7 +5203,7 @@ index 5872c38..7d0ba8c 100644
        parseKymaError: window.LumeoKyma?.parseError,
        audioUtils: window.LumeoAudioUtils,
        getVideo: () => videoEl,
-@@ -385,7 +464,7 @@
+@@ -385,7 +438,7 @@
          callbacks.setOverlayState?.("live");
        },
        onError: (parsed) => {
@@ -5159,7 +5212,7 @@ index 5872c38..7d0ba8c 100644
          callbacks.showToast?.(parsed.user, { cta: parsed.cta, ctaLabel: parsed.ctaLabel }, 6000);
        },
        onChunkDone: () => {},
-@@ -393,7 +472,7 @@
+@@ -393,7 +446,7 @@
    }
  
    async function startSession(incomingSettings) {
@@ -5168,7 +5221,7 @@ index 5872c38..7d0ba8c 100644
      const attempt = {};
      startAttempt = attempt;
      try {
-@@ -420,7 +499,7 @@
+@@ -420,7 +473,7 @@
  
      if (settings.tier === "caption") {
        if (!window.LumeoCaptionOrchestrator) {
@@ -5177,7 +5230,7 @@ index 5872c38..7d0ba8c 100644
        }
        videoEl = videoEl || audioUtils?.findVideo();
        const token = ++pageToken;
-@@ -432,7 +511,7 @@
+@@ -432,7 +485,7 @@
          getPageToken: () => pageToken,
          getVideo: () => videoEl,
          getElements: () => callbacks.getElements?.(),
@@ -5186,7 +5239,7 @@ index 5872c38..7d0ba8c 100644
          getTranscriptController: () => callbacks.getTranscriptController?.() || null,
          applyTierToolbar: () => callbacks.applyTierToolbar?.(),
          setStatusText: (txt) => callbacks.setStatusText?.(txt),
-@@ -458,15 +537,22 @@
+@@ -458,15 +511,22 @@
            if (!fallbackSession?.choiceOnly || switchingToStandard) return;
            switchingToStandard = true;
            try {
@@ -5212,7 +5265,7 @@ index 5872c38..7d0ba8c 100644
              }
            } finally {
              switchingToStandard = false;
-@@ -499,13 +585,13 @@
+@@ -499,13 +559,13 @@
      }
  
      if (settings.tier !== "realtime") {
@@ -5228,7 +5281,7 @@ index 5872c38..7d0ba8c 100644
          errorCode: "missing-realtime-key",
          missingProviders: ["kyma-realtime"],
          slotsMissingKeys: ["realtimeBridge"],
-@@ -513,24 +599,24 @@
+@@ -513,24 +573,24 @@
      }
  
      const video = audioUtils?.findVideo();
@@ -5258,7 +5311,7 @@ index 5872c38..7d0ba8c 100644
      }
      let newSession;
      try {
-@@ -541,19 +627,19 @@
+@@ -541,19 +601,19 @@
        });
      } catch (err) {
        stream.getTracks().forEach((t) => t.stop());
@@ -5281,7 +5334,7 @@ index 5872c38..7d0ba8c 100644
      callbacks.setOverlayState?.("live");
      startHeartbeat(session.kymaSessionId, session.kymaKey);
      startSessionTimer();
-@@ -565,22 +651,22 @@
+@@ -565,22 +625,22 @@
        if (session?.remoteAudio) {
          session.remoteAudio.pause();
        }
@@ -5309,7 +5362,7 @@ index 5872c38..7d0ba8c 100644
      return { ok: true };
    }
  
-@@ -596,6 +682,11 @@
+@@ -596,6 +656,11 @@
      s.stopFlag = true;
      window.LumeoStandardPipeline?.stopDubPlayback?.(s);
      window.LumeoStandardPipeline?.resetDubState?.(s, s.nextChunkIndex);
@@ -5321,7 +5374,7 @@ index 5872c38..7d0ba8c 100644
      try { s.abortController?.abort(); } catch {}
      try {
        if (s.activeRecorder && s.activeRecorder.state !== "inactive") {
-@@ -683,7 +774,7 @@
+@@ -683,7 +748,7 @@
      const prev = settings || {};
      settings = { ...prev, ...newSettings };
      if ("tier" in newSettings && newSettings.tier !== prev.tier && session) {
@@ -5330,7 +5383,7 @@ index 5872c38..7d0ba8c 100644
      }
      callbacks.onSettingsUpdated?.(newSettings, prev);
      if (session?.type === "caption") {
-@@ -725,5 +816,10 @@
+@@ -725,5 +790,10 @@
      isStarting: () => !!(startAttempt || activeStartingPipeline),
      applyVolumes,
      computeGain,
@@ -6019,6 +6072,23 @@ index 1b1d9f3..3af0e06 100644
      });
  
      it("fetches and filters Gemini models supporting generateContent", async () => {
+diff --git a/tests/helpers/load-service.mjs b/tests/helpers/load-service.mjs
+index ea9fa27..2e67eb9 100644
+--- a/tests/helpers/load-service.mjs
++++ b/tests/helpers/load-service.mjs
+@@ -29,6 +29,12 @@ export async function createSandboxWindow({
+     pretendToBeVisual: true,
+   });
+   const win = dom.window;
++  // The shared language table is a plain script that publishes itself on
++  // globalThis, so load it here. Tests then see the same table the browser
++  // does, whatever they load on top of it.
++  win.eval(
++    fs.readFileSync(path.join(REPO_ROOT, "lib", "languages.js"), "utf8"),
++  );
+   // jsdom's older Blob implementation may lack arrayBuffer(); polyfill if
+   // missing so WAV/ZIP payload tests can decode the output blob.
+   if (typeof win.Blob.prototype.arrayBuffer !== "function") {
 diff --git a/tests/kyma-client.test.mjs b/tests/kyma-client.test.mjs
 index cf7c7b7..a9b3279 100644
 --- a/tests/kyma-client.test.mjs
@@ -6257,10 +6327,25 @@ index a1c609b..03421be 100644
  
    it("ends the Kyma session and closes the peer connection on SDP failure", async () => {
 diff --git a/tests/session-manager.test.mjs b/tests/session-manager.test.mjs
-index 0e67875..8925b1b 100644
+index 0e67875..a34c499 100644
 --- a/tests/session-manager.test.mjs
 +++ b/tests/session-manager.test.mjs
-@@ -58,7 +58,7 @@ describe("services/session-manager.js", () => {
+@@ -1,6 +1,14 @@
+ import { describe, it, expect, beforeEach, vi } from "vitest";
++import { readFileSync } from "node:fs";
++import path from "node:path";
++import { fileURLToPath } from "node:url";
+ import { createSandboxWindow, loadService } from "./helpers/load-service.mjs";
+ 
++const REPO_ROOT = path.resolve(
++  path.dirname(fileURLToPath(import.meta.url)),
++  "..",
++);
++
+ async function setup() {
+   const { window } = await createSandboxWindow();
+   window.LumeoAudioUtils = {
+@@ -58,7 +66,7 @@ describe("services/session-manager.js", () => {
      await manager.startSession("caption");
      const duplicate = await manager.startSession("caption");
      expect(duplicate.ok).toBe(false);
@@ -6269,7 +6354,7 @@ index 0e67875..8925b1b 100644
    });
  
    it("gracefully stops with restart reason without removing overlay", async () => {
-@@ -159,7 +159,7 @@ describe("services/session-manager.js", () => {
+@@ -159,7 +167,7 @@ describe("services/session-manager.js", () => {
        expect(fallback.pipeline.stop).not.toHaveBeenCalled();
        expect(callbacks.setCaptionFallbackChoice).not.toHaveBeenCalled();
        expect(callbacks.removeOverlay).not.toHaveBeenCalled();
@@ -6278,7 +6363,7 @@ index 0e67875..8925b1b 100644
        expect(callbacks.showToast).toHaveBeenCalledWith("Capture denied", 7000);
  
        await ctx.onSwitchToStandard(requestKey);
-@@ -185,7 +185,7 @@ describe("services/session-manager.js", () => {
+@@ -185,7 +193,7 @@ describe("services/session-manager.js", () => {
      manager.stopSession("yt-navigation");
      capture.resolve({ getTracks: () => [track] });
  
@@ -6287,7 +6372,7 @@ index 0e67875..8925b1b 100644
      expect(track.stop).toHaveBeenCalledOnce();
      expect(window.LumeoStandardPipeline.pickRecorderMime).not.toHaveBeenCalled();
      expect(window.LumeoRealtimePipeline.buildSession).not.toHaveBeenCalled();
-@@ -298,4 +298,25 @@ describe("services/session-manager.js realtime handover", () => {
+@@ -298,4 +306,60 @@ describe("services/session-manager.js realtime handover", () => {
    });
  });
  
@@ -6309,6 +6394,41 @@ index 0e67875..8925b1b 100644
 +    // An unknown code is still better than nothing in the prompt.
 +    expect(langNameFor("xx")).toBe("xx");
 +    expect(langNameFor("")).toBe("");
++  });
++
++  it("answers for a region variant through the map as well", async () => {
++    // The standard pipeline reads the table by key, so the map itself has to
++    // resolve "zh-CN" and not only the helper function.
++    const { window } = await createSandboxWindow();
++    window.LumeoAudioUtils = { findVideo: () => null };
++    loadService("services/session-manager.js", window);
++    const { __langNameLookup } = window.LumeoSessionManager;
++
++    expect(__langNameLookup["zh-CN"]).toBe("中文 (中文)");
++    expect(__langNameLookup["en-US"]).toBe("英语 (English)");
++    expect(__langNameLookup["ja"]).toBe("日语 (日本語)");
++  });
++
++  it("names every language the settings page offers", async () => {
++    // The page used to offer more languages than the table named, so those
++    // reached the model as bare codes.
++    const { window } = await createSandboxWindow();
++    window.LumeoAudioUtils = { findVideo: () => null };
++    loadService("services/session-manager.js", window);
++    const { langNameFor } = window.LumeoSessionManager;
++
++    const html = readFileSync(
++      path.join(REPO_ROOT, "options.html"),
++      "utf8",
++    );
++    const start = html.indexOf('id="targetLanguage"');
++    const end = html.indexOf("</select>", start);
++    const codes = [...html.slice(start, end).matchAll(/<option value="([^"]+)"/g)]
++      .map((m) => m[1]);
++
++    expect(codes.length).toBeGreaterThan(20);
++    const bare = codes.filter((code) => langNameFor(code) === code);
++    expect(bare).toEqual([]);
 +  });
 +});
 +
@@ -7275,7 +7395,7 @@ index 4b9cd74..fb37a7b 100644
  
      wrap.append(title, copy);
 diff --git a/ui/overlay.js b/ui/overlay.js
-index 9307c79..753019e 100644
+index 9307c79..18fa4be 100644
 --- a/ui/overlay.js
 +++ b/ui/overlay.js
 @@ -100,7 +100,7 @@
@@ -7348,7 +7468,7 @@ index 9307c79..753019e 100644
          ],
          getValue: () => elements.layoutPreset?.value || "stacked",
          onSelect: (val) => {
-@@ -289,20 +309,20 @@
+@@ -289,22 +309,27 @@
          },
        },
        language: {
@@ -7358,6 +7478,12 @@ index 9307c79..753019e 100644
            if (languages && languages.length > 0) {
              return languages.map(([code, name]) => ({ id: code, label: name }));
            }
++          // The shared table is the fallback: the settings page offers more
++          // languages than the short list below.
++          const shared = globalThis.LumeoLanguages?.LANGUAGES;
++          if (shared && shared.length) {
++            return shared.map(([code, name]) => ({ id: code, label: name }));
++          }
            return [
 -            { id: "vi", label: "Vietnamese (Tiếng Việt)" },
 -            { id: "en", label: "English" },
@@ -7367,18 +7493,21 @@ index 9307c79..753019e 100644
 -            { id: "fr", label: "French (Français)" },
 -            { id: "es", label: "Spanish (Español)" },
 -            { id: "de", label: "German (Deutsch)" },
+-          ];
+-        },
 +            { id: "vi", label: "越南语 (Tiếng Việt)" },
 +            { id: "en", label: "英语 (English)" },
 +            { id: "ja", label: "日语 (日本語)" },
-+            { id: "ko", label: "韩语 (한국어)" },
++            { id: "ko", label: "한국어" },
 +            { id: "zh", label: "中文 (中文)" },
-+            { id: "fr", label: "法语 (Français)" },
-+            { id: "es", label: "西班牙语 (Español)" },
-+            { id: "de", label: "德语 (Deutsch)" },
-           ];
-         },
++            { id: "fr", label: "Français" },
++            { id: "es", label: "Español" },
++            { id: "de", label: "Deutsch" },
++          ];        },
          getValue: () => elements.langSelect?.value || "en",
-@@ -319,15 +339,15 @@
+         onSelect: (val) => {
+           if (elements.langSelect) {
+@@ -319,15 +344,15 @@
          },
        },
        voice: {
@@ -7397,7 +7526,7 @@ index 9307c79..753019e 100644
            ];
          },
          getValue: () => elements.voiceSelect?.value || "auto",
-@@ -344,7 +364,7 @@
+@@ -344,7 +369,7 @@
          },
        },
        fontsize: {
@@ -7406,7 +7535,7 @@ index 9307c79..753019e 100644
          getItems: () => [
            { id: "14", label: "50%" },
            { id: "18", label: "75%" },
-@@ -370,7 +390,7 @@
+@@ -370,7 +395,7 @@
          },
        },
        opacity: {
@@ -7415,7 +7544,7 @@ index 9307c79..753019e 100644
          getItems: () => [
            { id: "0", label: "0%" },
            { id: "25", label: "25%" },
-@@ -390,13 +410,13 @@
+@@ -390,13 +415,13 @@
          },
        },
        edge: {
@@ -7435,7 +7564,7 @@ index 9307c79..753019e 100644
          ],
          getValue: () => currentShadowStyle,
          onSelect: (val) => {
-@@ -410,10 +430,10 @@
+@@ -410,10 +435,10 @@
          },
        },
        order: {
@@ -7449,7 +7578,7 @@ index 9307c79..753019e 100644
          ],
          getValue: () => elements.subtitleOrder?.value || currentSubtitleOrder,
          onSelect: (val) => {
-@@ -430,9 +450,9 @@
+@@ -430,9 +455,9 @@
          },
        },
        secondarylanguage: {
@@ -7461,7 +7590,7 @@ index 9307c79..753019e 100644
            ...languages.map(([code, name]) => ({ id: code, label: name })),
          ],
          getValue: () => currentSecondaryLanguage || "original",
-@@ -446,15 +466,15 @@
+@@ -446,15 +471,15 @@
          },
        },
        originalvolume: {
@@ -7481,7 +7610,7 @@ index 9307c79..753019e 100644
          ],
          getValue: () => String(currentOriginalVolume),
          onSelect: (val) => {
-@@ -472,13 +492,13 @@
+@@ -472,13 +497,13 @@
          },
        },
        voicevolume: {
@@ -7499,7 +7628,7 @@ index 9307c79..753019e 100644
          ],
          getValue: () => String(currentVoiceVolume),
          onSelect: (val) => {
-@@ -552,15 +572,20 @@
+@@ -552,15 +577,20 @@
  
      function updateMenuLabels() {
        if (!root) return;
@@ -7522,7 +7651,7 @@ index 9307c79..753019e 100644
  
        const secRowEl = root.querySelector('[data-lumeo-secondary-row]');
        if (secRowEl) {
-@@ -569,7 +594,7 @@
+@@ -569,7 +599,7 @@
        const secVal = currentSecondaryLanguage || "original";
        const secItem = SUBMENUS.secondarylanguage.getItems().find((i) => i.id === secVal);
        const secLabelEl = root.querySelector('[data-val="secondarylanguage"]');
@@ -7531,7 +7660,7 @@ index 9307c79..753019e 100644
  
        const voiceVal = elements.voiceSelect?.value || "auto";
        const voiceItem = SUBMENUS.voice.getItems().find((i) => i.id === voiceVal);
-@@ -586,7 +611,7 @@
+@@ -586,7 +616,7 @@
  
        const edgeItem = SUBMENUS.edge.getItems().find((i) => i.id === currentShadowStyle);
        const edgeLabelEl = root.querySelector('[data-val="edge"]');
@@ -7540,7 +7669,7 @@ index 9307c79..753019e 100644
  
        const orderVal = elements.subtitleOrder?.value || currentSubtitleOrder;
        const orderItem = SUBMENUS.order.getItems().find((i) => i.id === orderVal);
-@@ -595,11 +620,11 @@
+@@ -595,11 +625,11 @@
  
        const origVolItem = SUBMENUS.originalvolume?.getItems().find((i) => String(i.id) === String(currentOriginalVolume));
        const origVolLabelEl = root.querySelector('[data-val="originalvolume"]');
@@ -7554,7 +7683,7 @@ index 9307c79..753019e 100644
      }
  
      function build() {
-@@ -609,11 +634,11 @@
+@@ -609,11 +639,11 @@
        root.dataset.state = "ready";
        root.setAttribute("aria-keyshortcuts", "Escape ? h Control+Shift+L Meta+Shift+L");
        root.innerHTML = `
@@ -7569,7 +7698,7 @@ index 9307c79..753019e 100644
              </button>
              <div class="ytp-lumeo-brand" data-lumeo-brand>
                <span class="ytp-lumeo-logo-badge">
-@@ -623,21 +648,21 @@
+@@ -623,21 +653,21 @@
                  </svg>
                </span>
                <span class="ytp-lumeo-title">Lumeo</span>
@@ -7595,7 +7724,7 @@ index 9307c79..753019e 100644
                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width: 14px; height: 14px;">
                    <line x1="18" y1="6" x2="6" y2="18"></line>
                    <line x1="6" y1="6" x2="18" y2="18"></line>
-@@ -649,93 +674,100 @@
+@@ -649,93 +679,100 @@
              <!-- Root View -->
              <div class="ytp-lumeo-root-view" data-lumeo-root-view>
                <div class="ytp-lumeo-row ytp-lumeo-session-row">
@@ -7716,7 +7845,7 @@ index 9307c79..753019e 100644
                    </span>
                  </button>
                </div>
-@@ -751,26 +783,31 @@
+@@ -751,26 +788,31 @@
            <button data-lumeo-font-dec type="button"></button>
            <button data-lumeo-font-inc type="button"></button>
            <span data-lumeo-font-val>22px</span>
@@ -7731,21 +7860,21 @@ index 9307c79..753019e 100644
 +            <option value="caption">免费字幕</option>
 +            <option value="standard">标准配音</option>
 +            <option value="realtime">实时配音</option>
-           </select>
--          <select class="ec-select ytp-lumeo-select" data-lumeo-subtitle-order aria-label="Subtitle vertical order">
--            <option value="translation-top">Translation on top</option>
--            <option value="source-top">Original on top</option>
++          </select>
 +          <select class="ec-select ytp-lumeo-select" data-ec-voice aria-label="AI 音色"></select>
 +          <select class="ec-select ytp-lumeo-select" data-ec-layout-preset aria-label="字幕布局模式">
 +            <option value="stacked">双语（原文 + 译文）</option>
 +            <option value="translated-only">仅译文</option>
 +            <option value="source-only">仅原文</option>
            </select>
--          <button type="button" class="ec-btn-stop-session ytp-lumeo-btn-stop" data-ec-stop title="Stop active translation"></button>
+-          <select class="ec-select ytp-lumeo-select" data-lumeo-subtitle-order aria-label="Subtitle vertical order">
+-            <option value="translation-top">Translation on top</option>
+-            <option value="source-top">Original on top</option>
 +          <select class="ec-select ytp-lumeo-select" data-lumeo-subtitle-order aria-label="字幕上下顺序">
 +            <option value="translation-top">译文在上</option>
 +            <option value="source-top">原文在上</option>
-+          </select>
+           </select>
+-          <button type="button" class="ec-btn-stop-session ytp-lumeo-btn-stop" data-ec-stop title="Stop active translation"></button>
 +          <button type="button" class="ec-btn-stop-session ytp-lumeo-btn-stop" data-ec-stop title="停止正在进行的翻译"></button>
            <button type="button" class="ytp-lumeo-link-options" data-ec-open-options></button>
            <div class="ec-body" data-ec-body><div class="ec-target" data-ec-target></div></div>
@@ -7762,7 +7891,7 @@ index 9307c79..753019e 100644
            </div>
            <div class="ec-style-popover" data-ec-settings-panel hidden>
              <input type="range" data-ec-style-size min="12" max="36" step="1" value="22">
-@@ -830,6 +867,7 @@
+@@ -830,6 +872,7 @@
      function mapElements() {
        return {
          langSelect: root.querySelector("[data-ec-language]"),
@@ -7770,7 +7899,7 @@ index 9307c79..753019e 100644
          voiceSelect: root.querySelector("[data-ec-voice]"),
          ttsCap: root.querySelector("[data-ec-tts-cap]"),
          hideBtn: root.querySelector("[data-ec-hide]"),
-@@ -1005,7 +1043,7 @@
+@@ -1005,7 +1048,7 @@
          }
        }
        if (elements.status) {
@@ -7779,7 +7908,7 @@ index 9307c79..753019e 100644
        }
      }
  
-@@ -1040,7 +1078,7 @@
+@@ -1040,7 +1083,7 @@
          }
          a.target = "_blank";
          a.rel = "noopener noreferrer";
@@ -7788,7 +7917,7 @@ index 9307c79..753019e 100644
          toast.appendChild(a);
        }
        root.appendChild(toast);
-@@ -1127,7 +1165,7 @@
+@@ -1127,7 +1170,7 @@
          if (typeof options.onResetPosition === "function") {
            try { options.onResetPosition(); } catch {}
          }
@@ -7797,7 +7926,7 @@ index 9307c79..753019e 100644
        });
  
        // Subtitle order
-@@ -1161,7 +1199,7 @@
+@@ -1161,7 +1204,7 @@
        // Init settings from storage
        try {
          if (typeof chrome !== "undefined" && chrome.storage?.local) {
@@ -7806,7 +7935,7 @@ index 9307c79..753019e 100644
              if (items?.fontSize) {
                currentFontSize = Number(items.fontSize);
                if (elements.fontVal) elements.fontVal.textContent = `${currentFontSize}px`;
-@@ -1180,6 +1218,9 @@
+@@ -1180,6 +1223,9 @@
              if (items?.targetLanguage && elements.langSelect) {
                elements.langSelect.value = items.targetLanguage;
              }
@@ -7816,7 +7945,7 @@ index 9307c79..753019e 100644
              if (items?.layoutPreset && elements.layoutPreset) {
                elements.layoutPreset.value = items.layoutPreset;
              }
-@@ -1219,6 +1260,9 @@
+@@ -1219,6 +1265,9 @@
                if (changes.targetLanguage?.newValue != null && elements.langSelect) {
                  elements.langSelect.value = changes.targetLanguage.newValue;
                }
@@ -7826,7 +7955,7 @@ index 9307c79..753019e 100644
                if (changes.layoutPreset?.newValue != null && elements.layoutPreset) {
                  elements.layoutPreset.value = changes.layoutPreset.newValue;
                }
-@@ -1305,21 +1349,21 @@
+@@ -1305,21 +1354,21 @@
        if (isLoading) {
          elements.toggleSessionBtn.classList.remove("is-start", "is-stop");
          elements.toggleSessionBtn.classList.add("is-loading");
@@ -7857,7 +7986,7 @@ index 9307c79..753019e 100644
        }
      }
  
-@@ -1358,7 +1402,7 @@
+@@ -1358,7 +1407,7 @@
      }
  
      function showShortcutHelp() {

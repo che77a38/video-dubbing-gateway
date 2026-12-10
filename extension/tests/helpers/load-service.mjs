@@ -29,6 +29,12 @@ export async function createSandboxWindow({
     pretendToBeVisual: true,
   });
   const win = dom.window;
+  // The shared language table is a plain script that publishes itself on
+  // globalThis, so load it here. Tests then see the same table the browser
+  // does, whatever they load on top of it.
+  win.eval(
+    fs.readFileSync(path.join(REPO_ROOT, "lib", "languages.js"), "utf8"),
+  );
   // jsdom's older Blob implementation may lack arrayBuffer(); polyfill if
   // missing so WAV/ZIP payload tests can decode the output blob.
   if (typeof win.Blob.prototype.arrayBuffer !== "function") {

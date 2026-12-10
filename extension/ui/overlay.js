@@ -314,17 +314,22 @@
           if (languages && languages.length > 0) {
             return languages.map(([code, name]) => ({ id: code, label: name }));
           }
+          // The shared table is the fallback: the settings page offers more
+          // languages than the short list below.
+          const shared = globalThis.LumeoLanguages?.LANGUAGES;
+          if (shared && shared.length) {
+            return shared.map(([code, name]) => ({ id: code, label: name }));
+          }
           return [
             { id: "vi", label: "越南语 (Tiếng Việt)" },
             { id: "en", label: "英语 (English)" },
             { id: "ja", label: "日语 (日本語)" },
-            { id: "ko", label: "韩语 (한국어)" },
+            { id: "ko", label: "한국어" },
             { id: "zh", label: "中文 (中文)" },
-            { id: "fr", label: "法语 (Français)" },
-            { id: "es", label: "西班牙语 (Español)" },
-            { id: "de", label: "德语 (Deutsch)" },
-          ];
-        },
+            { id: "fr", label: "Français" },
+            { id: "es", label: "Español" },
+            { id: "de", label: "Deutsch" },
+          ];        },
         getValue: () => elements.langSelect?.value || "en",
         onSelect: (val) => {
           if (elements.langSelect) {

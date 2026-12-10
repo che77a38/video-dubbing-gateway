@@ -8,39 +8,13 @@
   const HEARTBEAT_MS = 30_000;
   const VOICE_GAIN_MAX = 2.0;
 
-  const LANGUAGES = [
-    ["en", "英语 (English)"], ["vi", "越南语 (Tiếng Việt)"], ["ja", "日语 (日本語)"],
-    ["ko", "韩语 (한국어)"], ["zh", "中文 (中文)"], ["fr", "法语 (Français)"],
-    ["es", "西班牙语 (Español)"], ["de", "德语 (Deutsch)"], ["pt", "葡萄牙语 (Português)"],
-    ["hi", "印地语 (हिन्दी)"], ["id", "印尼语 (Bahasa Indonesia)"], ["it", "意大利语 (Italiano)"],
-    ["ru", "俄语 (Русский)"],
-  ];
-  const LANG_NAME = Object.fromEntries(LANGUAGES);
-  // The settings page offers region variants such as "zh-CN" and "zh-TW",
-  // but the language table above is keyed by plain language codes. Without
-  // this the standard tier would prompt the model with "translate into
-  // zh-CN" instead of the readable name it expects.
-  const LANG_NAME_BY_PREFIX = Object.fromEntries(
-    LANGUAGES.map(([code, name]) => [code.split("-")[0], name]),
-  );
-
-  function langNameFor(code) {
-    const key = String(code || "").trim();
-    if (!key) return "";
-    // The raw code is the last resort: it is still a better instruction for
-    // the model than an empty string.
-    return LANG_NAME[key] || LANG_NAME_BY_PREFIX[key.split("-")[0]] || key;
-  }
-
-  // The map is looked up by code, so it has to carry the region variants as
-  // well. A Proxy keeps it in step with the table above without listing
-  // every variant by hand.
-  const LANG_NAME_LOOKUP = new Proxy(LANG_NAME, {
-    get(target, prop) {
-      if (typeof prop !== "string") return target[prop];
-      return target[prop] ?? LANG_NAME_BY_PREFIX[prop.split("-")[0]];
-    },
-  });
+  // The language table lives in lib/languages.js so that the settings page,
+  // the overlay and the dubbing pipeline cannot drift apart. The display
+  // name is what ends up in the instruction to the translation model, and a
+  // region variant such as "zh-CN" has to be resolved to "中文 (中文)".
+  const LANGUAGES = window.LumeoLanguages?.LANGUAGES || [];
+  const langNameFor = (code) => window.LumeoLanguages?.nameFor?.(code) || "";
+  const LANG_NAME_LOOKUP = window.LumeoLanguages?.byCode || {};
 
   const STANDARD_DEFAULT_VOICE = window.LumeoVoicePicker?.STANDARD_DEFAULT_VOICE || "English_magnetic_voiced_man";
 

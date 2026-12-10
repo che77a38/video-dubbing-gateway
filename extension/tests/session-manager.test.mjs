@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createSandboxWindow, loadService } from "./helpers/load-service.mjs";
+
+const REPO_ROOT = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "..",
+);
 
 async function setup() {
   const { window } = await createSandboxWindow();
@@ -316,6 +324,41 @@ describe("language names", () => {
     // An unknown code is still better than nothing in the prompt.
     expect(langNameFor("xx")).toBe("xx");
     expect(langNameFor("")).toBe("");
+  });
+
+  it("answers for a region variant through the map as well", async () => {
+    // The standard pipeline reads the table by key, so the map itself has to
+    // resolve "zh-CN" and not only the helper function.
+    const { window } = await createSandboxWindow();
+    window.LumeoAudioUtils = { findVideo: () => null };
+    loadService("services/session-manager.js", window);
+    const { __langNameLookup } = window.LumeoSessionManager;
+
+    expect(__langNameLookup["zh-CN"]).toBe("中文 (中文)");
+    expect(__langNameLookup["en-US"]).toBe("英语 (English)");
+    expect(__langNameLookup["ja"]).toBe("日语 (日本語)");
+  });
+
+  it("names every language the settings page offers", async () => {
+    // The page used to offer more languages than the table named, so those
+    // reached the model as bare codes.
+    const { window } = await createSandboxWindow();
+    window.LumeoAudioUtils = { findVideo: () => null };
+    loadService("services/session-manager.js", window);
+    const { langNameFor } = window.LumeoSessionManager;
+
+    const html = readFileSync(
+      path.join(REPO_ROOT, "options.html"),
+      "utf8",
+    );
+    const start = html.indexOf('id="targetLanguage"');
+    const end = html.indexOf("</select>", start);
+    const codes = [...html.slice(start, end).matchAll(/<option value="([^"]+)"/g)]
+      .map((m) => m[1]);
+
+    expect(codes.length).toBeGreaterThan(20);
+    const bare = codes.filter((code) => langNameFor(code) === code);
+    expect(bare).toEqual([]);
   });
 });
 

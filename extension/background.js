@@ -12,6 +12,7 @@
 // it with Caption-tier scaffolding for the v2.0 merge.
 
 import "./lib/browser-api.js";
+import "./lib/languages.js";
 import "./services/providers.js";
 import "./services/translate.js";
 

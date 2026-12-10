@@ -24,42 +24,10 @@
   const LAYOUT_KEY = "lumeoOverlayLayout";
   const RTL_LANGS = new Set(["ar", "fa", "he", "ur"]);
 
-  const LANGUAGES = [
-    // Popular & Recommended
-    ["vi", "越南语 (Tiếng Việt)"],
-    ["en", "英语 (English)"],
-    ["ja", "日语 (日本語)"],
-    ["ko", "韩语 (한국어)"],
-    ["zh", "中文 (中文)"],
-    ["es", "西班牙语 (Español)"],
-    ["fr", "法语 (Français)"],
-    ["de", "德语 (Deutsch)"],
-    // Alphabetical Index
-    ["ar", "阿拉伯语 (العربية)"],
-    ["bn", "孟加拉语 (বাংলা)"],
-    ["cs", "捷克语 (Čeština)"],
-    ["da", "丹麦语 (Dansk)"],
-    ["nl", "荷兰语 (Nederlands)"],
-    ["el", "希腊语 (Ελληνικά)"],
-    ["he", "希伯来语 (עברית)"],
-    ["hi", "印地语 (हिन्दी)"],
-    ["hu", "匈牙利语 (Magyar)"],
-    ["id", "印尼语 (Bahasa Indonesia)"],
-    ["it", "意大利语 (Italiano)"],
-    ["ms", "马来语 (Bahasa Melayu)"],
-    ["no", "挪威语 (Norsk)"],
-    ["fa", "波斯语 (فارسی)"],
-    ["pl", "波兰语 (Polski)"],
-    ["pt", "葡萄牙语 (Português)"],
-    ["ro", "罗马尼亚语 (Română)"],
-    ["ru", "俄语 (Русский)"],
-    ["sv", "瑞典语 (Svenska)"],
-    ["th", "泰语 (ไทย)"],
-    ["tr", "土耳其语 (Türkçe)"],
-    ["uk", "乌克兰语 (Українська)"],
-    ["ur", "乌尔都语 (اردو)"],
-  ];
-  const LANG_NAME = Object.fromEntries(LANGUAGES);
+  // The language table lives in lib/languages.js so that the settings page,
+  // the overlay and the dubbing pipeline cannot drift apart.
+  const LANGUAGES = globalThis.LumeoLanguages?.LANGUAGES || [];
+  const LANG_NAME = globalThis.LumeoLanguages?.LANG_NAME || {};
   const browserApi = globalThis.LumeoBrowserApi;
 
   const SMART_VOICE_PREFERENCES = {
