@@ -30,9 +30,8 @@ import urllib.request
 
 BASE_URL = os.environ.get("TRANSLATE_BASE_URL", "https://api.minimaxi.com/v1").rstrip("/")
 API_KEY = os.environ.get("TRANSLATE_API_KEY", "").strip()
-MODEL = os.environ.get("TRANSLATE_MODEL_OVERRIDE", "").strip() or os.environ.get(
-    "TRANSLATE_MODEL", "MiniMax-M3.1-Flash"
-)
+OVERRIDE = os.environ.get("TRANSLATE_MODEL_OVERRIDE", "").strip()
+MODEL = OVERRIDE or os.environ.get("TRANSLATE_MODEL", "MiniMax-M3.1-Flash")
 TIMEOUT = float(os.environ.get("VERIFY_TIMEOUT", "60"))
 
 SYSTEM_PROMPT = (
@@ -153,17 +152,28 @@ def main() -> int:
     # 2. Did the override reach the provider? A nonsense model name is
     #    rejected before the quota is checked, so a 429 means the override
     #    rewrote it and a 400 means it did not.
-    status, text = post(
-        {
-            "model": "definitely-not-a-model",
-            "messages": [{"role": "user", "content": "ping"}],
-        }
-    )
+    #
+    #    The gateway rewrites body["model"] with the override before it
+    #    sends, so this check has to do the same. VERIFY_APPLY_OVERRIDE=0
+    #    turns that off, which is how the difference shows up: with the
+    #    rewrite the nonsense name never reaches the provider, and without
+    #    it the provider rejects the name itself.
+    probe_body = {
+        "model": "definitely-not-a-model",
+        "messages": [{"role": "user", "content": "ping"}],
+    }
+    apply_override = os.environ.get("VERIFY_APPLY_OVERRIDE", "1") != "0"
+    if apply_override and OVERRIDE:
+        probe_body["model"] = OVERRIDE
+    status, text = post(probe_body)
     took_effect = status == 429
     print(f"nonsense model name : {status} {'(429 = the override rewrote it)' if took_effect else ''}")
     if status not in (429, 400):
         print(f"  body: {text[:200]}")
-    print(f"override took effect: {took_effect}")
+    if apply_override and OVERRIDE:
+        print(f"override took effect: {took_effect}  (rewrote to {OVERRIDE!r})")
+    else:
+        print("override took effect: not checked (rewrite disabled)")
     print()
 
     # 3. What the provider thinks of the model id.
