@@ -77,6 +77,36 @@ TRANSLATE_VERIFY_TLS = os.environ.get("TRANSLATE_VERIFY_TLS", "1").strip().lower
     "off",
 )
 
+
+def _parse_fallback_providers(raw: str) -> list[dict[str, str]]:
+    """Parse the TRANSLATE_FALLBACKS setting.
+
+    The format is one provider per line:
+        base_url|api_key|model
+    Lines that do not have all three parts are ignored rather than half-used.
+    """
+    out: list[dict[str, str]] = []
+    for line in (raw or "").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("|")
+        if len(parts) < 3:
+            continue
+        base_url, api_key, model = parts[0].strip(), parts[1].strip(), parts[2].strip()
+        if not base_url or not api_key or not model:
+            continue
+        out.append({"base_url": base_url.rstrip("/"), "api_key": api_key, "model": model})
+    return out
+
+
+def _fallback_providers() -> list[dict[str, str]]:
+    """The backup providers configured for this gateway."""
+    return _parse_fallback_providers(os.environ.get("TRANSLATE_FALLBACKS", "").strip())
+
+
+TRANSLATE_FALLBACKS = _fallback_providers()
+
 # IndexTTS-2.5
 INDEXTTS_ENABLED = os.environ.get("INDEXTTS_ENABLED", "1") not in ("0", "false", "False")
 INDEXTTS_DIR = os.environ.get("INDEXTTS_DIR", "/opt/index-tts")
@@ -964,25 +994,27 @@ def _translate_client() -> Any:
     return httpx.AsyncClient(**kwargs)
 
 
-async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
-    """Forward a chat completion to the configured OpenAI-compatible provider."""
-    if not TRANSLATE_API_KEY:
-        raise HTTPException(
-            status_code=503,
-            detail="TRANSLATE_API_KEY is not set on the gateway.",
-        )
-    body = dict(payload)
-    if TRANSLATE_MODEL_OVERRIDE:
-        body["model"] = TRANSLATE_MODEL_OVERRIDE
-    url = f"{TRANSLATE_BASE_URL}/chat/completions"
+async def _post_to_provider(
+    base_url: str,
+    api_key: str,
+    model: str,
+    body: dict[str, Any],
+) -> Any:
+    """Send one chat completion and return the parsed answer.
+
+    Raises httpx.HTTPError when the provider cannot be reached, and
+    HTTPException when it answered with an error or with something that is
+    not JSON.
+    """
     import httpx
 
+    url = f"{base_url}/chat/completions"
     try:
         async with _translate_client() as client:
             response = await client.post(
                 url,
                 headers={
-                    "Authorization": f"Bearer {TRANSLATE_API_KEY}",
+                    "Authorization": f"Bearer {api_key}",
                     "Content-Type": "application/json",
                 },
                 json=body,
@@ -991,11 +1023,8 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
         # A bare 500 tells the user nothing. The usual cause is that the
         # host cannot reach the provider at all -- a TLS problem, a proxy
         # that is not set for httpx, or a firewall. Say so.
-        LOG.exception("could not reach the translation provider at %s", url)
-        raise HTTPException(
-            status_code=502,
-            detail=f"Translation provider unreachable: {type(exc).__name__}: {exc}",
-        ) from exc
+        LOG.warning("could not reach the translation provider at %s: %s", url, exc)
+        raise
     if response.status_code >= 400:
         LOG.warning("translate provider returned %s: %s", response.status_code, response.text[:300])
         raise HTTPException(status_code=response.status_code, detail=response.text[:500])
@@ -1017,6 +1046,61 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
                 f"(content-type: {response.headers.get('content-type')}): {response.text[:200]}"
             ),
         ) from exc
+
+
+async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
+    """Forward a chat completion to the configured OpenAI-compatible provider.
+
+    When the main provider cannot be reached at all, the configured
+    fallbacks are tried in turn. Only a transport failure triggers the
+    fallback: a provider that answers with a 401 or a 429 has answered, and
+    its answer is passed through unchanged.
+    """
+    if not TRANSLATE_API_KEY:
+        raise HTTPException(
+            status_code=503,
+            detail="TRANSLATE_API_KEY is not set on the gateway.",
+        )
+    body = dict(payload)
+    if TRANSLATE_MODEL_OVERRIDE:
+        body["model"] = TRANSLATE_MODEL_OVERRIDE
+    url = f"{TRANSLATE_BASE_URL}/chat/completions"
+    import httpx
+
+    try:
+        return await _post_to_provider(
+            TRANSLATE_BASE_URL, TRANSLATE_API_KEY, TRANSLATE_MODEL, body
+        )
+    except httpx.HTTPError as exc:
+        primary_error = exc
+    except HTTPException:
+        raise
+
+    # The main provider could not be reached. Try the fallbacks.
+    for fallback in TRANSLATE_FALLBACKS:
+        LOG.warning(
+            "falling back to %s after the main provider failed: %s",
+            fallback["base_url"],
+            primary_error,
+        )
+        fallback_body = dict(body)
+        fallback_body["model"] = fallback["model"]
+        try:
+            return await _post_to_provider(
+                fallback["base_url"], fallback["api_key"], fallback["model"], fallback_body
+            )
+        except httpx.HTTPError as exc:
+            primary_error = exc
+        except HTTPException:
+            raise
+
+    raise HTTPException(
+        status_code=502,
+        detail=(
+            "Translation provider unreachable: "
+            f"{type(primary_error).__name__}: {primary_error}"
+        ),
+    ) from primary_error
 
 
 # --------------------------------------------------------------------------
@@ -1057,12 +1141,18 @@ async def translate_check(request: Request) -> dict[str, Any]:
         "model": TRANSLATE_MODEL,
         "proxy": TRANSLATE_PROXY or None,
         "verify_tls": TRANSLATE_VERIFY_TLS,
+        "fallbacks": [f["base_url"] for f in TRANSLATE_FALLBACKS],
     }
     if not TRANSLATE_API_KEY:
         result.update({"ok": False, "error": "TRANSLATE_API_KEY is not set on the gateway."})
         return result
     import httpx
 
+    probe_body = {
+        "model": TRANSLATE_MODEL,
+        "messages": [{"role": "user", "content": "ping"}],
+        "max_tokens": 4,
+    }
     try:
         async with _translate_client() as client:
             response = await client.post(
@@ -1071,11 +1161,7 @@ async def translate_check(request: Request) -> dict[str, Any]:
                     "Authorization": f"Bearer {TRANSLATE_API_KEY}",
                     "Content-Type": "application/json",
                 },
-                json={
-                    "model": TRANSLATE_MODEL,
-                    "messages": [{"role": "user", "content": "ping"}],
-                    "max_tokens": 4,
-                },
+                json=probe_body,
             )
     except httpx.HTTPError as exc:
         hint = (
@@ -1096,6 +1182,30 @@ async def translate_check(request: Request) -> dict[str, Any]:
             "error": f"{type(exc).__name__}: {exc}",
             "hint": hint,
         })
+        # The fallbacks may still work, so try them before giving up.
+        for fallback in TRANSLATE_FALLBACKS:
+            try:
+                fallback_body = dict(probe_body)
+                fallback_body["model"] = fallback["model"]
+                async with _translate_client() as client:
+                    fb_res = await client.post(
+                        f"{fallback['base_url']}/chat/completions",
+                        headers={
+                            "Authorization": f"Bearer {fallback['api_key']}",
+                            "Content-Type": "application/json",
+                        },
+                        json=fallback_body,
+                    )
+                result["fallback_status"] = fb_res.status_code
+                result["fallback_ok"] = fb_res.status_code < 400
+                if fb_res.status_code < 400:
+                    result["ok"] = True
+                    result["note"] = f"the main provider is down, {fallback['base_url']} works"
+                break
+            except httpx.HTTPError as fb_exc:
+                result.setdefault("fallback_errors", []).append(
+                    f"{fallback['base_url']}: {type(fb_exc).__name__}: {fb_exc}"
+                )
         return result
     result["provider_status"] = response.status_code
     if response.status_code >= 400:

@@ -53,6 +53,8 @@ services:
       TRANSLATE_PROXY: ${TRANSLATE_PROXY:-}
       TRANSLATE_VERIFY_TLS: ${TRANSLATE_VERIFY_TLS:-1}
       TRANSLATE_TIMEOUT: ${TRANSLATE_TIMEOUT:-60}
+      # Backup providers, one per line: base_url|api_key|model
+      TRANSLATE_FALLBACKS: ${TRANSLATE_FALLBACKS:-}
 
       # --- IndexTTS-2.5 (local GPU TTS) ---
       INDEXTTS_ENABLED: "1"

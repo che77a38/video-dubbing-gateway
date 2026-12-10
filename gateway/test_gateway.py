@@ -661,6 +661,107 @@ def test_an_unexpected_proxy_error_is_never_an_opaque_500(client, monkeypatch):
     assert "something nobody expected" in detail
 
 
+def test_fallback_providers_are_parsed():
+    """TRANSLATE_FALLBACKS is one provider per line: base_url|key|model."""
+    raw = "https://api.minimax.io/v1|key-one|MiniMax-M2\n\n# a comment\nhttps://x/v1|key-two|MiniMax-M3\n"
+    providers = gateway._parse_fallback_providers(raw)
+    assert len(providers) == 2
+    assert providers[0] == {
+        "base_url": "https://api.minimax.io/v1",
+        "api_key": "key-one",
+        "model": "MiniMax-M2",
+    }
+    assert providers[1]["model"] == "MiniMax-M3"
+    # A line that is missing a part is ignored rather than half-used.
+    assert gateway._parse_fallback_providers("https://x/v1|only-two") == []
+
+
+def test_a_fallback_is_used_when_the_main_provider_is_unreachable(client, monkeypatch):
+    """The dubbing pipeline must survive a dead provider."""
+    import httpx
+
+    seen = []
+
+    class FakeResponse:
+        status_code = 200
+        text = '{"choices":[]}'
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"choices": [{"message": {"content": "from the fallback"}}]}
+
+    async def fake_post(self, url, *args, **kwargs):
+        seen.append(url)
+        if "main.example" in url:
+            raise httpx.ConnectError("main is down")
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "TRANSLATE_BASE_URL", "https://main.example/v1")
+    monkeypatch.setattr(
+        gateway,
+        "TRANSLATE_FALLBACKS",
+        [{"base_url": "https://backup.example/v1", "api_key": "k", "model": "backup-model"}],
+    )
+    response = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert response.status_code == 200
+    assert response.json()["choices"][0]["message"]["content"] == "from the fallback"
+    assert any("backup.example" in u for u in seen)
+
+
+def test_a_provider_that_answers_is_not_replaced_by_a_fallback(client, monkeypatch):
+    """A 401 or a 429 is an answer, so it has to be passed through."""
+    import httpx
+
+    class FakeResponse:
+        status_code = 401
+        text = '{"error":"login fail"}'
+        headers = {"content-type": "application/json"}
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(
+        gateway,
+        "TRANSLATE_FALLBACKS",
+        [{"base_url": "https://backup.example/v1", "api_key": "k", "model": "backup-model"}],
+    )
+    response = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert response.status_code == 401
+
+
+def test_the_fallback_uses_its_own_model(client, monkeypatch):
+    """Each fallback carries its own model id."""
+    import httpx
+
+    seen = {}
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"choices": []}
+
+    async def fake_post(self, url, *args, **kwargs):
+        seen["body"] = kwargs.get("json")
+        if "main.example" in url:
+            raise httpx.ConnectError("main is down")
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "TRANSLATE_BASE_URL", "https://main.example/v1")
+    monkeypatch.setattr(
+        gateway,
+        "TRANSLATE_FALLBACKS",
+        [{"base_url": "https://backup.example/v1", "api_key": "k", "model": "backup-model"}],
+    )
+    client.post("/v1/chat/completions", json={"model": "whatever", "messages": []})
+    assert seen["body"]["model"] == "backup-model"
+
+
 def test_speech_reaches_the_engine_at_the_requested_speed(client, _stub_models):
     """A speed other than 1 is passed to the model, not only applied to the
     waveform afterwards, so the model itself speaks faster."""
