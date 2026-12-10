@@ -5,7 +5,55 @@
 
   const KYMA_BASE = "https://api.kymaapi.com/v1";
 
+  // The self-hosted gateway speaks the same protocol but is not Kyma, so its
+  // errors have to be read as what they are. Telling someone their "Kyma
+  // key" is wrong when they never set one sends them looking in the wrong
+  // place.
+  //
+  // The gateway wraps the provider's answer in {"detail": "<json>"}, which is
+  // how its errors are told apart from Kyma's own.
+  function parseGatewayError(status, errText) {
+    let parsed = null;
+    try {
+      parsed = JSON.parse(errText);
+    } catch {
+      return null;
+    }
+    if (typeof parsed?.detail !== "string") return null;
+
+    let provider = null;
+    try {
+      provider = JSON.parse(parsed.detail);
+    } catch {
+      provider = { message: parsed.detail };
+    }
+    const error = provider?.error || provider || {};
+    const type = error.type || "";
+    const message = error.message || parsed.detail || "";
+
+    if (status === 429 || type === "rate_limit_error" || /2056|用量上限/i.test(message)) {
+      return {
+        user: "翻译服务额度用完了。请在 MiniMax 控制台充值或升级套餐后重试。",
+        cta: "https://platform.minimaxi.com/user-center/basic-information/interface-key",
+        ctaLabel: "去 MiniMax 控制台",
+      };
+    }
+    if (status === 401 || status === 403 || type === "authorized_error") {
+      return { user: "翻译服务拒绝了网关的密钥。请检查 Lumeo 设置里的网关密钥。" };
+    }
+    if (status === 502 || status === 503) {
+      return { user: "网关连不上翻译服务。请检查那台机器的网络或代理设置。" };
+    }
+    if (status >= 400) {
+      return { user: `网关返回 ${status}：${String(message).slice(0, 140)}` };
+    }
+    return null;
+  }
+
   function parseError(status, errText) {
+    // A gateway error is not a Kyma error, so it is read first.
+    const gatewayError = parseGatewayError(status, errText);
+    if (gatewayError) return gatewayError;
     try {
       const parsed = JSON.parse(errText);
       const err = parsed.error || {};

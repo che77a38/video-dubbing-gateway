@@ -4299,10 +4299,63 @@ index 23346a4..53b3d88 100644
        const cascade = (async () =>
          await fetchViaPageData(targetLanguage, { diagnostics, onTrackChosen: (track) => { chosenTrack = track; } }) ||
 diff --git a/services/kyma-client.js b/services/kyma-client.js
-index 13f7f54..0af4106 100644
+index 13f7f54..1db5aba 100644
 --- a/services/kyma-client.js
 +++ b/services/kyma-client.js
-@@ -10,37 +10,37 @@
+@@ -5,42 +5,90 @@
+ 
+   const KYMA_BASE = "https://api.kymaapi.com/v1";
+ 
++  // The self-hosted gateway speaks the same protocol but is not Kyma, so its
++  // errors have to be read as what they are. Telling someone their "Kyma
++  // key" is wrong when they never set one sends them looking in the wrong
++  // place.
++  //
++  // The gateway wraps the provider's answer in {"detail": "<json>"}, which is
++  // how its errors are told apart from Kyma's own.
++  function parseGatewayError(status, errText) {
++    let parsed = null;
++    try {
++      parsed = JSON.parse(errText);
++    } catch {
++      return null;
++    }
++    if (typeof parsed?.detail !== "string") return null;
++
++    let provider = null;
++    try {
++      provider = JSON.parse(parsed.detail);
++    } catch {
++      provider = { message: parsed.detail };
++    }
++    const error = provider?.error || provider || {};
++    const type = error.type || "";
++    const message = error.message || parsed.detail || "";
++
++    if (status === 429 || type === "rate_limit_error" || /2056|用量上限/i.test(message)) {
++      return {
++        user: "翻译服务额度用完了。请在 MiniMax 控制台充值或升级套餐后重试。",
++        cta: "https://platform.minimaxi.com/user-center/basic-information/interface-key",
++        ctaLabel: "去 MiniMax 控制台",
++      };
++    }
++    if (status === 401 || status === 403 || type === "authorized_error") {
++      return { user: "翻译服务拒绝了网关的密钥。请检查 Lumeo 设置里的网关密钥。" };
++    }
++    if (status === 502 || status === 503) {
++      return { user: "网关连不上翻译服务。请检查那台机器的网络或代理设置。" };
++    }
++    if (status >= 400) {
++      return { user: `网关返回 ${status}：${String(message).slice(0, 140)}` };
++    }
++    return null;
++  }
++
+   function parseError(status, errText) {
++    // A gateway error is not a Kyma error, so it is read first.
++    const gatewayError = parseGatewayError(status, errText);
++    if (gatewayError) return gatewayError;
+     try {
        const parsed = JSON.parse(errText);
        const err = parsed.error || {};
        if (err.code === "endpoint_retired" || status === 410) {
@@ -6090,11 +6143,44 @@ index ea9fa27..2e67eb9 100644
    // missing so WAV/ZIP payload tests can decode the output blob.
    if (typeof win.Blob.prototype.arrayBuffer !== "function") {
 diff --git a/tests/kyma-client.test.mjs b/tests/kyma-client.test.mjs
-index cf7c7b7..a9b3279 100644
+index cf7c7b7..6431e80 100644
 --- a/tests/kyma-client.test.mjs
 +++ b/tests/kyma-client.test.mjs
-@@ -17,37 +17,37 @@ describe("services/kyma-client.js", () => {
+@@ -15,39 +15,70 @@ describe("services/kyma-client.js", () => {
+     ({ window, api } = await setup());
+   });
  
++  it("reads a gateway quota error as a quota problem, not a Kyma one", () => {
++    // The self-hosted gateway wraps the provider's answer in {"detail": "<json>"}.
++    // Saying "wait 30 seconds" for an exhausted plan sends the user in the
++    // wrong direction entirely.
++    const body = JSON.stringify({
++      detail: JSON.stringify({
++        type: "error",
++        error: { type: "rate_limit_error", message: "已达到 Token Plan 用量上限 (2056)", http_code: "429" },
++        request_id: "0769a04345f4fa48865ba08f2ac6a227",
++      }),
++    });
++    const parsed = api.parseError(429, body);
++    expect(parsed.user).toContain("额度用完");
++    expect(parsed.user).not.toContain("Kyma");
++    expect(parsed.ctaLabel).toBe("去 MiniMax 控制台");
++  });
++
++  it("reads a gateway transport failure as a gateway problem", () => {
++    const parsed = api.parseError(502, JSON.stringify({ detail: "Translation provider unreachable" }));
++    expect(parsed.user).toContain("网关");
++    expect(parsed.user).not.toContain("Kyma");
++  });
++
++  it("keeps Kyma's own messages for Kyma errors", () => {
++    // A gateway error and a Kyma error must not be confused for one another.
++    expect(api.parseError(402, JSON.stringify({ error: { type: "billing_error" } })).user)
++      .toContain("Kyma");
++    expect(api.parseError(429, JSON.stringify({ error: { type: "rate_limit_error" } })).user)
++      .toContain("30 秒");
++  });
++
    it("normalizes known Kyma error codes", () => {
      expect(api.parseError(402, JSON.stringify({ error: { code: "insufficient_balance", cta_url: "https://pay" } })))
 -      .toEqual({ user: "Out of Kyma balance.", cta: "https://pay", ctaLabel: "Top up" });
@@ -6143,7 +6229,7 @@ index cf7c7b7..a9b3279 100644
    });
  
    it("posts JSON with bearer auth and returns parsed JSON", async () => {
-@@ -112,9 +112,9 @@ describe("services/kyma-client.js", () => {
+@@ -112,9 +143,9 @@ describe("services/kyma-client.js", () => {
      }));
  
      await expect(api.post("/test", "kyma-key")).rejects.toMatchObject({

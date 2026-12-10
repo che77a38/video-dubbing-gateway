@@ -15,6 +15,37 @@ describe("services/kyma-client.js", () => {
     ({ window, api } = await setup());
   });
 
+  it("reads a gateway quota error as a quota problem, not a Kyma one", () => {
+    // The self-hosted gateway wraps the provider's answer in {"detail": "<json>"}.
+    // Saying "wait 30 seconds" for an exhausted plan sends the user in the
+    // wrong direction entirely.
+    const body = JSON.stringify({
+      detail: JSON.stringify({
+        type: "error",
+        error: { type: "rate_limit_error", message: "已达到 Token Plan 用量上限 (2056)", http_code: "429" },
+        request_id: "0769a04345f4fa48865ba08f2ac6a227",
+      }),
+    });
+    const parsed = api.parseError(429, body);
+    expect(parsed.user).toContain("额度用完");
+    expect(parsed.user).not.toContain("Kyma");
+    expect(parsed.ctaLabel).toBe("去 MiniMax 控制台");
+  });
+
+  it("reads a gateway transport failure as a gateway problem", () => {
+    const parsed = api.parseError(502, JSON.stringify({ detail: "Translation provider unreachable" }));
+    expect(parsed.user).toContain("网关");
+    expect(parsed.user).not.toContain("Kyma");
+  });
+
+  it("keeps Kyma's own messages for Kyma errors", () => {
+    // A gateway error and a Kyma error must not be confused for one another.
+    expect(api.parseError(402, JSON.stringify({ error: { type: "billing_error" } })).user)
+      .toContain("Kyma");
+    expect(api.parseError(429, JSON.stringify({ error: { type: "rate_limit_error" } })).user)
+      .toContain("30 秒");
+  });
+
   it("normalizes known Kyma error codes", () => {
     expect(api.parseError(402, JSON.stringify({ error: { code: "insufficient_balance", cta_url: "https://pay" } })))
       .toEqual({ user: "Kyma 余额不足。", cta: "https://pay", ctaLabel: "去充值" });
