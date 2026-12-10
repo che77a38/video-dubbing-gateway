@@ -625,6 +625,42 @@ def test_translate_tls_verification_can_be_switched_off(client, monkeypatch):
     assert seen.get("verify") is False
 
 
+def test_non_json_provider_body_is_reported(client, monkeypatch):
+    """A provider that answers 200 with something else must not look like 500."""
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "<html>blocked by the middlebox</html>"
+        headers = {"content-type": "text/html"}
+
+        def json(self):
+            raise ValueError("not json")
+
+    async def fake_post(self, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    response = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert response.status_code == 502
+    assert "non-JSON" in response.json()["detail"]
+
+
+def test_an_unexpected_proxy_error_is_never_an_opaque_500(client, monkeypatch):
+    """Whatever goes wrong, the answer has to say what went wrong."""
+    import httpx
+
+    async def boom(self, *args, **kwargs):
+        raise RuntimeError("something nobody expected")
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", boom)
+    response = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert response.status_code == 502
+    detail = response.json()["detail"]
+    assert "RuntimeError" in detail
+    assert "something nobody expected" in detail
+
+
 def test_speech_reaches_the_engine_at_the_requested_speed(client, _stub_models):
     """A speed other than 1 is passed to the model, not only applied to the
     waveform afterwards, so the model itself speaks faster."""

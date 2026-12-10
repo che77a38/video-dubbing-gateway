@@ -159,6 +159,14 @@ curl.exe -s -X POST http://127.0.0.1:8000/v1/audio/speech `
   -d '{"input":"你好，这是一次测试。","voice_id":"default"}' -o t.mp3
 (Get-Item t.mp3).Length   # 应该有几 MB 的音频，不是 0 字节
 
+# 3.5 翻译这条链路通不通（最容易被忽略的一环）
+#     ASR 和 TTS 都在本机，只有翻译要出网。翻译挂了不会出声，
+#     但插件只报「网关错误 500」，很容易以为是插件坏了。
+powershell -ExecutionPolicy Bypass -File scripts\check-translate.ps1
+#     REACHABLE=no  → 出网路线有问题（代理 / DNS / 防火墙）
+#     STATUS=401    → key 不对
+#     STATUS=429    → 额度或限流
+
 # 4. 新能力：流式合成（音频边生成边发）
 curl.exe -s -N -X POST http://127.0.0.1:8000/v1/audio/speech `
   -H "Authorization: Bearer $token" -H "Content-Type: application/json" `

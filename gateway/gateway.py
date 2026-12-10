@@ -999,7 +999,24 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
     if response.status_code >= 400:
         LOG.warning("translate provider returned %s: %s", response.status_code, response.text[:300])
         raise HTTPException(status_code=response.status_code, detail=response.text[:500])
-    return response.json()
+    try:
+        return response.json()
+    except ValueError as exc:
+        # A provider can answer 200 with something that is not JSON -- an
+        # HTML error page from a middlebox, for instance. That is not a
+        # gateway fault and it must not look like one.
+        LOG.error(
+            "translation provider returned a body that is not JSON (content-type=%s): %s",
+            response.headers.get("content-type"),
+            response.text[:300],
+        )
+        raise HTTPException(
+            status_code=502,
+            detail=(
+                "Translation provider returned a non-JSON body "
+                f"(content-type: {response.headers.get('content-type')}): {response.text[:200]}"
+            ),
+        ) from exc
 
 
 # --------------------------------------------------------------------------
@@ -1122,7 +1139,20 @@ async def transcriptions(
 async def chat_completions(request: Request) -> JSONResponse:
     await access_guard(request)
     payload = await request.json()
-    result = await proxy_chat_completion(payload)
+    try:
+        result = await proxy_chat_completion(payload)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - never answer an opaque 500
+        # The provider is the one part of the gateway that lives outside
+        # this machine, so it is the one part that fails in ways the rest
+        # of the pipeline never does. Name the exception instead of
+        # letting the framework answer "Internal Server Error".
+        LOG.exception("translation proxy failed unexpectedly")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Translation proxy failed: {type(exc).__name__}: {exc}",
+        ) from exc
     return JSONResponse(result)
 
 

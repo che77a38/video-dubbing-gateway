@@ -37,7 +37,7 @@ content exactly.
 |---|---|---|
 | `/v1/audio/speech` | working | Fully local (IndexTTS-2.5 on the local GPU). Returns a real MP3: 22050 Hz, mono, 128 kb/s, `Content-Type: audio/mpeg`. Takes `response_format` (mp3/wav/opus/flac/pcm), `speed` (0.5-2.0), `pitch` (+/-12 semitones) and `stream` (true streams the synthesis as it is produced). |
 | `/v1/audio/transcriptions` | working | Fully local (faster-whisper large-v3 on the local GPU). |
-| `/v1/chat/completions` | **broken** | The request never reaches MiniMax. It fails after ~1 second with an opaque `500 Internal Server Error`, which is the gateway's way of saying httpx raised while opening the connection. This is **not** a quota problem any more — a quota or a rejected key comes back as `429`/`401` and is passed through unchanged. ASR and TTS are unaffected because they never leave the machine. See "Translation is unreachable" below. |
+| `/v1/chat/completions` | **broken** | Fails after ~1-2 s with an opaque `500 Internal Server Error`. The user reports the MiniMax plan has quota, so this is **not** the quota problem the earlier note described: a quota or a rejected key comes back as `429`/`401` from the provider and the gateway passes it through unchanged, and a `2056` never reaches the client as a 500. A 500 with a `text/plain` body means an **exception** was raised while talking to the provider, so the request never got a reply from MiniMax. ASR and TTS are unaffected because they never leave the machine. See "Translation is unreachable" below. |
 
 ### Translation is unreachable
 
@@ -46,24 +46,73 @@ right now it cannot get out. Measured from the LAN on 2026-12-10:
 
 | Step | Result |
 |---|---|
-| `/v1/audio/transcriptions` | 200 in 3.7s — "weather in tokyo is beautiful today..." |
-| `/v1/chat/completions` | 500 in 0.7s — "Internal Server Error" |
-| `/v1/audio/speech` | 200 in 2.5s — real Chinese speech |
+| `/v1/audio/transcriptions` | 200 in 3.7 s — "weather in tokyo is beautiful today..." |
+| `/v1/chat/completions` | 500 in 0.7-2.1 s — "Internal Server Error" |
+| `/v1/audio/speech` | 200 in 2.5 s — real Chinese speech |
 
 So ASR and TTS are healthy and only the translation leg fails. The extension
 reports it as `网关错误 500: Internal Server Error` and stops there, which is
 why no dubbed audio comes out.
 
-Check it directly:
+#### What has already been ruled out
+
+Do not spend time on these again — they were checked from the Mac side on
+2026-12-10:
+
+| Check | Result |
+|---|---|
+| The gateway code | Fine. The same `proxy_chat_completion` runs against MiniMax from the Mac and gets a normal `401` for a bad key. |
+| The model id | `MiniMax-M2` and `MiniMax-M3.1-Flash` are both current MiniMax model ids. |
+| MiniMax's status page | All systems normal, 99.8 % uptime on text models. |
+| The API key | Not the problem — a bad key gives `401`, not `500`. |
+| The provider's TLS certificate | Chain is `*.minimaxi.com` → WoTrus DV → USERTrust → Comodo, valid until 2027-01-14, verifies with `Verify return code: 0`. |
+| This machine's clock | Accurate to within a second, so the certificate is inside its validity window. |
+| The request body | Every shape fails the same way — empty model, wrong model, `stream: true`, minimal body. The failure is before MiniMax sees it. |
+| The failure timing | Always 1.0-2.1 s, never 5 s+ (a DNS timeout) and never instant (a refused connection). That is the signature of a **TLS handshake that fails** or a proxy that drops the connection. |
+
+#### Do this first
+
+The gateway now names the exception instead of answering "Internal Server
+Error". Pull and restart, then ask it:
 
 ```powershell
+cd D:\project\FORai\video-dubbing-gateway
+git pull
+Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+  Where-Object { $_.CommandLine -like "*gateway.py*" } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+powershell -ExecutionPolicy Bypass -File scripts\run-native.ps1 -Background
+
+$token = (Select-String -Path "D:\project\FORai\video-dubbing-gateway\.env" -Pattern "^GATEWAY_TOKEN=").Line -replace "^GATEWAY_TOKEN=",""
 curl.exe -s -H "Authorization: Bearer $token" http://127.0.0.1:8000/v1/translate-check
 ```
 
-That endpoint makes one throwaway call and reports exactly what happened:
-the exception name, the provider's own status code, and the proxy settings
-in use. It is the fastest way to tell "cannot reach the provider" apart from
-"the provider rejected the key".
+That endpoint makes one throwaway call and reports the exception name, the
+provider's own status code, and the proxy settings in use.
+
+There is also a standalone check that does not depend on the gateway at all,
+and that tells a route problem apart from a key problem in one run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\check-translate.ps1
+```
+
+It asks the provider from the same Python and httpx stack the gateway uses
+and reports one of three things:
+
+| It says | What it means |
+|---|---|
+| `REACHABLE=no` | The provider cannot be reached from this box. It is the route. |
+| `STATUS=401` | The provider answered and rejected the key. |
+| `STATUS=429` | The provider answered and the plan is out of quota. |
+
+Run this one first — it settles the question without a gateway restart.
+
+If the answer is `ConnectError` / `SSLError` / `ProxyError`, it is the route
+to the provider. If it is `401` or `429`, the provider answered and the answer
+is in the `error` field.
+
+#### If it is the route
 
 The usual cause on a Windows box is that the host runs a TUN-mode proxy
 (Clash Verge, Mihomo) that httpx does not pick up, so the connection to
@@ -77,7 +126,8 @@ The usual cause on a Windows box is that the host runs a TUN-mode proxy
 
    and restart the gateway. This affects only the provider call — ASR and
    TTS stay local. Use the port your proxy actually listens on (Clash Verge
-   defaults to 7890 for mixed/http).
+   defaults to 7890 for mixed/http). Check it with
+   `Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 7890,7897,1080`.
 
 2. **Give the provider its own route.** If the box has no proxy at all, the
    problem is the route itself: check DNS and the firewall for
