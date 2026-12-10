@@ -116,7 +116,10 @@ TRANSLATE_BASE_URL = os.environ.get(
     "TRANSLATE_BASE_URL", "https://api.minimaxi.com/v1"
 ).rstrip("/")
 TRANSLATE_API_KEY = os.environ.get("TRANSLATE_API_KEY", "").strip()
-TRANSLATE_MODEL = os.environ.get("TRANSLATE_MODEL", "MiniMax-M2")
+# MiniMax retired "MiniMax-M2" and "MiniMax-M2.1"; asking for them now
+# answers 404 (2069 "no longer available"). "MiniMax-M3.1-Flash" is the one
+# that is live and cheap enough for translation.
+TRANSLATE_MODEL = os.environ.get("TRANSLATE_MODEL", "MiniMax-M3.1-Flash")
 # Optional: force a specific model on the way through to the provider.
 TRANSLATE_MODEL_OVERRIDE = os.environ.get("TRANSLATE_MODEL_OVERRIDE", "").strip()
 # Optional proxy for the translation call only, e.g. http://127.0.0.1:7890.

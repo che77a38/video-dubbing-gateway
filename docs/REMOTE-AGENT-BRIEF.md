@@ -165,7 +165,7 @@ provider 列表。
 在 `.env` 里加（格式是 `base_url|api_key|model`，一行一个）：
 
 ```ini
-TRANSLATE_FALLBACKS=https://api.minimax.io/v1|<另一个 key>|MiniMax-M2
+TRANSLATE_FALLBACKS=https://api.minimax.io/v1|<另一个 key>|MiniMax-M3
 ```
 
 行为是：
@@ -190,7 +190,7 @@ curl.exe -s -X POST http://127.0.0.1:8000/v1/audio/transcriptions `
 
 curl.exe -s -X POST http://127.0.0.1:8000/v1/chat/completions `
   -H "Authorization: Bearer $token" -H "Content-Type: application/json" `
-  -d '{"model":"MiniMax-M2","messages":[{"role":"user","content":"translate: hello"}]}'
+  -d '{"model":"MiniMax-M3.1-Flash","messages":[{"role":"user","content":"translate: hello"}]}'
 #    期望 choices[0].message.content 有内容
 
 curl.exe -s -X POST http://127.0.0.1:8000/v1/audio/speech `
@@ -223,7 +223,7 @@ curl.exe -s -X POST http://127.0.0.1:8000/v1/audio/speech `
 | 检查项 | 结果 |
 |---|---|
 | 网关代码本身 | 同一份 `proxy_chat_completion` 在 Mac 上跑，正常拿到 401 |
-| 模型 id | `MiniMax-M2` 和 `MiniMax-M3.1-Flash` 都是现行有效 id |
+| 模型 id | `MiniMax-M3.1-Flash` 是现行有效 id。注意 `MiniMax-M2` / `MiniMax-M2.1` 已被官方下线，用了会返回 404 (2069) |
 | MiniMax 服务状态 | 全绿，文本模型 99.8% uptime |
 | API key | 不是问题 —— key 不对会给 401，不会给 500 |
 | provider 证书链 | `*.minimaxi.com` → WoTrus DV → USERTrust → Comodo，2027-01-14 到期，`Verify return code: 0` |
