@@ -1050,6 +1050,25 @@ def encode_audio(
     return normalised, "audio/wav"
 
 
+def _sanitise_no_proxy() -> str:
+    """Return a NO_PROXY value that httpx can parse.
+
+    httpx 0.29 builds a mount key for every NO_PROXY entry. An IPv6 address
+    written the bracketed way ("[::1]") is not recognised as IPv6, so it falls
+    through to the wildcard branch and the key becomes "all://*[::1]". The URL
+    parser then reads "]:1]" as a port and every request fails with
+    "InvalidURL: Invalid port: ':1]'" - the proxy is never even contacted.
+
+    Clash Verge writes NO_PROXY with the brackets, so this is not exotic.
+    The brackets are stripped here; httpx adds them back itself.
+    """
+    raw = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+    cleaned = ",".join(
+        part.strip().strip("[]") for part in raw.split(",") if part.strip().strip("[]")
+    )
+    return cleaned
+
+
 def _translate_client() -> Any:
     """An httpx client configured for the translation provider.
 
@@ -1066,6 +1085,13 @@ def _translate_client() -> Any:
     }
     if TRANSLATE_PROXY:
         kwargs["proxy"] = TRANSLATE_PROXY
+    # httpx reads the proxy and NO_PROXY settings from the environment on
+    # every client it builds. Feeding it a NO_PROXY it cannot parse breaks
+    # the request before it leaves the process.
+    cleaned = _sanitise_no_proxy()
+    if cleaned:
+        os.environ["NO_PROXY"] = cleaned
+        os.environ["no_proxy"] = cleaned
     return httpx.AsyncClient(**kwargs)
 
 
