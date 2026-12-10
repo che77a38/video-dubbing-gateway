@@ -945,15 +945,25 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
     import httpx
 
     timeout = float(os.environ.get("TRANSLATE_TIMEOUT", "60"))
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.post(
-            url,
-            headers={
-                "Authorization": f"Bearer {TRANSLATE_API_KEY}",
-                "Content-Type": "application/json",
-            },
-            json=body,
-        )
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {TRANSLATE_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json=body,
+            )
+    except httpx.HTTPError as exc:
+        # A bare 500 tells the user nothing. The usual cause is that the
+        # host cannot reach the provider at all -- a TLS problem, a proxy
+        # that is not set for httpx, or a firewall. Say so.
+        LOG.exception("could not reach the translation provider at %s", url)
+        raise HTTPException(
+            status_code=502,
+            detail=f"Translation provider unreachable: {type(exc).__name__}: {exc}",
+        ) from exc
     if response.status_code >= 400:
         LOG.warning("translate provider returned %s: %s", response.status_code, response.text[:300])
         raise HTTPException(status_code=response.status_code, detail=response.text[:500])
@@ -971,10 +981,59 @@ async def health() -> dict[str, Any]:
         "ok": True,
         "whisper": {"model": WHISPER_MODEL, "device": WHISPER_DEVICE, "compute_type": WHISPER_COMPUTE_TYPE},
         "indextts": {"enabled": INDEXTTS_ENABLED, "version": INDEXTTS_VERSION, "checkpoints": INDEXTTS_CHECKPOINTS},
-        "translate": {"base_url": TRANSLATE_BASE_URL, "model": TRANSLATE_MODEL, "key_present": bool(TRANSLATE_API_KEY)},
+        "translate": {
+            "base_url": TRANSLATE_BASE_URL,
+            "model": TRANSLATE_MODEL,
+            "key_present": bool(TRANSLATE_API_KEY),
+        },
         "voices": list_voices(),
         "cache_mb": round(cache_size_mb(), 1),
     }
+
+
+@app.get("/v1/translate-check")
+async def translate_check(request: Request) -> dict[str, Any]:
+    """Try one real call to the translation provider and report what happened.
+
+    The dubbing pipeline needs the provider, but the provider is the one
+    part that lives outside this machine. A broken route, a firewall or an
+    expired key all look the same from the outside, so this makes a single
+    throwaway request and reports the result.
+    """
+    await access_guard(request)
+    result: dict[str, Any] = {"base_url": TRANSLATE_BASE_URL, "model": TRANSLATE_MODEL}
+    if not TRANSLATE_API_KEY:
+        result.update({"ok": False, "error": "TRANSLATE_API_KEY is not set on the gateway."})
+        return result
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=float(os.environ.get("TRANSLATE_TIMEOUT", "60"))) as client:
+            response = await client.post(
+                f"{TRANSLATE_BASE_URL}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {TRANSLATE_API_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": TRANSLATE_MODEL,
+                    "messages": [{"role": "user", "content": "ping"}],
+                    "max_tokens": 4,
+                },
+            )
+    except httpx.HTTPError as exc:
+        result.update({
+            "ok": False,
+            "error": f"{type(exc).__name__}: {exc}",
+            "hint": "The gateway could not reach the provider at all. Check the route, the DNS and the firewall on this host.",
+        })
+        return result
+    result["provider_status"] = response.status_code
+    if response.status_code >= 400:
+        result.update({"ok": False, "error": response.text[:400]})
+        return result
+    result["ok"] = True
+    return result
 
 
 @app.get("/v1/voices")
@@ -1015,7 +1074,9 @@ async def chat_completions(request: Request) -> JSONResponse:
     return JSONResponse(result)
 
 
-def _speech_options(payload: dict[str, Any]) -> tuple[str, str, float, bool, float]:
+def _speech_options(
+    payload: dict[str, Any],
+) -> tuple[str, str, float, bool, float, str, float]:
     """Read the speech options out of a request body.
 
     Returns (voice_id, audio_format, speed, stream, pitch_shift). The names

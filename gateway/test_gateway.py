@@ -536,6 +536,51 @@ def test_voices_endpoint_returns_ids_and_names(client, _stub_models):
     assert entries["zh_female_1"] == "中文女声"
 
 
+def test_translate_check_reports_an_unreachable_provider(client, monkeypatch):
+    """A provider the gateway cannot reach has to be visible, not a bare 500."""
+    import httpx
+
+    def boom(*args, **kwargs):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", boom)
+    body = client.get("/v1/translate-check").json()
+    assert body["ok"] is False
+    assert "ConnectError" in body["error"]
+    assert "hint" in body
+
+
+def test_translate_check_reports_a_provider_error(client, monkeypatch):
+    """A key the provider rejects has to come back as the provider said."""
+    import httpx
+
+    class FakeResponse:
+        status_code = 401
+        text = '{"error":"login fail"}'
+
+    async def fake_post(self, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    body = client.get("/v1/translate-check").json()
+    assert body["ok"] is False
+    assert body["provider_status"] == 401
+    assert "login fail" in body["error"]
+
+
+def test_chat_completions_turns_an_unreachable_provider_into_502(client, monkeypatch):
+    """The dubbing pipeline needs a clear error, not an opaque 500."""
+    import httpx
+
+    def boom(*args, **kwargs):
+        raise httpx.ConnectError("connection refused")
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", boom)
+    response = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    assert response.status_code == 502
+    assert "unreachable" in response.json()["detail"]
+
+
 def test_speech_reaches_the_engine_at_the_requested_speed(client, _stub_models):
     """A speed other than 1 is passed to the model, not only applied to the
     waveform afterwards, so the model itself speaks faster."""
