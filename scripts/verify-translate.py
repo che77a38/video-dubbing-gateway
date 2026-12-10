@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Check what the translation provider is doing, in one run.
+
+Answers the four questions that come up when the dubbing pipeline stops:
+
+    1. Does the provider answer at all?
+    2. Which model did the request actually use? (Was the override applied?)
+    3. Is the prompt cache being hit, and how much of it?
+    4. Does the model spend reasoning tokens on a one-line translation?
+
+The provider checks the model name before it checks the quota, so a request
+for a model that does not exist answers 400 even when the plan is spent.
+That gives a way to tell whether the override was applied without a token
+to spend: a nonsense model name comes back 429 when the override rewrote
+it, and 400 when it did not.
+
+    python3 scripts/verify-translate.py
+
+Set TRANSLATE_API_KEY, TRANSLATE_BASE_URL and TRANSLATE_MODEL_OVERRIDE in
+the environment, or in a .env file next to this script.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+BASE_URL = os.environ.get("TRANSLATE_BASE_URL", "https://api.minimaxi.com/v1").rstrip("/")
+API_KEY = os.environ.get("TRANSLATE_API_KEY", "").strip()
+MODEL = os.environ.get("TRANSLATE_MODEL_OVERRIDE", "").strip() or os.environ.get(
+    "TRANSLATE_MODEL", "MiniMax-M3.1-Flash"
+)
+TIMEOUT = float(os.environ.get("VERIFY_TIMEOUT", "60"))
+
+SYSTEM_PROMPT = (
+    "You are a live dubbing translator. Translate the last line of the user's "
+    "message into 中文 (中文). Output ONLY that translation. No quotes, no "
+    "commentary, no explanation, no labels. Do not translate or repeat the "
+    "previous transcript. Preserve names, brand names, and technical terms "
+    "verbatim."
+)
+USER_PROMPT = (
+    "Previous transcript (context only, do not translate it):\n"
+    "the weather in tokyo is beautiful today\n"
+    "Translate only the last line:\n"
+    "we visited the temple and met the teacher there"
+)
+
+
+def _load_dotenv() -> None:
+    """Pick up a .env next to this script or in the repository root."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for candidate in (
+        os.path.join(here, ".env"),
+        os.path.join(os.path.dirname(here), ".env"),
+    ):
+        if not os.path.isfile(candidate):
+            continue
+        with open(candidate, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, _, value = line.partition("=")
+                os.environ.setdefault(key.strip(), value.strip().strip("'\""))
+        return
+
+
+def post(body: dict) -> tuple[int, str]:
+    request = urllib.request.Request(
+        f"{BASE_URL}/chat/completions",
+        data=json.dumps(body).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {API_KEY}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            return response.status, response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8", "replace")
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must not crash
+        return 0, f"{type(exc).__name__}: {exc}"
+
+
+def main() -> int:
+    _load_dotenv()
+    if not API_KEY:
+        print("no TRANSLATE_API_KEY")
+        return 2
+
+    print(f"base url           : {BASE_URL}")
+    print(f"override model     : {MODEL or '(none)'}")
+    print()
+
+    # 1. A real request.
+    status, text = post(
+        {
+            "model": MODEL,
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": USER_PROMPT},
+            ],
+            "temperature": 0.2,
+        }
+    )
+    print(f"provider answered  : {status}")
+    if status != 200:
+        print(f"  body: {text[:400]}")
+        print()
+        print("Nothing else can be measured while the provider refuses. The")
+        print("checks below need the provider to answer.")
+
+    if status == 401:
+        print()
+        print("The provider rejected the key, so the checks below cannot say")
+        print("anything either -- the key is checked before the model name and")
+        print("before the quota. Fix the key first.")
+        return 1
+
+    if status == 200:
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = {}
+        usage = data.get("usage") or {}
+        prompt_details = usage.get("prompt_tokens_details") or {}
+        completion_details = usage.get("completion_tokens_details") or {}
+        content = ""
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            pass
+
+        print(f"  model in response : {data.get('model')}")
+        print(f"  prompt_tokens     : {usage.get('prompt_tokens')}")
+        print(f"  cached_tokens     : {prompt_details.get('cached_tokens')}")
+        print(f"  completion_tokens : {usage.get('completion_tokens')}")
+        print(f"  reasoning_tokens  : {completion_details.get('reasoning_tokens')}")
+        print(f"  total_tokens      : {usage.get('total_tokens')}")
+        print()
+        print(f"  translation       : {content!r}")
+        print(f"  one line only     : {content.count(chr(10)) == 0}")
+        print(f"  translated context: {'天' in content and '东京' in content}")
+
+    print()
+
+    # 2. Did the override reach the provider? A nonsense model name is
+    #    rejected before the quota is checked, so a 429 means the override
+    #    rewrote it and a 400 means it did not.
+    status, text = post(
+        {
+            "model": "definitely-not-a-model",
+            "messages": [{"role": "user", "content": "ping"}],
+        }
+    )
+    took_effect = status == 429
+    print(f"nonsense model name : {status} {'(429 = the override rewrote it)' if took_effect else ''}")
+    if status not in (429, 400):
+        print(f"  body: {text[:200]}")
+    print(f"override took effect: {took_effect}")
+    print()
+
+    # 3. What the provider thinks of the model id.
+    status, _ = post(
+        {
+            "model": "MiniMax-M2",
+            "messages": [{"role": "user", "content": "ping"}],
+        }
+    )
+    print(f"MiniMax-M2 status   : {status}  (404 = retired, 429 = alive but no quota)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

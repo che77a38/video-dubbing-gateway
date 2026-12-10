@@ -390,6 +390,37 @@ docker compose config > compose.yml   # 导出最终配置
 
 ## 6. 排错
 
+### 翻译 provider 的体检
+
+```bash
+python3 scripts/verify-translate.py
+```
+
+一次报出：provider 答了什么、实际用的是哪个模型（override 有没有生效）、
+prompt 缓存命中了多少、模型有没有为一句话烧 reasoning token、翻译出来的是
+不是只有一行。
+
+**它不需要额度就能回答一部分问题。** provider 的检查顺序是「先验 key → 再验
+model 名 → 再查额度」，所以：
+
+| 现象 | 说明 |
+|---|---|
+| 401 | key 不对，后面的检查都做不了 |
+| 400 (2013) unknown model | 这个 model id 不存在 |
+| 404 (2069) | 这个 model 已下线 |
+| 429 (2056) | 模型活着，但额度用完了 |
+
+发一个不存在的 model 名（脚本里就是这么做的）：**收到 429 说明 override
+把 body 里的 model 改写成了有效 id；收到 400 说明没改写**。
+
+Windows 上还有一个更轻量的诊断，只测「能不能连上」不改任何配置：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\check-translate.ps1
+```
+
+### 常见症状
+
 | 症状 | 原因 | 解决 |
 |---|---|---|
 | `docker compose up` 报 `GATEWAY_TOKEN` 未设置 | `.env` 里没填 token | 跑 `bash scripts/setup.sh` 自动生成 |
@@ -398,6 +429,8 @@ docker compose config > compose.yml   # 导出最终配置
 | `/health` 返回 200 但 `indextts.enabled` 为 false | `INDEXTTS_ENABLED` 被覆盖 | 检查 `.env` 里没有把它设成 `0` |
 | 配音返回 404 | `models/voices/` 里没有对应 wav | 放 `default.wav`，见 2.4 |
 | 配音 500，日志有 `IndexTTS failed` | 模型没下全 / CUDA 版本不对 | 重跑 `scripts/download-models.sh`，看 `docker compose logs` |
+| 翻译 404 (2069) | 用了已下线的 model id | 换 `TRANSLATE_MODEL_OVERRIDE`，可用 id 见 `.env.example` |
+| 翻译 429 (2056) | 套餐额度用完了 | 充值；或配 `TRANSLATE_FALLBACKS` 指向另一站 |
 | 插件 Test 报 `Gateway error 401` | token 填错或两端不一致 | 核对 `.env` 的 `GATEWAY_TOKEN` 与插件里的 Token |
 | 插件 Test 报 `Gateway error 403` | 你的 IP 不在 `ALLOWED_IPS` 里 | 见 0.5；或先把 `ALLOWED_IPS` 清空确认是它 |
 | 插件 Test 报 `Gateway error 429` | 超过每分钟请求上限 | 调大 `RATE_LIMIT_RPM`，或等一分钟 |
@@ -485,6 +518,7 @@ lumeo-selfhost/
 │   ├── fetch-voices.sh         # 抓 29 个参考音色（macOS / Linux）
 │   ├── fetch_voices.py         # 同一份清单的 Windows 原生版
 │   ├── check-translate.ps1     # 翻译链路诊断（Windows）
+│   ├── verify-translate.py     # 翻译 provider 的完整体检（跨平台）
 │   └── run-native.ps1          # 不装 Docker 的启动方式（Windows）
 ├── models/                     # 卷挂载：checkpoint / 音色 / HF 缓存
 │   ├── index-tts-2.5/
