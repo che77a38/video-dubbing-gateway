@@ -938,3 +938,42 @@ def test_the_provider_error_names_a_bracketed_no_proxy(monkeypatch):
     monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1,[::1]")
     gateway._sanitise_no_proxy()
     assert "[" not in os.environ["NO_PROXY"]
+
+
+def test_a_provider_quota_error_is_passed_through(client, monkeypatch):
+    """A 429 means the provider answered: the answer is not ours to replace.
+
+    When the plan runs out the provider says so, and a fallback would have
+    to be a different account with a different quota. The error is passed
+    through so the cause stays visible.
+    """
+    import httpx
+
+    seen = []
+
+    class FakeResponse:
+        status_code = 429
+        text = '{"error":{"type":"rate_limit_error","message":"Token Plan limit (2056)"}}'
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"error": {"type": "rate_limit_error"}}
+
+    async def fake_post(self, url, *args, **kwargs):
+        seen.append(url)
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "TRANSLATE_BASE_URL", "https://main.example/v1")
+    monkeypatch.setattr(
+        gateway,
+        "TRANSLATE_FALLBACKS",
+        [{"base_url": "https://backup.example/v1", "api_key": "k", "model": "backup-model"}],
+    )
+
+    response = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+
+    assert response.status_code == 429
+    assert "2056" in response.text
+    # The fallback was never asked.
+    assert seen == ["https://main.example/v1/chat/completions"]
