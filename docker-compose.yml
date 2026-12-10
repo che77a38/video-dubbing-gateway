@@ -49,6 +49,10 @@ services:
       TRANSLATE_MODEL: ${TRANSLATE_MODEL:-MiniMax-M2}
       # Force a specific model id on the way to the provider.
       TRANSLATE_MODEL_OVERRIDE: ${TRANSLATE_MODEL_OVERRIDE:-}
+      # Optional proxy for the provider call only, e.g. http://host.docker.internal:7890
+      TRANSLATE_PROXY: ${TRANSLATE_PROXY:-}
+      TRANSLATE_VERIFY_TLS: ${TRANSLATE_VERIFY_TLS:-1}
+      TRANSLATE_TIMEOUT: ${TRANSLATE_TIMEOUT:-60}
 
       # --- IndexTTS-2.5 (local GPU TTS) ---
       INDEXTTS_ENABLED: "1"

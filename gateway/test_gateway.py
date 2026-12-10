@@ -568,6 +568,16 @@ def test_translate_check_reports_a_provider_error(client, monkeypatch):
     assert "login fail" in body["error"]
 
 
+def test_translate_check_says_how_the_provider_is_reached(client):
+    """The route to the provider is a setting, so it has to be visible."""
+    body = client.get("/v1/translate-check").json()
+    assert "proxy" in body
+    assert "verify_tls" in body
+    health = client.get("/health").json()
+    assert "proxy" in health["translate"]
+    assert "verify_tls" in health["translate"]
+
+
 def test_chat_completions_turns_an_unreachable_provider_into_502(client, monkeypatch):
     """The dubbing pipeline needs a clear error, not an opaque 500."""
     import httpx
@@ -579,6 +589,40 @@ def test_chat_completions_turns_an_unreachable_provider_into_502(client, monkeyp
     response = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
     assert response.status_code == 502
     assert "unreachable" in response.json()["detail"]
+
+
+def test_translate_proxy_is_used_for_the_provider_call(client, monkeypatch):
+    """TRANSLATE_PROXY routes the provider call without touching ASR and TTS."""
+    import httpx
+
+    seen = {}
+    original_init = httpx.AsyncClient.__init__
+
+    def spy_init(self, **kwargs):
+        seen.update(kwargs)
+        original_init(self, **kwargs)
+
+    monkeypatch.setattr(gateway, "TRANSLATE_PROXY", "http://127.0.0.1:7890")
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", spy_init)
+    client.get("/v1/translate-check")
+    assert seen.get("proxy") == "http://127.0.0.1:7890"
+
+
+def test_translate_tls_verification_can_be_switched_off(client, monkeypatch):
+    """A provider whose certificate the host does not trust needs an escape."""
+    import httpx
+
+    seen = {}
+    original_init = httpx.AsyncClient.__init__
+
+    def spy_init(self, **kwargs):
+        seen.update(kwargs)
+        original_init(self, **kwargs)
+
+    monkeypatch.setattr(gateway, "TRANSLATE_VERIFY_TLS", False)
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", spy_init)
+    client.get("/v1/translate-check")
+    assert seen.get("verify") is False
 
 
 def test_speech_reaches_the_engine_at_the_requested_speed(client, _stub_models):

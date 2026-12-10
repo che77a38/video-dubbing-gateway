@@ -37,7 +37,56 @@ content exactly.
 |---|---|---|
 | `/v1/audio/speech` | working | Fully local (IndexTTS-2.5 on the local GPU). Returns a real MP3: 22050 Hz, mono, 128 kb/s, `Content-Type: audio/mpeg`. Takes `response_format` (mp3/wav/opus/flac/pcm), `speed` (0.5-2.0), `pitch` (+/-12 semitones) and `stream` (true streams the synthesis as it is produced). |
 | `/v1/audio/transcriptions` | working | Fully local (faster-whisper large-v3 on the local GPU). |
-| `/v1/chat/completions` | degraded | The MiniMax account hit its Token Plan quota and now answers `429` with error code 2056 ("已达到 Token Plan 用量上限"). This is a provider-side quota, not a gateway fault — the request reaches MiniMax and comes back rejected. TTS and ASR are unaffected because they never leave the machine. Top up the MiniMax plan or point `TRANSLATE_BASE_URL` at another provider to restore it. |
+| `/v1/chat/completions` | **broken** | The request never reaches MiniMax. It fails after ~1 second with an opaque `500 Internal Server Error`, which is the gateway's way of saying httpx raised while opening the connection. This is **not** a quota problem any more — a quota or a rejected key comes back as `429`/`401` and is passed through unchanged. ASR and TTS are unaffected because they never leave the machine. See "Translation is unreachable" below. |
+
+### Translation is unreachable
+
+The provider is the only part of the pipeline that leaves this machine, and
+right now it cannot get out. Measured from the LAN on 2026-12-10:
+
+| Step | Result |
+|---|---|
+| `/v1/audio/transcriptions` | 200 in 3.7s — "weather in tokyo is beautiful today..." |
+| `/v1/chat/completions` | 500 in 0.7s — "Internal Server Error" |
+| `/v1/audio/speech` | 200 in 2.5s — real Chinese speech |
+
+So ASR and TTS are healthy and only the translation leg fails. The extension
+reports it as `网关错误 500: Internal Server Error` and stops there, which is
+why no dubbed audio comes out.
+
+Check it directly:
+
+```powershell
+curl.exe -s -H "Authorization: Bearer $token" http://127.0.0.1:8000/v1/translate-check
+```
+
+That endpoint makes one throwaway call and reports exactly what happened:
+the exception name, the provider's own status code, and the proxy settings
+in use. It is the fastest way to tell "cannot reach the provider" apart from
+"the provider rejected the key".
+
+The usual cause on a Windows box is that the host runs a TUN-mode proxy
+(Clash Verge, Mihomo) that httpx does not pick up, so the connection to
+`api.minimaxi.com` is dropped. Two ways out, in order of preference:
+
+1. **Point the provider call at the proxy.** Add to `.env`:
+
+   ```ini
+   TRANSLATE_PROXY=http://127.0.0.1:7890
+   ```
+
+   and restart the gateway. This affects only the provider call — ASR and
+   TTS stay local. Use the port your proxy actually listens on (Clash Verge
+   defaults to 7890 for mixed/http).
+
+2. **Give the provider its own route.** If the box has no proxy at all, the
+   problem is the route itself: check DNS and the firewall for
+   `api.minimaxi.com`, and try the international endpoint
+   `https://api.minimax.io/v1` — it is a different host with the same API.
+
+If the TLS handshake is what fails, `TRANSLATE_VERIFY_TLS=0` in `.env` turns
+the certificate check off for the provider call only. Leave it on unless the
+check is genuinely the problem.
 
 The gateway token lives in `D:\project\FORai\video-dubbing-gateway\.env`
 (`GATEWAY_TOKEN=`). **It is not in git** — `.env` is gitignored. To read it:

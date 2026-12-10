@@ -114,6 +114,16 @@ Write-Host "emotions: $Root\models\emotions" -ForegroundColor DarkGray
 if ($voiceCount -eq 0) {
     Write-Warning "no voice clips - the dub will 404. Run: bash scripts/fetch-voices.sh"
 }
+
+# The translation provider is the only part of the gateway that leaves this
+# machine, so it is the only part that can be unreachable. Check it now
+# rather than waiting for a dub to fail with an opaque error.
+if ($env:TRANSLATE_BASE_URL) {
+    Write-Host "translate:$($env:TRANSLATE_BASE_URL)" -ForegroundColor DarkGray
+    if ($env:TRANSLATE_PROXY) {
+        Write-Host "proxy:    $($env:TRANSLATE_PROXY)" -ForegroundColor DarkGray
+    }
+}
 Write-Host ""
 
 if ($Background) {

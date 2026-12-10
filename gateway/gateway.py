@@ -62,6 +62,20 @@ TRANSLATE_API_KEY = os.environ.get("TRANSLATE_API_KEY", "").strip()
 TRANSLATE_MODEL = os.environ.get("TRANSLATE_MODEL", "MiniMax-M2")
 # Optional: force a specific model on the way through to the provider.
 TRANSLATE_MODEL_OVERRIDE = os.environ.get("TRANSLATE_MODEL_OVERRIDE", "").strip()
+# Optional proxy for the translation call only, e.g. http://127.0.0.1:7890.
+# The provider is the one part of the pipeline that leaves the machine, so
+# it is also the one part that a broken route or a TUN-mode proxy on the
+# host can break. Setting this routes that call through the proxy without
+# touching the local ASR and TTS paths.
+TRANSLATE_PROXY = os.environ.get("TRANSLATE_PROXY", "").strip()
+# Verify the provider's TLS certificate. Turn this off only for a provider
+# that serves a certificate the host does not trust.
+TRANSLATE_VERIFY_TLS = os.environ.get("TRANSLATE_VERIFY_TLS", "1").strip().lower() not in (
+    "0",
+    "false",
+    "no",
+    "off",
+)
 
 # IndexTTS-2.5
 INDEXTTS_ENABLED = os.environ.get("INDEXTTS_ENABLED", "1") not in ("0", "false", "False")
@@ -931,6 +945,25 @@ def encode_audio(
     return normalised, "audio/wav"
 
 
+def _translate_client() -> Any:
+    """An httpx client configured for the translation provider.
+
+    The provider is the only part of the gateway that talks to the outside
+    world, so it gets its own knobs: an optional proxy for a host whose
+    route to the provider is broken, and an optional switch for a provider
+    whose certificate the host does not trust.
+    """
+    import httpx
+
+    kwargs: dict[str, Any] = {
+        "timeout": float(os.environ.get("TRANSLATE_TIMEOUT", "60")),
+        "verify": TRANSLATE_VERIFY_TLS,
+    }
+    if TRANSLATE_PROXY:
+        kwargs["proxy"] = TRANSLATE_PROXY
+    return httpx.AsyncClient(**kwargs)
+
+
 async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
     """Forward a chat completion to the configured OpenAI-compatible provider."""
     if not TRANSLATE_API_KEY:
@@ -944,9 +977,8 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
     url = f"{TRANSLATE_BASE_URL}/chat/completions"
     import httpx
 
-    timeout = float(os.environ.get("TRANSLATE_TIMEOUT", "60"))
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
+        async with _translate_client() as client:
             response = await client.post(
                 url,
                 headers={
@@ -985,6 +1017,8 @@ async def health() -> dict[str, Any]:
             "base_url": TRANSLATE_BASE_URL,
             "model": TRANSLATE_MODEL,
             "key_present": bool(TRANSLATE_API_KEY),
+            "proxy": TRANSLATE_PROXY or None,
+            "verify_tls": TRANSLATE_VERIFY_TLS,
         },
         "voices": list_voices(),
         "cache_mb": round(cache_size_mb(), 1),
@@ -1001,14 +1035,19 @@ async def translate_check(request: Request) -> dict[str, Any]:
     throwaway request and reports the result.
     """
     await access_guard(request)
-    result: dict[str, Any] = {"base_url": TRANSLATE_BASE_URL, "model": TRANSLATE_MODEL}
+    result: dict[str, Any] = {
+        "base_url": TRANSLATE_BASE_URL,
+        "model": TRANSLATE_MODEL,
+        "proxy": TRANSLATE_PROXY or None,
+        "verify_tls": TRANSLATE_VERIFY_TLS,
+    }
     if not TRANSLATE_API_KEY:
         result.update({"ok": False, "error": "TRANSLATE_API_KEY is not set on the gateway."})
         return result
     import httpx
 
     try:
-        async with httpx.AsyncClient(timeout=float(os.environ.get("TRANSLATE_TIMEOUT", "60"))) as client:
+        async with _translate_client() as client:
             response = await client.post(
                 f"{TRANSLATE_BASE_URL}/chat/completions",
                 headers={
@@ -1022,10 +1061,23 @@ async def translate_check(request: Request) -> dict[str, Any]:
                 },
             )
     except httpx.HTTPError as exc:
+        hint = (
+            "The gateway could not reach the provider at all. Check the route, "
+            "the DNS and the firewall on this host."
+        )
+        if isinstance(exc, httpx.ProxyError):
+            hint = "The configured TRANSLATE_PROXY could not be reached."
+        elif isinstance(exc, httpx.ConnectError):
+            hint = (
+                "The provider refused the connection. If this host runs a "
+                "TUN-mode proxy, set TRANSLATE_PROXY to its local port."
+            )
+        elif "SSL" in type(exc).__name__.upper():
+            hint = "The TLS handshake failed. The host may not trust the provider's certificate chain."
         result.update({
             "ok": False,
             "error": f"{type(exc).__name__}: {exc}",
-            "hint": "The gateway could not reach the provider at all. Check the route, the DNS and the firewall on this host.",
+            "hint": hint,
         })
         return result
     result["provider_status"] = response.status_code
