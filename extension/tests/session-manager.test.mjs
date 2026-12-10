@@ -298,4 +298,25 @@ describe("services/session-manager.js realtime handover", () => {
   });
 });
 
+describe("language names", () => {
+  it("resolves a region variant to the readable language name", async () => {
+    // The settings page offers "zh-CN" and "zh-TW", while the language table
+    // is keyed by plain codes. Without the fallback the model would be asked
+    // to "translate into zh-CN" instead of the name it expects.
+    const { window } = await createSandboxWindow();
+    window.LumeoAudioUtils = { findVideo: () => null };
+    loadService("services/session-manager.js", window);
+    const { langNameFor } = window.LumeoSessionManager;
+
+    expect(langNameFor("zh")).toBe("中文 (中文)");
+    expect(langNameFor("zh-CN")).toBe("中文 (中文)");
+    expect(langNameFor("zh-TW")).toBe("中文 (中文)");
+    expect(langNameFor("en")).toBe("英语 (English)");
+    expect(langNameFor("en-US")).toBe("英语 (English)");
+    // An unknown code is still better than nothing in the prompt.
+    expect(langNameFor("xx")).toBe("xx");
+    expect(langNameFor("")).toBe("");
+  });
+});
+
 

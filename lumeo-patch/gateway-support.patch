@@ -4868,10 +4868,10 @@ index ad863a7..8e7c1bb 100644
  
      if (providerId === "gemini") {
 diff --git a/services/session-manager.js b/services/session-manager.js
-index 5872c38..2b868bd 100644
+index 5872c38..7d0ba8c 100644
 --- a/services/session-manager.js
 +++ b/services/session-manager.js
-@@ -9,11 +9,11 @@
+@@ -9,13 +9,39 @@
    const VOICE_GAIN_MAX = 2.0;
  
    const LANGUAGES = [
@@ -4887,8 +4887,36 @@ index 5872c38..2b868bd 100644
 +    ["ru", "俄语 (Русский)"],
    ];
    const LANG_NAME = Object.fromEntries(LANGUAGES);
++  // The settings page offers region variants such as "zh-CN" and "zh-TW",
++  // but the language table above is keyed by plain language codes. Without
++  // this the standard tier would prompt the model with "translate into
++  // zh-CN" instead of the readable name it expects.
++  const LANG_NAME_BY_PREFIX = Object.fromEntries(
++    LANGUAGES.map(([code, name]) => [code.split("-")[0], name]),
++  );
++
++  function langNameFor(code) {
++    const key = String(code || "").trim();
++    if (!key) return "";
++    // The raw code is the last resort: it is still a better instruction for
++    // the model than an empty string.
++    return LANG_NAME[key] || LANG_NAME_BY_PREFIX[key.split("-")[0]] || key;
++  }
++
++  // The map is looked up by code, so it has to carry the region variants as
++  // well. A Proxy keeps it in step with the table above without listing
++  // every variant by hand.
++  const LANG_NAME_LOOKUP = new Proxy(LANG_NAME, {
++    get(target, prop) {
++      if (typeof prop !== "string") return target[prop];
++      return target[prop] ?? LANG_NAME_BY_PREFIX[prop.split("-")[0]];
++    },
++  });
++
    const STANDARD_DEFAULT_VOICE = window.LumeoVoicePicker?.STANDARD_DEFAULT_VOICE || "English_magnetic_voiced_man";
-@@ -70,11 +70,11 @@
+ 
+   let session = null;
+@@ -70,11 +96,11 @@
      warningTimer = setTimeout(() => {
        if (warningShown) return;
        warningShown = true;
@@ -4902,7 +4930,7 @@ index 5872c38..2b868bd 100644
      }, SESSION_LIMIT_MS);
    }
  
-@@ -98,7 +98,7 @@
+@@ -98,7 +124,7 @@
        onConnectionLost: (newSession) => {
          if (newSession === session) {
            stopSession("connection-lost");
@@ -4911,7 +4939,7 @@ index 5872c38..2b868bd 100644
          }
        },
        computeGain,
-@@ -186,7 +186,7 @@
+@@ -186,7 +212,7 @@
        settings = oldSettings;
        callbacks.notifyBackground?.({ type: "UPDATE_SETTINGS", settings: oldSettings });
        callbacks.onHandoverSettingsApplied?.(oldSettings);
@@ -4920,7 +4948,7 @@ index 5872c38..2b868bd 100644
        callbacks.setOverlayState?.("live");
        callbacks.showToast?.(err.message, { cta: err.cta, ctaLabel: err.ctaLabel }, 9000);
        return;
-@@ -194,7 +194,7 @@
+@@ -194,7 +220,7 @@
  
      prevSession = oldSession;
      session = newSession;
@@ -4929,7 +4957,7 @@ index 5872c38..2b868bd 100644
      callbacks.setOverlayState?.("live");
  
      setTimeout(() => {
-@@ -208,11 +208,26 @@
+@@ -208,11 +234,26 @@
      applyVolumes(settings.originalVolume, settings.voiceVolume);
    }
  
@@ -4958,7 +4986,7 @@ index 5872c38..2b868bd 100644
          errorCode: "missing-dub-key",
          missingProviders: ["kyma"],
          slotsMissingKeys: ["dubPipeline"],
-@@ -220,7 +235,7 @@
+@@ -220,7 +261,7 @@
      }
      const audioUtils = window.LumeoAudioUtils;
      const video = audioUtils?.findVideo();
@@ -4967,7 +4995,7 @@ index 5872c38..2b868bd 100644
      videoEl = video;
  
      const token = fallbackSession ? pageToken : ++pageToken;
-@@ -228,23 +243,23 @@
+@@ -228,23 +269,23 @@
      let stream;
      try {
        callbacks.buildOverlay?.();
@@ -4996,7 +5024,7 @@ index 5872c38..2b868bd 100644
      }
  
      let audioCtx;
-@@ -254,7 +269,7 @@
+@@ -254,7 +295,7 @@
      } catch (err) {
        stream.getTracks().forEach((t) => t.stop());
        if (!fallbackSession) callbacks.removeOverlay?.();
@@ -5005,7 +5033,7 @@ index 5872c38..2b868bd 100644
      }
      const outputGain = audioCtx.createGain();
      outputGain.gain.value = computeGain(settings.voiceVolume ?? 100);
-@@ -274,7 +289,9 @@
+@@ -274,7 +315,9 @@
        pc: null,
        dc: null,
        kymaSessionId: null,
@@ -5016,7 +5044,7 @@ index 5872c38..2b868bd 100644
        recorderMime,
        activeRecorder: null,
        nextPlayAt: 0,
-@@ -285,11 +302,18 @@
+@@ -285,11 +328,18 @@
        chunkGeneration: 0,
        stopFlag: false,
        abortController: new AbortController(),
@@ -5036,7 +5064,7 @@ index 5872c38..2b868bd 100644
      callbacks.setOverlayState?.("live");
      startSessionTimer();
      applyVolumes(settings.originalVolume, settings.voiceVolume);
-@@ -300,17 +324,17 @@
+@@ -300,17 +350,17 @@
        if (session?.audioCtx && session.audioCtx.state === "running") {
          session.audioCtx.suspend().catch(() => {});
        }
@@ -5058,7 +5086,7 @@ index 5872c38..2b868bd 100644
      };
      onYTSeeked = () => {
        if (session?.activeSources) {
-@@ -325,7 +349,19 @@
+@@ -325,7 +375,19 @@
          session.dubGeneration = (Number(session.dubGeneration) || 0) + 1;
          session.chunkGeneration = (Number(session.chunkGeneration) || 0) + 1;
          session.dubStartIndex = Number(session.nextChunkIndex) || 0;
@@ -5078,7 +5106,7 @@ index 5872c38..2b868bd 100644
          // Drop the in-flight chunk: it may straddle the seek boundary.
          try {
            if (session.activeRecorder && session.activeRecorder.state !== "inactive") {
-@@ -353,23 +389,40 @@
+@@ -353,23 +415,40 @@
        processChunk: (sessionRef, blob) => window.LumeoStandardPipeline.processChunk(sessionRef, blob, standardPipelineContext()),
        chunkMs: window.LumeoStandardPipeline.DEFAULT_CHUNK_MS || 5000,
      });
@@ -5110,7 +5138,8 @@ index 5872c38..2b868bd 100644
        getActiveSession: () => session,
        getPageToken: () => pageToken,
        getSettings: () => settings || {},
-       langNameByCode: LANG_NAME,
+-      langNameByCode: LANG_NAME,
++      langNameByCode: LANG_NAME_LOOKUP,
        standardDefaultVoice: STANDARD_DEFAULT_VOICE,
 -      kymaBase: window.LumeoKyma?.KYMA_BASE,
 +      // The self-hosted gateway wins when configured; otherwise fall back to Kyma.
@@ -5121,7 +5150,7 @@ index 5872c38..2b868bd 100644
        parseKymaError: window.LumeoKyma?.parseError,
        audioUtils: window.LumeoAudioUtils,
        getVideo: () => videoEl,
-@@ -385,7 +438,7 @@
+@@ -385,7 +464,7 @@
          callbacks.setOverlayState?.("live");
        },
        onError: (parsed) => {
@@ -5130,7 +5159,7 @@ index 5872c38..2b868bd 100644
          callbacks.showToast?.(parsed.user, { cta: parsed.cta, ctaLabel: parsed.ctaLabel }, 6000);
        },
        onChunkDone: () => {},
-@@ -393,7 +446,7 @@
+@@ -393,7 +472,7 @@
    }
  
    async function startSession(incomingSettings) {
@@ -5139,7 +5168,7 @@ index 5872c38..2b868bd 100644
      const attempt = {};
      startAttempt = attempt;
      try {
-@@ -420,7 +473,7 @@
+@@ -420,7 +499,7 @@
  
      if (settings.tier === "caption") {
        if (!window.LumeoCaptionOrchestrator) {
@@ -5148,7 +5177,16 @@ index 5872c38..2b868bd 100644
        }
        videoEl = videoEl || audioUtils?.findVideo();
        const token = ++pageToken;
-@@ -458,15 +511,22 @@
+@@ -432,7 +511,7 @@
+         getPageToken: () => pageToken,
+         getVideo: () => videoEl,
+         getElements: () => callbacks.getElements?.(),
+-        getLangName: (code) => LANG_NAME[code],
++        getLangName: (code) => langNameFor(code),
+         getTranscriptController: () => callbacks.getTranscriptController?.() || null,
+         applyTierToolbar: () => callbacks.applyTierToolbar?.(),
+         setStatusText: (txt) => callbacks.setStatusText?.(txt),
+@@ -458,15 +537,22 @@
            if (!fallbackSession?.choiceOnly || switchingToStandard) return;
            switchingToStandard = true;
            try {
@@ -5174,7 +5212,7 @@ index 5872c38..2b868bd 100644
              }
            } finally {
              switchingToStandard = false;
-@@ -499,13 +559,13 @@
+@@ -499,13 +585,13 @@
      }
  
      if (settings.tier !== "realtime") {
@@ -5190,7 +5228,7 @@ index 5872c38..2b868bd 100644
          errorCode: "missing-realtime-key",
          missingProviders: ["kyma-realtime"],
          slotsMissingKeys: ["realtimeBridge"],
-@@ -513,24 +573,24 @@
+@@ -513,24 +599,24 @@
      }
  
      const video = audioUtils?.findVideo();
@@ -5220,7 +5258,7 @@ index 5872c38..2b868bd 100644
      }
      let newSession;
      try {
-@@ -541,19 +601,19 @@
+@@ -541,19 +627,19 @@
        });
      } catch (err) {
        stream.getTracks().forEach((t) => t.stop());
@@ -5243,7 +5281,7 @@ index 5872c38..2b868bd 100644
      callbacks.setOverlayState?.("live");
      startHeartbeat(session.kymaSessionId, session.kymaKey);
      startSessionTimer();
-@@ -565,22 +625,22 @@
+@@ -565,22 +651,22 @@
        if (session?.remoteAudio) {
          session.remoteAudio.pause();
        }
@@ -5271,7 +5309,7 @@ index 5872c38..2b868bd 100644
      return { ok: true };
    }
  
-@@ -596,6 +656,11 @@
+@@ -596,6 +682,11 @@
      s.stopFlag = true;
      window.LumeoStandardPipeline?.stopDubPlayback?.(s);
      window.LumeoStandardPipeline?.resetDubState?.(s, s.nextChunkIndex);
@@ -5283,7 +5321,7 @@ index 5872c38..2b868bd 100644
      try { s.abortController?.abort(); } catch {}
      try {
        if (s.activeRecorder && s.activeRecorder.state !== "inactive") {
-@@ -683,7 +748,7 @@
+@@ -683,7 +774,7 @@
      const prev = settings || {};
      settings = { ...prev, ...newSettings };
      if ("tier" in newSettings && newSettings.tier !== prev.tier && session) {
@@ -5292,6 +5330,17 @@ index 5872c38..2b868bd 100644
      }
      callbacks.onSettingsUpdated?.(newSettings, prev);
      if (session?.type === "caption") {
+@@ -725,5 +816,10 @@
+     isStarting: () => !!(startAttempt || activeStartingPipeline),
+     applyVolumes,
+     computeGain,
++    // Exposed so the lookup can be checked directly: the settings page
++    // offers region variants such as "zh-CN" that the table above is not
++    // keyed by.
++    langNameFor,
++    __langNameLookup: LANG_NAME_LOOKUP,
+   };
+ })();
 diff --git a/services/stt-gemini.js b/services/stt-gemini.js
 index 7a8b230..c66562d 100644
 --- a/services/stt-gemini.js
@@ -6208,7 +6257,7 @@ index a1c609b..03421be 100644
  
    it("ends the Kyma session and closes the peer connection on SDP failure", async () => {
 diff --git a/tests/session-manager.test.mjs b/tests/session-manager.test.mjs
-index 0e67875..c17663c 100644
+index 0e67875..8925b1b 100644
 --- a/tests/session-manager.test.mjs
 +++ b/tests/session-manager.test.mjs
 @@ -58,7 +58,7 @@ describe("services/session-manager.js", () => {
@@ -6238,6 +6287,32 @@ index 0e67875..c17663c 100644
      expect(track.stop).toHaveBeenCalledOnce();
      expect(window.LumeoStandardPipeline.pickRecorderMime).not.toHaveBeenCalled();
      expect(window.LumeoRealtimePipeline.buildSession).not.toHaveBeenCalled();
+@@ -298,4 +298,25 @@ describe("services/session-manager.js realtime handover", () => {
+   });
+ });
+ 
++describe("language names", () => {
++  it("resolves a region variant to the readable language name", async () => {
++    // The settings page offers "zh-CN" and "zh-TW", while the language table
++    // is keyed by plain codes. Without the fallback the model would be asked
++    // to "translate into zh-CN" instead of the name it expects.
++    const { window } = await createSandboxWindow();
++    window.LumeoAudioUtils = { findVideo: () => null };
++    loadService("services/session-manager.js", window);
++    const { langNameFor } = window.LumeoSessionManager;
++
++    expect(langNameFor("zh")).toBe("中文 (中文)");
++    expect(langNameFor("zh-CN")).toBe("中文 (中文)");
++    expect(langNameFor("zh-TW")).toBe("中文 (中文)");
++    expect(langNameFor("en")).toBe("英语 (English)");
++    expect(langNameFor("en-US")).toBe("英语 (English)");
++    // An unknown code is still better than nothing in the prompt.
++    expect(langNameFor("xx")).toBe("xx");
++    expect(langNameFor("")).toBe("");
++  });
++});
++
+ 
 diff --git a/tests/standard-gateway-live.test.mjs b/tests/standard-gateway-live.test.mjs
 new file mode 100644
 index 0000000..99ce156

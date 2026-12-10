@@ -16,6 +16,32 @@
     ["ru", "俄语 (Русский)"],
   ];
   const LANG_NAME = Object.fromEntries(LANGUAGES);
+  // The settings page offers region variants such as "zh-CN" and "zh-TW",
+  // but the language table above is keyed by plain language codes. Without
+  // this the standard tier would prompt the model with "translate into
+  // zh-CN" instead of the readable name it expects.
+  const LANG_NAME_BY_PREFIX = Object.fromEntries(
+    LANGUAGES.map(([code, name]) => [code.split("-")[0], name]),
+  );
+
+  function langNameFor(code) {
+    const key = String(code || "").trim();
+    if (!key) return "";
+    // The raw code is the last resort: it is still a better instruction for
+    // the model than an empty string.
+    return LANG_NAME[key] || LANG_NAME_BY_PREFIX[key.split("-")[0]] || key;
+  }
+
+  // The map is looked up by code, so it has to carry the region variants as
+  // well. A Proxy keeps it in step with the table above without listing
+  // every variant by hand.
+  const LANG_NAME_LOOKUP = new Proxy(LANG_NAME, {
+    get(target, prop) {
+      if (typeof prop !== "string") return target[prop];
+      return target[prop] ?? LANG_NAME_BY_PREFIX[prop.split("-")[0]];
+    },
+  });
+
   const STANDARD_DEFAULT_VOICE = window.LumeoVoicePicker?.STANDARD_DEFAULT_VOICE || "English_magnetic_voiced_man";
 
   let session = null;
@@ -416,7 +442,7 @@
       getActiveSession: () => session,
       getPageToken: () => pageToken,
       getSettings: () => settings || {},
-      langNameByCode: LANG_NAME,
+      langNameByCode: LANG_NAME_LOOKUP,
       standardDefaultVoice: STANDARD_DEFAULT_VOICE,
       // The self-hosted gateway wins when configured; otherwise fall back to Kyma.
       kymaBase: gatewayBase || window.LumeoKyma?.KYMA_BASE,
@@ -485,7 +511,7 @@
         getPageToken: () => pageToken,
         getVideo: () => videoEl,
         getElements: () => callbacks.getElements?.(),
-        getLangName: (code) => LANG_NAME[code],
+        getLangName: (code) => langNameFor(code),
         getTranscriptController: () => callbacks.getTranscriptController?.() || null,
         applyTierToolbar: () => callbacks.applyTierToolbar?.(),
         setStatusText: (txt) => callbacks.setStatusText?.(txt),
@@ -790,5 +816,10 @@
     isStarting: () => !!(startAttempt || activeStartingPipeline),
     applyVolumes,
     computeGain,
+    // Exposed so the lookup can be checked directly: the settings page
+    // offers region variants such as "zh-CN" that the table above is not
+    // keyed by.
+    langNameFor,
+    __langNameLookup: LANG_NAME_LOOKUP,
   };
 })();
