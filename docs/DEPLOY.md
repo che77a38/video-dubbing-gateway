@@ -436,6 +436,28 @@ curl -X POST http://localhost:8000/v1/audio/speech \
   -d '{"input":"格式测试","voice_id":"default","response_format":"wav"}' -o /tmp/f.wav
 ```
 
+### IndexTTS 2.5 的两个参数陷阱
+
+网关调 IndexTTS 时有两个地方和直觉相反，改错了不会立刻报错，而是**效果悄悄不对**：
+
+| 网关参数 | 传给 IndexTTS 的 | 注意 |
+|---|---|---|
+| `speed` | `duration_factor = 1.0 / speed` | **量纲相反**。`duration_factor` 缩放目标时长（2.0 = 两倍长），而 `speed` 是播放速度（2.0 = 两倍快），所以要取倒数 |
+| `stream` | `stream_return=True` | 参数名不是 `stream` |
+
+`duration_factor` 不是 `speed` —— 传 `speed=` 会掉进 `generation_kwargs` 然后直接报错。
+
+另外，流式过程中 IndexTTS yield 的是 **int16 torch 张量（±32767）** 加一个 `None` 静音占位，而不是元组；元组只在不写文件时才出现。网关自己负责缩放到 [-1,1]、重采样和编码。
+
+实测语速曲线（秒）：
+
+| speed | duration_factor | 音频长度 |
+|---|---|---|
+| 0.75 | 1.33 | 1.90 |
+| 1.0 | 1.0 | 1.03 |
+| 1.5 | 0.67 | 0.51 |
+| 2.0 | 0.5 | 0.27 |
+
 ---
 
 ## 7. 关于授权
@@ -456,10 +478,14 @@ lumeo-selfhost/
 │   ├── Dockerfile              # CUDA 12.8 + IndexTTS + faster-whisper
 │   ├── gateway.py              # FastAPI 网关（三个 OpenAI 形状端点 + 三道安全锁）
 │   ├── requirements.txt
-│   └── test_gateway.py         # 32 个契约测试（含流式 / 格式 / 语速）
+│   └── test_gateway.py         # 60 个契约测试（含流式 / 格式 / 语速 / 降级）
 ├── scripts/
 │   ├── setup.sh                # 一键部署（5070Ti 上跑这个）
-│   └── download-models.sh      # IndexTTS-2.5 checkpoint 下载
+│   ├── download-models.sh      # IndexTTS-2.5 checkpoint 下载
+│   ├── fetch-voices.sh         # 抓 29 个参考音色（macOS / Linux）
+│   ├── fetch_voices.py         # 同一份清单的 Windows 原生版
+│   ├── check-translate.ps1     # 翻译链路诊断（Windows）
+│   └── run-native.ps1          # 不装 Docker 的启动方式（Windows）
 ├── models/                     # 卷挂载：checkpoint / 音色 / HF 缓存
 │   ├── index-tts-2.5/
 │   ├── voices/*.wav
