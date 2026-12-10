@@ -977,3 +977,68 @@ def test_a_provider_quota_error_is_passed_through(client, monkeypatch):
     assert "2056" in response.text
     # The fallback was never asked.
     assert seen == ["https://main.example/v1/chat/completions"]
+
+
+def test_the_model_override_rewrites_the_model_in_the_request(client, monkeypatch):
+    """The client sends its own model, and the override has to win.
+
+    Lumeo puts "gemini-3.5-flash-lite" in the request body, and the body is
+    what reaches the provider -- so TRANSLATE_MODEL alone changes nothing.
+    TRANSLATE_MODEL_OVERRIDE is the switch that rewrites it.
+    """
+    import httpx
+
+    sent = {}
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    async def fake_post(self, url, *args, **kwargs):
+        sent["body"] = kwargs.get("json")
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "TRANSLATE_MODEL", "MiniMax-M2")
+    monkeypatch.setattr(gateway, "TRANSLATE_MODEL_OVERRIDE", "MiniMax-M2")
+
+    client.post(
+        "/v1/chat/completions",
+        json={"model": "gemini-3.5-flash-lite", "messages": [{"role": "user", "content": "hi"}]},
+    )
+
+    assert sent["body"]["model"] == "MiniMax-M2"
+
+
+def test_without_the_override_the_clients_model_is_used(client, monkeypatch):
+    """Without the override the client's model is what the provider sees."""
+    import httpx
+
+    sent = {}
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    async def fake_post(self, url, *args, **kwargs):
+        sent["body"] = kwargs.get("json")
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "TRANSLATE_MODEL", "MiniMax-M2")
+    monkeypatch.setattr(gateway, "TRANSLATE_MODEL_OVERRIDE", "")
+
+    client.post(
+        "/v1/chat/completions",
+        json={"model": "gemini-3.5-flash-lite", "messages": [{"role": "user", "content": "hi"}]},
+    )
+
+    assert sent["body"]["model"] == "gemini-3.5-flash-lite"
