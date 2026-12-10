@@ -1248,7 +1248,11 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
 # --------------------------------------------------------------------------
 
 
-_PROVIDER_HEALTH_TTL = 60.0
+# How long a provider answer is reused before the provider is asked again.
+# A successful check costs a token, so polling /health every minute would
+# spend the plan the gateway is meant to protect. Five minutes is still
+# quick enough for the question the check answers -- is translation alive?
+_PROVIDER_HEALTH_TTL = float(os.environ.get("HEALTH_PROVIDER_TTL", "300"))
 # time.monotonic() starts near zero on a fresh process, so a timestamp of 0
 # would look like "just checked" rather than "never checked". None is the
 # honest value for that.

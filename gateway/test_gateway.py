@@ -1138,3 +1138,32 @@ def test_the_health_check_does_not_ask_the_provider_on_every_poll(client, monkey
     client.get("/health")
 
     assert len(calls) == 1
+
+
+def test_the_health_check_reuses_its_answer_for_the_configured_time(client, monkeypatch):
+    """A successful check costs a token, so it must not run on every poll."""
+    import httpx
+
+    calls = []
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    async def fake_post(self, url, *args, **kwargs):
+        calls.append(url)
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_provider_health_cache", {"at": None, "status": "", "code": None})
+    monkeypatch.setattr(gateway, "_PROVIDER_HEALTH_TTL", 300.0)
+
+    client.get("/health")
+    client.get("/health")
+
+    assert len(calls) == 1
+    assert gateway._PROVIDER_HEALTH_TTL == 300.0
