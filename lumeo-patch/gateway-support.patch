@@ -3596,7 +3596,7 @@ index 33032d1..8d9f3fe 100644
      }
  
 diff --git a/pipelines/standard.js b/pipelines/standard.js
-index 015be88..40f6fd0 100644
+index 015be88..a0bef8e 100644
 --- a/pipelines/standard.js
 +++ b/pipelines/standard.js
 @@ -7,6 +7,12 @@
@@ -3926,7 +3926,29 @@ index 015be88..40f6fd0 100644
      formData.append("response_format", "json");
  
      let transcriptionResponse;
-@@ -311,7 +533,7 @@
+@@ -294,12 +516,20 @@
+     const priorLines = Array.isArray(sessionRef.contextLines)
+       ? sessionRef.contextLines.slice(-4)
+       : [];
++    // The system prompt has to stay byte-identical from one chunk to the
++    // next, or the provider's prompt cache misses and the fixed part is
++    // billed again every time. The previous lines change with every chunk,
++    // so they belong in the user message together with the sentence. The
++    // glossary does not change, so it stays where it is.
+     const systemPrompt = [
+-      `You are a live dubbing translator. Translate the user's sentence into ${languageName}. Output ONLY the translation. No quotes, no commentary, no explanation, no labels. Preserve names, brand names, and technical terms verbatim.`,
++      `You are a live dubbing translator. Translate the last line of the user's message into ${languageName}. Output ONLY that translation. No quotes, no commentary, no explanation, no labels. Do not translate or repeat the previous transcript. Preserve names, brand names, and technical terms verbatim.`,
+       glossary ? `Glossary / user context: ${glossary}` : "",
++    ].filter(Boolean).join("\n");
++    const userPrompt = [
+       priorLines.length
+         ? `Previous transcript (context only, do not translate it):\n${priorLines.join("\n")}`
+         : "",
++      `Translate only the last line:\n${sourceText}`,
+     ].filter(Boolean).join("\n");
+ 
+     let translationResponse;
+@@ -311,10 +541,10 @@
            "Content-Type": "application/json",
          },
          body: JSON.stringify({
@@ -3934,8 +3956,12 @@ index 015be88..40f6fd0 100644
 +          model: translateModel,
            messages: [
              { role: "system", content: systemPrompt },
-             { role: "user", content: sourceText },
-@@ -340,6 +562,30 @@
+-            { role: "user", content: sourceText },
++            { role: "user", content: userPrompt },
+           ],
+           temperature: 0.2,
+         }),
+@@ -340,6 +570,30 @@
        sessionRef.contextLines.splice(0, sessionRef.contextLines.length - 8);
      }
  
@@ -3966,7 +3992,7 @@ index 015be88..40f6fd0 100644
      let speechResponse;
      try {
        speechResponse = await fetchFn(`${kymaBase}/audio/speech`, {
-@@ -348,12 +594,7 @@
+@@ -348,12 +602,7 @@
            Authorization: "Bearer " + kymaKey,
            "Content-Type": "application/json",
          },
@@ -3980,7 +4006,7 @@ index 015be88..40f6fd0 100644
          signal: sessionRef.abortController.signal,
        });
      } catch {
-@@ -366,7 +607,36 @@
+@@ -366,7 +615,36 @@
        return;
      }
  
@@ -4018,7 +4044,7 @@ index 015be88..40f6fd0 100644
      if (!isCurrent()) return;
  
      let audioBuffer;
-@@ -443,10 +713,187 @@
+@@ -443,10 +721,187 @@
      };
    }
  
@@ -4206,7 +4232,7 @@ index 015be88..40f6fd0 100644
      const timing = computeDubTiming(meta, audioBuffer.duration, context, now);
  
      if (timing.expired) {
-@@ -625,6 +1072,18 @@
+@@ -625,6 +1080,18 @@
      MAX_FIT_RATE,
      MAX_CATCHUP_RATE,
      LATE_GRACE_SECONDS,
@@ -4225,7 +4251,7 @@ index 015be88..40f6fd0 100644
      computeDubTiming,
      clearDubTextTimers,
      stopDubPlayback,
-@@ -634,5 +1093,6 @@
+@@ -634,5 +1101,6 @@
      drainOrderedDub,
      resetDubState,
      playDubItem,
@@ -6845,7 +6871,7 @@ index 0000000..99ce156
 +  }, 120000);
 +});
 diff --git a/tests/standard-pipeline.test.mjs b/tests/standard-pipeline.test.mjs
-index ee5bb8d..6caba92 100644
+index ee5bb8d..5e42ae0 100644
 --- a/tests/standard-pipeline.test.mjs
 +++ b/tests/standard-pipeline.test.mjs
 @@ -5,14 +5,19 @@ async function setup() {
@@ -6916,7 +6942,77 @@ index ee5bb8d..6caba92 100644
        langNameByCode: { vi: "Vietnamese" },
        kymaBase: "https://kyma.test/v1",
        audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
-@@ -352,7 +366,11 @@ describe("pipelines/standard.js", () => {
+@@ -240,11 +254,68 @@ describe("pipelines/standard.js", () => {
+       onError: vi.fn(),
+     });
+ 
++    // The glossary does not change, so it stays in the system prompt.
+     expect(chatBody.messages[0].content).toContain("Keep the brand Lumeo.");
+-    expect(chatBody.messages[0].content).toContain("first line");
++    // The previous lines change with every chunk, so they travel with the
++    // sentence instead of in the system prompt.
++    expect(chatBody.messages[1].content).toContain("first line");
++    expect(chatBody.messages[1].content).toContain("second line");
+     expect(session.contextLines).toEqual(["first line", "second line"]);
+   });
+ 
++  it("keeps the system prompt identical from one chunk to the next", async () => {
++    // The provider caches the system prompt. If it changes with every chunk
++    // the cache misses and the fixed part is billed again each time.
++    const systemPrompts = [];
++    const session = {
++      token: 31,
++      kymaKey: "kyma-test",
++      audioCtx: {
++        currentTime: 0,
++        state: "running",
++        destination: {},
++        createGain: () => ({ gain: { value: 1 }, connect() {} }),
++        createBufferSource: () => ({ playbackRate: { value: 1 }, connect() {}, start() {}, stop() {}, addEventListener() {} }),
++        decodeAudioData: async () => ({ duration: 1.0 }),
++      },
++      outputGain: {},
++      nextPlayAt: 0,
++      contextLines: ["an earlier line"],
++      abortController: new AbortController(),
++    };
++    const fetch = vi.fn(async (url, init) => {
++      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "a new line" }) };
++      if (url.endsWith("/chat/completions")) {
++        systemPrompts.push(JSON.parse(init.body).messages[0].content);
++        return { ok: true, json: async () => ({ choices: [{ message: { content: "ok" } }] }) };
++      }
++      if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
++      throw new Error("unexpected url");
++    });
++
++    const context = {
++      getActiveSession: () => session,
++      getPageToken: () => 31,
++      getSettings: () => ({ targetLanguage: "vi" }),
++      langNameByCode: { vi: "Vietnamese" },
++      kymaBase: "https://kyma.test/v1",
++      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
++      fetch,
++      FormData: vi.fn(function() { return { append: vi.fn() }; }),
++      parseKymaError: vi.fn(),
++      onSourceText: vi.fn(),
++      onTargetText: vi.fn(),
++      onChunkDone: vi.fn(),
++      onError: vi.fn(),
++    };
++
++    await api.processChunk(session, { size: 3000 }, context);
++    await api.processChunk(session, { size: 3000 }, context);
++
++    expect(systemPrompts).toHaveLength(2);
++    expect(systemPrompts[0]).toBe(systemPrompts[1]);
++  });
++
+   it("captures the chunk slot start when recording begins, not when it stops", () => {
+     let recorder;
+     let videoTime = 10;
+@@ -352,7 +423,11 @@ describe("pipelines/standard.js", () => {
        dubStartIndex: 0,
        dubGeneration: 0,
      };
@@ -6929,7 +7025,7 @@ index ee5bb8d..6caba92 100644
  
      api.enqueueOrderedDub(session, { index: 1, sourceStartMs: 5000, sourceEndMs: 10000 }, { duration: 1 }, context);
      expect(starts).toHaveLength(0);
-@@ -384,7 +402,10 @@ describe("pipelines/standard.js", () => {
+@@ -384,7 +459,10 @@ describe("pipelines/standard.js", () => {
        dubStartIndex: 0,
        dubGeneration: 0,
      };
@@ -6941,7 +7037,7 @@ index ee5bb8d..6caba92 100644
  
      api.enqueueOrderedDub(session, { index: 1, sourceStartMs: 5000, sourceEndMs: 10000 }, { duration: 1 }, context);
  
-@@ -466,7 +487,7 @@ describe("pipelines/standard.js", () => {
+@@ -466,7 +544,7 @@ describe("pipelines/standard.js", () => {
      const context = {
        getActiveSession: () => session,
        getVideo: () => video,
@@ -6950,7 +7046,7 @@ index ee5bb8d..6caba92 100644
      };
  
      localApi.enqueueOrderedDub(session, { index: 1, sourceStartMs: 5000, sourceEndMs: 10000 }, { duration: 1 }, context);
-@@ -624,7 +645,7 @@ describe("pipelines/standard.js", () => {
+@@ -624,7 +702,7 @@ describe("pipelines/standard.js", () => {
        getActiveSession: () => session,
        getPageToken: () => 3,
        getVideo: () => video,
@@ -6959,7 +7055,7 @@ index ee5bb8d..6caba92 100644
        onSourceText,
        onTargetText,
      };
-@@ -669,7 +690,7 @@ describe("pipelines/standard.js", () => {
+@@ -669,7 +747,7 @@ describe("pipelines/standard.js", () => {
          getActiveSession: () => session,
          getPageToken: () => 4,
          getVideo: () => ({ currentTime: 12, playbackRate: 1 }),
@@ -6968,7 +7064,7 @@ index ee5bb8d..6caba92 100644
          onTargetText,
        },
        { sourceStartMs: 0, sourceEndMs: 5000, sourceText: "old", targetText: "cũ" },
-@@ -680,4 +701,218 @@ describe("pipelines/standard.js", () => {
+@@ -680,4 +758,218 @@ describe("pipelines/standard.js", () => {
      expect(onTargetText).not.toHaveBeenCalled();
      expect(session.dubSkippedLate).toBe(1);
    });

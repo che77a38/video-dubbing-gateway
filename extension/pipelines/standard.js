@@ -516,12 +516,20 @@
     const priorLines = Array.isArray(sessionRef.contextLines)
       ? sessionRef.contextLines.slice(-4)
       : [];
+    // The system prompt has to stay byte-identical from one chunk to the
+    // next, or the provider's prompt cache misses and the fixed part is
+    // billed again every time. The previous lines change with every chunk,
+    // so they belong in the user message together with the sentence. The
+    // glossary does not change, so it stays where it is.
     const systemPrompt = [
-      `You are a live dubbing translator. Translate the user's sentence into ${languageName}. Output ONLY the translation. No quotes, no commentary, no explanation, no labels. Preserve names, brand names, and technical terms verbatim.`,
+      `You are a live dubbing translator. Translate the last line of the user's message into ${languageName}. Output ONLY that translation. No quotes, no commentary, no explanation, no labels. Do not translate or repeat the previous transcript. Preserve names, brand names, and technical terms verbatim.`,
       glossary ? `Glossary / user context: ${glossary}` : "",
+    ].filter(Boolean).join("\n");
+    const userPrompt = [
       priorLines.length
         ? `Previous transcript (context only, do not translate it):\n${priorLines.join("\n")}`
         : "",
+      `Translate only the last line:\n${sourceText}`,
     ].filter(Boolean).join("\n");
 
     let translationResponse;
@@ -536,7 +544,7 @@
           model: translateModel,
           messages: [
             { role: "system", content: systemPrompt },
-            { role: "user", content: sourceText },
+            { role: "user", content: userPrompt },
           ],
           temperature: 0.2,
         }),

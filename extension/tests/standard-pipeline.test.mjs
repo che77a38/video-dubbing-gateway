@@ -254,9 +254,66 @@ describe("pipelines/standard.js", () => {
       onError: vi.fn(),
     });
 
+    // The glossary does not change, so it stays in the system prompt.
     expect(chatBody.messages[0].content).toContain("Keep the brand Lumeo.");
-    expect(chatBody.messages[0].content).toContain("first line");
+    // The previous lines change with every chunk, so they travel with the
+    // sentence instead of in the system prompt.
+    expect(chatBody.messages[1].content).toContain("first line");
+    expect(chatBody.messages[1].content).toContain("second line");
     expect(session.contextLines).toEqual(["first line", "second line"]);
+  });
+
+  it("keeps the system prompt identical from one chunk to the next", async () => {
+    // The provider caches the system prompt. If it changes with every chunk
+    // the cache misses and the fixed part is billed again each time.
+    const systemPrompts = [];
+    const session = {
+      token: 31,
+      kymaKey: "kyma-test",
+      audioCtx: {
+        currentTime: 0,
+        state: "running",
+        destination: {},
+        createGain: () => ({ gain: { value: 1 }, connect() {} }),
+        createBufferSource: () => ({ playbackRate: { value: 1 }, connect() {}, start() {}, stop() {}, addEventListener() {} }),
+        decodeAudioData: async () => ({ duration: 1.0 }),
+      },
+      outputGain: {},
+      nextPlayAt: 0,
+      contextLines: ["an earlier line"],
+      abortController: new AbortController(),
+    };
+    const fetch = vi.fn(async (url, init) => {
+      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "a new line" }) };
+      if (url.endsWith("/chat/completions")) {
+        systemPrompts.push(JSON.parse(init.body).messages[0].content);
+        return { ok: true, json: async () => ({ choices: [{ message: { content: "ok" } }] }) };
+      }
+      if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+      throw new Error("unexpected url");
+    });
+
+    const context = {
+      getActiveSession: () => session,
+      getPageToken: () => 31,
+      getSettings: () => ({ targetLanguage: "vi" }),
+      langNameByCode: { vi: "Vietnamese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
+      fetch,
+      FormData: vi.fn(function() { return { append: vi.fn() }; }),
+      parseKymaError: vi.fn(),
+      onSourceText: vi.fn(),
+      onTargetText: vi.fn(),
+      onChunkDone: vi.fn(),
+      onError: vi.fn(),
+    };
+
+    await api.processChunk(session, { size: 3000 }, context);
+    await api.processChunk(session, { size: 3000 }, context);
+
+    expect(systemPrompts).toHaveLength(2);
+    expect(systemPrompts[0]).toBe(systemPrompts[1]);
   });
 
   it("captures the chunk slot start when recording begins, not when it stops", () => {
