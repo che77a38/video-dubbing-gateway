@@ -903,14 +903,12 @@ def test_a_bracketed_ipv6_entry_in_no_proxy_is_removed(monkeypatch):
     gateway has to strip the brackets before httpx reads them.
     """
     monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1,[::1]")
-    monkeypatch.delenv("no_proxy", raising=False)
     assert gateway._sanitise_no_proxy() == "localhost,127.0.0.1,::1,::1"
     assert os.environ["NO_PROXY"] == "localhost,127.0.0.1,::1,::1"
 
 
 def test_a_normal_no_proxy_is_left_alone(monkeypatch):
     monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,.local")
-    monkeypatch.delenv("no_proxy", raising=False)
     assert gateway._sanitise_no_proxy() == "localhost,127.0.0.1,.local"
     assert os.environ["NO_PROXY"] == "localhost,127.0.0.1,.local"
 
@@ -927,7 +925,6 @@ def test_httpx_can_build_a_client_after_the_no_proxy_is_cleaned(monkeypatch):
     """The bug that mattered: the client could not even be constructed."""
     httpx = pytest.importorskip("httpx")
     monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1,[::1]")
-    monkeypatch.delenv("no_proxy", raising=False)
     gateway._sanitise_no_proxy()
     client = httpx.Client(trust_env=True)
     try:
@@ -939,6 +936,5 @@ def test_httpx_can_build_a_client_after_the_no_proxy_is_cleaned(monkeypatch):
 def test_the_provider_error_names_a_bracketed_no_proxy(monkeypatch):
     """A bracketed entry has to reach the client as a diagnosable failure."""
     monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1,[::1]")
-    monkeypatch.delenv("no_proxy", raising=False)
     gateway._sanitise_no_proxy()
     assert "[" not in os.environ["NO_PROXY"]

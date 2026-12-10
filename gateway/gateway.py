@@ -46,12 +46,12 @@ logging.basicConfig(
 
 
 def _sanitise_no_proxy() -> str:
-    """Return a NO_PROXY value that httpx can parse, and fix the environment.
+    """Strip the brackets httpx cannot parse out of NO_PROXY.
 
     httpx turns every NO_PROXY entry into a mount key. It does not accept a
     bracketed IPv6 address, so an entry like "[::1]" falls through to the
     wildcard branch and becomes "all://*[::1]". The URL parser then reads
-    "]:1]" as a port and every request dies with
+    "]1]" as a port and every request dies with
 
         InvalidURL: Invalid port: ':1]'
 
@@ -59,25 +59,44 @@ def _sanitise_no_proxy() -> str:
     looks like a network problem but never touches the network: the failure
     is fast, and the provider is never asked anything.
 
-    Clash Verge writes such an entry into the system environment. Removing the
-    brackets is enough: httpx puts them back when it builds the mount key.
+    Clash Verge writes such an entry into the system environment. Removing
+    the brackets is enough: httpx puts them back when it builds the mount
+    key.
 
-    The environment is corrected as well, so that any other httpx client in
-    this process is spared the same trap.
+    Both spellings of the variable are cleaned, and a value that carries no
+    brackets is left exactly as it is. The environment is corrected as well,
+    so that any other httpx client in this process is spared the same trap.
+
+    On Windows the environment is case-insensitive, so "NO_PROXY" and
+    "no_proxy" are the same slot there; both spellings are still visited so
+    that the function behaves the same on every platform.
     """
-    raw = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
-    cleaned = ",".join(
-        part.strip().strip("[]") for part in raw.split(",") if part.strip().strip("[]")
-    )
-    if cleaned and cleaned != raw:
-        LOG.warning(
-            "Rewrote NO_PROXY: httpx cannot parse a bracketed IPv6 entry in it, "
-            "and every request would fail with \"Invalid port\". "
-            "Use the bare address instead of [address]."
+    cleaned_any = ""
+    for name in ("NO_PROXY", "no_proxy"):
+        raw = os.environ.get(name)
+        if not raw:
+            continue
+        if "[" not in raw:
+            if not cleaned_any:
+                cleaned_any = raw
+            continue
+        cleaned = ",".join(
+            part.strip()[1:-1]
+            if part.strip().startswith("[") and part.strip().endswith("]")
+            else part.strip()
+            for part in raw.split(",")
+            if part.strip()
         )
-        os.environ["NO_PROXY"] = cleaned
-        os.environ["no_proxy"] = cleaned
-    return cleaned
+        if cleaned != raw:
+            LOG.warning(
+                "Rewrote %s: httpx cannot parse a bracketed IPv6 entry in it, "
+                "and every request would fail with \"Invalid port\". "
+                "Use the bare address instead of [address].",
+                name,
+            )
+            os.environ[name] = cleaned
+        cleaned_any = cleaned
+    return cleaned_any
 
 
 _sanitise_no_proxy()
