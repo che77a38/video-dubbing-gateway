@@ -46,30 +46,67 @@ Between those two dates the translation leg failed with an opaque
 a quota problem, even though the plan has quota: the gateway passes a
 provider's `4xx` through unchanged, so a quota shows up as `429` and a
 rejected key as `401`. A `500` with a `text/plain` body means an exception
-was raised while opening the connection, so the request never left the box.
+was raised before the provider was ever asked.
 
-**What actually fixed it: restarting the gateway process.** No setting
-changed — same base URL, same key, same model, no proxy, no fallback. The
-process had been running since 2026-12-08 and had picked up a bad DNS
-answer for `api.minimaxi.com`, which MiniMax load-balances across five
-addresses. A restart re-resolves the name and rebuilds the TLS session.
+**Root cause: httpx cannot parse a bracketed IPv6 entry in `NO_PROXY`.**
 
-The tell was the latency. Failing requests came back in 1.0-2.1 s, which
-is a handshake that dies early; working ones take 3.5-5.9 s, which is a
-real round trip to the provider.
+This machine runs Clash Verge (`verge-mihomo.exe`, listening on
+`127.0.0.1:7897`), which writes these into the system environment:
 
-**If it comes back**, restart the gateway before hunting for anything
-else:
+    HTTP_PROXY  = http://127.0.0.1:7897
+    HTTPS_PROXY = http://127.0.0.1:7897
+    NO_PROXY    = 192.168.31.188,198.18.0.1,.local,localhost,127.0.0.1,::1,[::1]
+
+The `[::1]` at the end is the problem. httpx turns every `NO_PROXY` entry
+into a mount key and does not accept a bracketed IPv6 address, so the entry
+falls through to the wildcard branch and becomes `all://*[::1]`. The URL
+parser then reads `]:1]` as a port:
+
+    InvalidURL: Invalid port: ':1]'
+
+Every request dies with that **before it leaves the process**. It looks
+like a network failure — the provider is never asked anything — but no
+amount of DNS or proxy debugging finds it.
+
+**The fix** is in the gateway: `_sanitise_no_proxy()` strips the brackets
+before httpx reads the environment (httpx puts them back itself when it
+builds the mount key). The system environment and the Clash configuration
+are left untouched.
+
+#### How the cause was pinned down
+
+The symptom that rules out a stale DNS cache is a **fresh process**: a new
+process resolves the name again, so it cannot be looking at a stale
+answer. On this machine the two decisive tests were:
+
+| Test | Result |
+|---|---|
+| Fresh process, fresh DNS, original `NO_PROXY` | `InvalidURL: Invalid port: ':1]'` |
+| `NO_PROXY` unset entirely | reached the provider (`401` with a test key) |
+| `NO_PROXY` holding only `[::1]` | `InvalidURL: Invalid port: ':1]'` |
+
+Two further facts rule out the alternatives. `api.minimaxi.com` resolves
+here with a **1 second TTL** to `198.18.0.19` — a Clash fake-ip address,
+so there is no round-robin over five real addresses to go stale. And the
+failures came back in a flat 1.0-2.1 s, which is an exception raised
+locally rather than a network timeout.
+
+#### If it comes back
+
+Run the diagnostic first; it reports the exception by name:
 
 ```powershell
 cd D:\project\FORai\video-dubbing-gateway
-Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
-  Where-Object { $_.CommandLine -like "*gateway.py*" } |
-  ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-powershell -ExecutionPolicy Bypass -File scripts\run-native.ps1 -Background
+powershell -ExecutionPolicy Bypass -File scripts\check-translate.ps1
 ```
 
-Then confirm:
+`REACHABLE=no` together with `EXC=InvalidURL` means the bracketed entry is
+back — check `NO_PROXY` and write the address bare (`::1`, not `[::1]`).
+
+A restart also clears it, because the gateway rewrites the variable when
+it starts, but that only treats the symptom.
+
+To confirm the gateway itself after a change:
 
 ```powershell
 $token = (Select-String -Path "D:\project\FORai\video-dubbing-gateway\.env" -Pattern "^GATEWAY_TOKEN=").Line -replace "^GATEWAY_TOKEN=",""

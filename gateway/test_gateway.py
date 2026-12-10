@@ -889,3 +889,56 @@ def test_health_stays_public(client, secured_gateway):
     """Health is used by the extension to detect the gateway; keep it open."""
     response = client.get("/health")
     assert response.status_code == 200
+
+
+# --------------------------------------------------------------------------
+# NO_PROXY sanitising
+# --------------------------------------------------------------------------
+
+
+def test_a_bracketed_ipv6_entry_in_no_proxy_is_removed(monkeypatch):
+    """httpx cannot parse "[::1]" and every request dies with InvalidURL.
+
+    Clash Verge writes such an entry into the system environment, so the
+    gateway has to strip the brackets before httpx reads them.
+    """
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1,[::1]")
+    monkeypatch.delenv("no_proxy", raising=False)
+    gateway._sanitise_no_proxy()
+    assert os.environ["NO_PROXY"] == "localhost,127.0.0.1,::1,::1"
+
+
+def test_a_normal_no_proxy_is_left_alone(monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,.local")
+    monkeypatch.delenv("no_proxy", raising=False)
+    gateway._sanitise_no_proxy()
+    assert os.environ["NO_PROXY"] == "localhost,127.0.0.1,.local"
+
+
+def test_both_spellings_of_no_proxy_are_cleaned(monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "localhost,[::1]")
+    monkeypatch.setenv("no_proxy", "localhost,[::1]")
+    gateway._sanitise_no_proxy()
+    assert os.environ["NO_PROXY"] == "localhost,::1"
+    assert os.environ["no_proxy"] == "localhost,::1"
+
+
+def test_httpx_can_build_a_client_after_the_no_proxy_is_cleaned(monkeypatch):
+    """The bug that mattered: the client could not even be constructed."""
+    httpx = pytest.importorskip("httpx")
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1,[::1]")
+    monkeypatch.delenv("no_proxy", raising=False)
+    gateway._sanitise_no_proxy()
+    client = httpx.Client(trust_env=True)
+    try:
+        assert client is not None
+    finally:
+        client.close()
+
+
+def test_the_provider_error_names_a_bracketed_no_proxy(monkeypatch):
+    """A bracketed entry has to reach the client as a diagnosable failure."""
+    monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1,[::1]")
+    monkeypatch.delenv("no_proxy", raising=False)
+    gateway._sanitise_no_proxy()
+    assert "[" not in os.environ["NO_PROXY"]

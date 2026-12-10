@@ -44,6 +44,47 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 
+
+def _sanitise_no_proxy() -> None:
+    """Strip the brackets httpx cannot parse out of NO_PROXY.
+
+    httpx turns every NO_PROXY entry into a mount key. It does not accept a
+    bracketed IPv6 address, so an entry like "[::1]" falls through to the
+    wildcard branch and becomes "all://*[::1]". The URL parser then reads
+    "]1]" as a port and every request dies with
+
+        InvalidURL: Invalid port: ':1]'
+
+    before it ever leaves the process. The symptom is a gateway error that
+    looks like a network problem but never touches the network: the failure
+    is fast, and the provider is never asked anything.
+
+    Clash Verge writes such an entry into the system environment. Removing the
+    brackets is enough: httpx puts them back when it builds the mount key.
+    """
+    for name in ("NO_PROXY", "no_proxy"):
+        raw = os.environ.get(name)
+        if not raw or "[" not in raw:
+            continue
+        cleaned = ",".join(
+            part.strip()[1:-1]
+            if part.strip().startswith("[") and part.strip().endswith("]")
+            else part.strip()
+            for part in raw.split(",")
+            if part.strip()
+        )
+        if cleaned != raw:
+            LOG.warning(
+                "Rewrote %s: httpx cannot parse a bracketed IPv6 entry in it, "
+                "and every request would fail with \"Invalid port\". "
+                "Use the bare address instead of [address].",
+                name,
+            )
+            os.environ[name] = cleaned
+
+
+_sanitise_no_proxy()
+
 # --------------------------------------------------------------------------
 # Configuration
 # --------------------------------------------------------------------------

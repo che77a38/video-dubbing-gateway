@@ -116,9 +116,28 @@ Write-Host $out
 Remove-Item $probe -ErrorAction SilentlyContinue
 
 if ($out -notmatch "REACHABLE=yes") {
-    Say "The provider could not be reached from this machine"
-    Warn "This is a route problem, not a quota problem. The gateway cannot"
-    Warn "translate anything until the connection works."
+    if ($out -match "InvalidURL|Invalid port") {
+        Say "The provider was never asked anything -- httpx died while reading NO_PROXY"
+        Warn "httpx cannot parse a bracketed IPv6 address in NO_PROXY. An entry"
+        Warn "like [::1] becomes the mount key all://*[::1], and the URL parser"
+        Warn "then reads ]:1] as a port. Every request fails with InvalidURL"
+        Warn "before it leaves the machine."
+        Write-Host ""
+        Write-Host "  Current NO_PROXY:"
+        Write-Host "    $env:NO_PROXY"
+        Write-Host ""
+        Write-Host "  Fix it by writing the address bare, without brackets:"
+        Write-Host "    setx NO_PROXY ($env:NO_PROXY -replace '\[::1\]','::1')"
+        Write-Host "  (also do the same for the lowercase no_proxy, and restart"
+        Write-Host "   the shell so the change takes effect)"
+        Write-Host ""
+        Write-Host "  The gateway does this for you on start -- pull the latest"
+        Write-Host "  commit and restart it."
+    } else {
+        Say "The provider could not be reached from this machine"
+        Warn "This is a route problem, not a quota problem. The gateway cannot"
+        Warn "translate anything until the connection works."
+    }
     Write-Host ""
     Write-Host "  1. Is a proxy running on this box?"
     $listeners = Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
