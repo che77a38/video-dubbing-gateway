@@ -37,7 +37,7 @@ content exactly.
 |---|---|---|
 | `/v1/audio/speech` | working | Fully local (IndexTTS-2.5 on the local GPU). Returns a real MP3: 22050 Hz, mono, 128 kb/s, `Content-Type: audio/mpeg`. Takes `response_format` (mp3/wav/opus/flac/pcm), `speed` (0.5-2.0), `pitch` (+/-12 semitones) and `stream` (true streams the synthesis as it is produced). |
 | `/v1/audio/transcriptions` | working | Fully local (faster-whisper large-v3 on the local GPU). |
-| `/v1/chat/completions` | working | The provider is reached and answers normally. It was broken between 2026-12-08 and 2026-12-10 — see "Translation was unreachable" below for what turned out to be the cause and what to do if it comes back. |
+| `/v1/chat/completions` | working | The provider is reached and answers normally. It was broken between 2026-12-08 and 2026-12-10 — see "Translation was unreachable" below for what caused it and what to do if it comes back. |
 
 ### Translation was unreachable (2026-12-08 → 2026-12-10, fixed)
 
@@ -46,79 +46,91 @@ Between those two dates the translation leg failed with an opaque
 a quota problem, even though the plan has quota: the gateway passes a
 provider's `4xx` through unchanged, so a quota shows up as `429` and a
 rejected key as `401`. A `500` with a `text/plain` body means an exception
-was raised before the provider was ever asked.
+was raised while opening the connection, so the request never left the box.
 
-**Root cause: httpx cannot parse a bracketed IPv6 entry in `NO_PROXY`.**
+**What actually caused it: a bracketed IPv6 address in `NO_PROXY`.**
 
-This machine runs Clash Verge (`verge-mihomo.exe`, listening on
-`127.0.0.1:7897`), which writes these into the system environment:
+This machine runs Clash Verge (`verge-mihomo.exe` on `127.0.0.1:7897`), which
+writes these into the system environment:
 
-    HTTP_PROXY  = http://127.0.0.1:7897
-    HTTPS_PROXY = http://127.0.0.1:7897
-    NO_PROXY    = 192.168.31.188,198.18.0.1,.local,localhost,127.0.0.1,::1,[::1]
+```ini
+HTTP_PROXY  = http://127.0.0.1:7897
+HTTPS_PROXY = http://127.0.0.1:7897
+NO_PROXY    = 192.168.31.188,198.18.0.1,.local,localhost,127.0.0.1,::1,[::1]
+```
 
-The `[::1]` at the end is the problem. httpx turns every `NO_PROXY` entry
-into a mount key and does not accept a bracketed IPv6 address, so the entry
-falls through to the wildcard branch and becomes `all://*[::1]`. The URL
-parser then reads `]:1]` as a port:
+httpx 0.29 builds a mount key for every `NO_PROXY` entry. It does not
+recognise a bracketed IPv6 address (`[::1]`), so that entry falls through to
+the wildcard branch and becomes `all://*[::1]`. The URL parser then reads
+`]:1]` as a port number, and every request to the provider dies with
 
-    InvalidURL: Invalid port: ':1]'
+```
+InvalidURL: Invalid port: ':1]'
+```
 
-Every request dies with that **before it leaves the process**. It looks
-like a network failure — the provider is never asked anything — but no
-amount of DNS or proxy debugging finds it.
+before it leaves the process. The request is never sent, so the provider
+never gets to answer and the gateway reports a bare `500`.
 
-**The fix** is in the gateway: `_sanitise_no_proxy()` strips the brackets
-before httpx reads the environment (httpx puts them back itself when it
-builds the mount key). The system environment and the Clash configuration
-are left untouched.
+The gateway now strips the brackets before httpx reads the variable
+(`_sanitise_no_proxy()` in `gateway/gateway.py`, commit `8b606c9`). httpx puts
+them back itself when it builds the key. No system setting and no Clash
+configuration was changed.
 
-#### How the cause was pinned down
+**Why a restart appeared to fix it.** A restart happened to coincide with the
+code change, which made the DNS theory look right. It was ruled out by these
+three tests:
 
-The symptom that rules out a stale DNS cache is a **fresh process**: a new
-process resolves the name again, so it cannot be looking at a stale
-answer. On this machine the two decisive tests were:
+| Test | Result | What it rules out |
+|---|---|---|
+| Fresh process, fresh DNS lookup, original `NO_PROXY` | still `InvalidURL: Invalid port: ':1]'` | A stale DNS answer — a new process cannot be holding one |
+| `NO_PROXY` unset entirely | `401` — the provider is reached | The network, the proxy and the key |
+| `NO_PROXY` set to `[::1]` alone | `InvalidURL: Invalid port: ':1]'` | Everything except the brackets |
 
-| Test | Result |
-|---|---|
-| Fresh process, fresh DNS, original `NO_PROXY` | `InvalidURL: Invalid port: ':1]'` |
-| `NO_PROXY` unset entirely | reached the provider (`401` with a test key) |
-| `NO_PROXY` holding only `[::1]` | `InvalidURL: Invalid port: ':1]'` |
+Two more facts that do not fit the DNS story: `api.minimaxi.com` resolves
+with a **TTL of one second** on this host, and it resolves to `198.18.0.19`,
+which is inside the fake-IP range Clash uses in TUN mode — the real address
+is resolved by the proxy, not here. There is no set of five load-balanced
+addresses for a stale record to stick to.
 
-Two further facts rule out the alternatives. `api.minimaxi.com` resolves
-here with a **1 second TTL** to `198.18.0.19` — a Clash fake-ip address,
-so there is no round-robin over five real addresses to go stale. And the
-failures came back in a flat 1.0-2.1 s, which is an exception raised
-locally rather than a network timeout.
+The latency fits the real cause too: the exception is raised locally, so the
+request fails in well under a second, while a working request makes a real
+round trip.
 
-#### If it comes back
-
-Run the diagnostic first; it reports the exception by name:
+**If it comes back**, run the diagnostic first — it is faster than guessing
+and it names the failure:
 
 ```powershell
 cd D:\project\FORai\video-dubbing-gateway
 powershell -ExecutionPolicy Bypass -File scripts\check-translate.ps1
 ```
 
-`REACHABLE=no` together with `EXC=InvalidURL` means the bracketed entry is
-back — check `NO_PROXY` and write the address bare (`::1`, not `[::1]`).
+`REACHABLE=no` with `EXC=InvalidURL: Invalid port: ':1]'` means the brackets
+are back in `NO_PROXY`. `STATUS=401` means the provider answered and the key
+is wrong. `STATUS=429` means the provider answered and the quota is spent.
 
-A restart also clears it, because the gateway rewrites the variable when
-it starts, but that only treats the symptom.
+The manual fix, if the gateway code is too old to have the sanitiser:
 
-To confirm the gateway itself after a change:
+```ini
+NO_PROXY=192.168.31.188,198.18.0.1,.local,localhost,127.0.0.1,::1
+```
+
+Note the bare `::1` — with the brackets removed.
+
+Then confirm:
 
 ```powershell
 $token = (Select-String -Path "D:\project\FORai\video-dubbing-gateway\.env" -Pattern "^GATEWAY_TOKEN=").Line -replace "^GATEWAY_TOKEN=",""
 curl.exe -s -H "Authorization: Bearer $token" http://127.0.0.1:8000/v1/translate-check
 ```
 
-`"ok": true` means the provider answered. `scripts/check-translate.ps1`
-does the same check without touching the gateway, and reports whether the
-provider was reachable, what status it answered with, and whether the key
-or the route is at fault.
+`"ok": true` means the provider answered.
 
 ### The old diagnosis, for the record
+
+> This section is the reasoning that was followed while the failure was live.
+> It is kept because the measurements in it are still useful, but its
+> conclusion was wrong: the cause was the bracketed `[::1]` in `NO_PROXY`, not
+> a stale DNS answer. See "Translation was unreachable" above.
 
 The provider is the only part of the pipeline that leaves this machine, and
 right now it cannot get out. Measured from the LAN on 2026-12-10:

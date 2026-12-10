@@ -45,13 +45,13 @@ logging.basicConfig(
 )
 
 
-def _sanitise_no_proxy() -> None:
-    """Strip the brackets httpx cannot parse out of NO_PROXY.
+def _sanitise_no_proxy() -> str:
+    """Return a NO_PROXY value that httpx can parse, and fix the environment.
 
     httpx turns every NO_PROXY entry into a mount key. It does not accept a
     bracketed IPv6 address, so an entry like "[::1]" falls through to the
     wildcard branch and becomes "all://*[::1]". The URL parser then reads
-    "]1]" as a port and every request dies with
+    "]:1]" as a port and every request dies with
 
         InvalidURL: Invalid port: ':1]'
 
@@ -61,26 +61,23 @@ def _sanitise_no_proxy() -> None:
 
     Clash Verge writes such an entry into the system environment. Removing the
     brackets is enough: httpx puts them back when it builds the mount key.
+
+    The environment is corrected as well, so that any other httpx client in
+    this process is spared the same trap.
     """
-    for name in ("NO_PROXY", "no_proxy"):
-        raw = os.environ.get(name)
-        if not raw or "[" not in raw:
-            continue
-        cleaned = ",".join(
-            part.strip()[1:-1]
-            if part.strip().startswith("[") and part.strip().endswith("]")
-            else part.strip()
-            for part in raw.split(",")
-            if part.strip()
+    raw = os.environ.get("NO_PROXY") or os.environ.get("no_proxy") or ""
+    cleaned = ",".join(
+        part.strip().strip("[]") for part in raw.split(",") if part.strip().strip("[]")
+    )
+    if cleaned and cleaned != raw:
+        LOG.warning(
+            "Rewrote NO_PROXY: httpx cannot parse a bracketed IPv6 entry in it, "
+            "and every request would fail with \"Invalid port\". "
+            "Use the bare address instead of [address]."
         )
-        if cleaned != raw:
-            LOG.warning(
-                "Rewrote %s: httpx cannot parse a bracketed IPv6 entry in it, "
-                "and every request would fail with \"Invalid port\". "
-                "Use the bare address instead of [address].",
-                name,
-            )
-            os.environ[name] = cleaned
+        os.environ["NO_PROXY"] = cleaned
+        os.environ["no_proxy"] = cleaned
+    return cleaned
 
 
 _sanitise_no_proxy()
@@ -360,6 +357,45 @@ class _StreamError:
         self.error = error
 
 
+def _samples_to_float(data: Any) -> list[float]:
+    """Normalise a chunk of samples into floats in [-1, 1].
+
+    IndexTTS yields int16 torch tensors clamped to +-32767, and numpy arrays
+    of the same scale. The streaming consumer below multiplies by 32767 when
+    it turns the samples back into PCM, so they have to arrive scaled down.
+    """
+    if data is None:
+        return []
+    if hasattr(data, "detach"):
+        data = data.detach().cpu().numpy()
+    if hasattr(data, "numpy"):
+        data = data.numpy()
+    if isinstance(data, (bytes, bytearray)):
+        import array
+
+        pcm = array.array("h")
+        pcm.frombytes(bytes(data))
+        return [v / 32768.0 for v in pcm]
+    if hasattr(data, "tolist"):
+        data = data.tolist()
+    if not isinstance(data, (list, tuple)):
+        return []
+    if data and isinstance(data[0], (list, tuple)):
+        data = data[0]
+    out: list[float] = []
+    for value in data:
+        try:
+            f = float(value)
+        except (TypeError, ValueError):
+            continue
+        # A value that is already in the int16 range is scaled down; one that
+        # is already a normalised float is left alone.
+        if f > 1.0 or f < -1.0:
+            f = f / 32768.0
+        out.append(f)
+    return out
+
+
 class IndexTTSEngine:
     """IndexTTS-2.5 wrapper.
 
@@ -427,8 +463,18 @@ class IndexTTSEngine:
         # IndexTTS-2.5 speaks at a controllable rate. Older builds do not know
         # the argument, so it is added only for 2.5 and only when it differs
         # from the default.
+        #
+        # The two scales run opposite ways. The gateway's "speed" is a
+        # playback rate: 2.0 means twice as fast, so the audio gets shorter.
+        # IndexTTS's "duration_factor" scales the target length instead:
+        # 2.0 means twice as long, so the audio gets slower. The conversion
+        # therefore inverts the value.
+        #
+        # The argument is named duration_factor, not speed. Passing speed= to
+        # infer() lands in **generation_kwargs and breaks the synthesis.
         if INDEXTTS_VERSION == "2.5" and abs(speed - 1.0) >= 1e-3:
-            kwargs["speed"] = max(0.5, min(2.0, speed))
+            duration_factor = 1.0 / max(0.5, min(2.0, speed))
+            kwargs["duration_factor"] = duration_factor
         return kwargs
 
     def _infer_blocking(
@@ -455,14 +501,40 @@ class IndexTTSEngine:
     ):
         """Run IndexTTS in streaming mode and yield WAV chunks.
 
-        IndexTTS-2.5's ``infer`` accepts ``stream=True`` and then behaves like
-        a generator, yielding the waveform in pieces as the acoustic model
-        produces them. Older builds do not know that argument, so the caller
-        falls back to the one-shot path.
+        IndexTTS-2.5 exposes streaming through ``infer(..., stream_return=True)``,
+        which delegates to ``infer_generator``. The flag is ``stream_return``;
+        passing ``stream=True`` would land in **generation_kwargs and break
+        the synthesis.
+
+        The generator yields ``(sampling_rate, wav_data)`` tuples. The
+        streaming consumer downstream wants float samples in [-1, 1]: it does
+        the resampling, the speed change and the encoding itself. Older
+        builds do not know the argument, so the caller falls back to the
+        one-shot path.
         """
-        kwargs = self._infer_kwargs(voice_path, text, out_path)
-        kwargs["stream"] = True
-        return self._tts.infer(**kwargs)
+        kwargs = self._infer_kwargs(voice_path, text, out_path, emotion_path, emotion_alpha, speed)
+        kwargs["stream_return"] = True
+        source = self._tts.infer(**kwargs)
+        for item in source:
+            if item is None:
+                # The generator yields the silence padding as None.
+                continue
+            if isinstance(item, tuple) and len(item) == 2:
+                # (sampling_rate, wav_data) - only produced when the caller
+                # asked for no output file.
+                _rate, data = item
+                if hasattr(data, "numpy"):
+                    data = data.numpy()
+                yield _samples_to_float(data)
+            elif hasattr(item, "detach"):
+                # A torch tensor of int16 samples. The generator clamps to
+                # +-32767, so the values are scaled down to [-1, 1] here.
+                yield _samples_to_float(item.detach().cpu().numpy())
+            elif isinstance(item, (bytes, bytearray)):
+                # A build that streams raw bytes instead of samples.
+                yield bytes(item)
+            else:
+                yield _samples_to_float(item)
 
     async def synthesize(
         self,
@@ -1032,6 +1104,11 @@ def _translate_client() -> Any:
     }
     if TRANSLATE_PROXY:
         kwargs["proxy"] = TRANSLATE_PROXY
+    # httpx reads the proxy and NO_PROXY settings from the environment on
+    # every client it builds. Feeding it a NO_PROXY it cannot parse breaks
+    # the request before it leaves the process. The helper also corrects the
+    # environment, so this is a safety net for a value changed at runtime.
+    _sanitise_no_proxy()
     return httpx.AsyncClient(**kwargs)
 
 

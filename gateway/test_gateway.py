@@ -904,21 +904,21 @@ def test_a_bracketed_ipv6_entry_in_no_proxy_is_removed(monkeypatch):
     """
     monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,::1,[::1]")
     monkeypatch.delenv("no_proxy", raising=False)
-    gateway._sanitise_no_proxy()
+    assert gateway._sanitise_no_proxy() == "localhost,127.0.0.1,::1,::1"
     assert os.environ["NO_PROXY"] == "localhost,127.0.0.1,::1,::1"
 
 
 def test_a_normal_no_proxy_is_left_alone(monkeypatch):
     monkeypatch.setenv("NO_PROXY", "localhost,127.0.0.1,.local")
     monkeypatch.delenv("no_proxy", raising=False)
-    gateway._sanitise_no_proxy()
+    assert gateway._sanitise_no_proxy() == "localhost,127.0.0.1,.local"
     assert os.environ["NO_PROXY"] == "localhost,127.0.0.1,.local"
 
 
 def test_both_spellings_of_no_proxy_are_cleaned(monkeypatch):
     monkeypatch.setenv("NO_PROXY", "localhost,[::1]")
     monkeypatch.setenv("no_proxy", "localhost,[::1]")
-    gateway._sanitise_no_proxy()
+    assert gateway._sanitise_no_proxy() == "localhost,::1"
     assert os.environ["NO_PROXY"] == "localhost,::1"
     assert os.environ["no_proxy"] == "localhost,::1"
 
