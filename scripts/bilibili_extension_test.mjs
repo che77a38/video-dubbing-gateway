@@ -290,7 +290,7 @@ async function main() {
 
       let state = "";
       let at = null;
-      for (let i = 0; i < 250; i += 1) {
+      for (let i = 0; i < 400; i += 1) {
         state = await page.evaluate(() => {
           const root = document.querySelector(".ec-root");
           return (root?.innerText || "").replace(/\s+/g, " ");
@@ -302,6 +302,9 @@ async function main() {
       if (!cookies.length) {
         skip("the subtitles of a video are read", "not signed in to Bilibili");
       } else {
+        // The player API is answered by more than one backend and they do
+        // not all carry the track, so the read is asked more than once.
+        // The check waits for it rather than expecting the first answer.
         record("the subtitles of a video are read",
           !!at && /正在翻译字幕|停止翻译|原生字幕/.test(state),
           at ? `after ${at}ms: ${state.slice(0, 90)}` : `state: ${state.slice(0, 90)}`);
