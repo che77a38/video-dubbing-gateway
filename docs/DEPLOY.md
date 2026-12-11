@@ -589,6 +589,30 @@ curl -s http://localhost:8000/health | python3 -m json.tool | grep -A 10 '"usage
 
 **一次翻译大概 0.21~0.25。** 这个套餐的额度只够 40~75 句。
 
+### 还剩多少
+
+provider 不会告诉你套餐还剩多少，它只会突然不回答。但套餐额度是付钱的人知道的，
+把它写进 `.env` 就行：
+
+```ini
+PLAN_TOKEN_LIMIT=15000
+```
+
+之后 `/health` 会多报这几项：
+
+```json
+"plan_limit_tokens": 15000,
+"plan_used_fraction": 0.1233,
+"plan_remaining_tokens": 13150,
+"plan_estimated_translations_left": 81
+```
+
+**`plan_estimated_translations_left` 是最有用的一项** —— 直接告诉你还能翻多少句。
+实测 10 句之后是 81 句，和「这个套餐只够 40~75 句」的实测对得上。
+
+**留着 `PLAN_TOKEN_LIMIT=0`（默认）就不报这些** —— 网关不知道额度，就不会假装
+知道。
+
 **累计值跨重启保留。** 网关常为了拉新代码而重启，如果每次都清零，就永远看不到整张
 账。总数写在 `CACHE_DIR/usage.json`（可用 `USAGE_STATE_FILE` 改路径），启动时读
 回来：

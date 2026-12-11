@@ -1520,3 +1520,73 @@ def test_the_write_does_not_hold_up_the_request(client, monkeypatch, tmp_path):
     elapsed = time.monotonic() - started
 
     assert elapsed < slow["seconds"], f"the request waited {elapsed:.2f}s for the disk"
+
+
+def test_the_plan_allowance_is_reported_when_it_is_known(client, monkeypatch):
+    """The provider never says how much of the plan is left.
+
+    It just stops answering, so the gateway has to work it out from the
+    allowance and what has been spent.
+    """
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {
+                    "prompt_tokens": 269,
+                    "completion_tokens": 23,
+                    "total_tokens": 292,
+                    "prompt_tokens_details": {"cached_tokens": 128},
+                    "completion_tokens_details": {"reasoning_tokens": 21},
+                },
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+    monkeypatch.setattr(gateway, "PLAN_TOKEN_LIMIT", 15000)
+
+    client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    usage = client.get("/health").json()["usage"]
+
+    assert usage["plan_limit_tokens"] == 15000
+    assert usage["plan_remaining_tokens"] == 15000 - usage["billed_tokens_estimate"]
+    assert 0 < usage["plan_used_fraction"] < 1
+    # About 15000 tokens at 185 a line is a bit over eighty lines.
+    assert 70 < usage["plan_estimated_translations_left"] < 90
+
+
+def test_no_allowance_means_no_claim_about_what_is_left(client, monkeypatch):
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+    monkeypatch.setattr(gateway, "PLAN_TOKEN_LIMIT", 0)
+
+    client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    usage = client.get("/health").json()["usage"]
+
+    assert "plan_remaining_tokens" not in usage
+    assert usage["cost_estimate"] > 0

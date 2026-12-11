@@ -1236,6 +1236,11 @@ INPUT_PRICE = float(os.environ.get("PRICE_INPUT_PER_K", "1.0"))
 CACHED_INPUT_PRICE = float(os.environ.get("PRICE_CACHED_INPUT_PER_K", "0.1"))
 OUTPUT_PRICE = float(os.environ.get("PRICE_OUTPUT_PER_K", "4.0"))
 
+# The provider never says how much of the plan is left -- it just stops
+# answering. The plan's own allowance is known to whoever pays for it, so
+# it can be set here and the remaining amount worked out from the total.
+PLAN_TOKEN_LIMIT = int(os.environ.get("PLAN_TOKEN_LIMIT", "0") or 0)
+
 # Where the running total is kept between restarts. The gateway is often
 # restarted to pick up new code, and a counter that reset every time would
 # never show the whole bill.
@@ -1426,6 +1431,22 @@ def _usage_summary() -> dict[str, Any]:
 
     summary = _usage_counts(total)
     summary["since_restart"] = _usage_counts(session)
+    if PLAN_TOKEN_LIMIT:
+        # The plan's allowance is in tokens, but the provider bills the
+        # cached ones at a tenth, so what is left is worked out from the
+        # amount actually charged rather than the raw token count.
+        summary["plan_limit_tokens"] = PLAN_TOKEN_LIMIT
+        summary["plan_used_fraction"] = (
+            round(summary["billed_tokens_estimate"] / PLAN_TOKEN_LIMIT, 4)
+        )
+        summary["plan_remaining_tokens"] = max(
+            0, PLAN_TOKEN_LIMIT - summary["billed_tokens_estimate"]
+        )
+        summary["plan_estimated_translations_left"] = (
+            max(0, int(PLAN_TOKEN_LIMIT / summary["avg_tokens_per_request"]))
+            if summary["avg_tokens_per_request"]
+            else None
+        )
     return summary
 
 
