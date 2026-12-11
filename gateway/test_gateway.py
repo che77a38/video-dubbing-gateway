@@ -1237,3 +1237,70 @@ def test_a_translation_without_thinking_is_left_alone(client, monkeypatch):
     ).json()
 
     assert body["choices"][0]["message"]["content"] == "今天东京的天气很美。"
+
+
+def test_the_gateway_counts_what_the_provider_charged(client, monkeypatch):
+    """A small plan runs out after a few dozen translations.
+
+    The provider does not say how much of the plan is left, it just stops
+    answering, so the burn has to be counted here to be visible.
+    """
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [{"message": {"role": "assistant", "content": "今天东京的天气很美。"}}],
+                "usage": {
+                    "prompt_tokens": 269,
+                    "completion_tokens": 23,
+                    "total_tokens": 329,
+                    "prompt_tokens_details": {"cached_tokens": 128},
+                    "completion_tokens_details": {"reasoning_tokens": 37},
+                },
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+
+    client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    usage = client.get("/health").json()["usage"]
+
+    assert usage["requests"] == 1
+    assert usage["prompt_tokens"] == 269
+    assert usage["cached_tokens"] == 128
+    assert usage["reasoning_tokens"] == 37
+    # The cached tokens are billed at a lower rate, so they are left out.
+    assert usage["billed_tokens_estimate"] == (269 - 128) + 23 + 37
+
+
+def test_the_usage_counter_does_not_break_a_provider_that_says_nothing(client, monkeypatch):
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"choices": [{"message": {"role": "assistant", "content": "ok"}}]}
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+
+    response = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+
+    assert response.status_code == 200
+    usage = client.get("/health").json()["usage"]
+    assert usage["requests"] == 1
+    assert usage["billed_tokens_estimate"] == 0

@@ -535,6 +535,31 @@ powershell -ExecutionPolicy Bypass -File scripts\check-translate.ps1
 | 配音 500，日志有 `IndexTTS failed` | 模型没下全 / CUDA 版本不对 | 重跑 `scripts/download-models.sh`，看 `docker compose logs` |
 | 翻译 404 (2069) | 用了已下线的 model id | 换 `TRANSLATE_MODEL_OVERRIDE`，可用 id 见 `.env.example` |
 | 翻译 429 (2056) | 套餐额度用完了 | 充值；或配 `TRANSLATE_FALLBACKS` 指向另一站 |
+
+### 额度烧了多少
+
+provider 不会告诉你套餐还剩多少，它只会突然不回答了。所以网关自己记：
+
+```bash
+curl -s http://localhost:8000/health | python3 -m json.tool | grep -A 8 '"usage"'
+```
+
+```json
+"usage": {
+  "requests": 3,
+  "prompt_tokens": 807,
+  "cached_tokens": 384,
+  "completion_tokens": 69,
+  "reasoning_tokens": 111,
+  "billed_tokens_estimate": 603,
+  "avg_tokens_per_request": 201
+}
+```
+
+`billed_tokens_estimate` 是估算：缓存命中的那部分按更低价计费，所以没有算进
+全额。**一次翻译大概 200 token** —— 实测下来这个套餐的额度只够 40~50 句。
+
+这是进程启动以来的累计值，重启网关会清零。
 | 插件 Test 报 `Gateway error 401` | token 填错或两端不一致 | 核对 `.env` 的 `GATEWAY_TOKEN` 与插件里的 Token |
 | 插件 Test 报 `Gateway error 403` | 你的 IP 不在 `ALLOWED_IPS` 里 | 见 0.5；或先把 `ALLOWED_IPS` 清空确认是它 |
 | 插件 Test 报 `Gateway error 429` | 超过每分钟请求上限 | 调大 `RATE_LIMIT_RPM`，或等一分钟 |

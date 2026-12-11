@@ -31,6 +31,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wave
 from pathlib import Path
@@ -1221,6 +1222,57 @@ def _strip_thinking(payload: Any) -> Any:
     return payload
 
 
+_USAGE_LOCK = threading.Lock()
+_usage: dict[str, int] = {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0}
+
+
+def _record_usage(payload: Any) -> None:
+    """Count what the provider just charged for.
+
+    A Token Plan can be small enough that a few dozen translations use it up,
+    and the provider does not say how much is left -- it just stops
+    answering. Counting here makes the burn visible before that happens.
+    """
+    if not isinstance(payload, dict):
+        return
+    usage = payload.get("usage")
+    if not isinstance(usage, dict):
+        # The provider did not report usage, but the request still happened
+        # and was still charged. Count it so the count of requests is right.
+        with _USAGE_LOCK:
+            _usage["requests"] += 1
+        return
+    prompt_details = usage.get("prompt_tokens_details") or {}
+    completion_details = usage.get("completion_tokens_details") or {}
+    with _USAGE_LOCK:
+        _usage["requests"] += 1
+        _usage["prompt"] += int(usage.get("prompt_tokens") or 0)
+        _usage["completion"] += int(usage.get("completion_tokens") or 0)
+        _usage["reasoning"] += int(completion_details.get("reasoning_tokens") or 0)
+        _usage["cached"] += int(prompt_details.get("cached_tokens") or 0)
+
+
+def _usage_summary() -> dict[str, Any]:
+    with _USAGE_LOCK:
+        prompt = _usage["prompt"]
+        cached = _usage["cached"]
+        billed_prompt = max(0, prompt - cached)
+        billed_total = billed_prompt + _usage["completion"] + _usage["reasoning"]
+        return {
+            "requests": _usage["requests"],
+            "prompt_tokens": prompt,
+            "cached_tokens": cached,
+            "completion_tokens": _usage["completion"],
+            "reasoning_tokens": _usage["reasoning"],
+            # The cached tokens are billed at a lower rate, so the total is
+            # roughly what the plan has been charged.
+            "billed_tokens_estimate": billed_total,
+            "avg_tokens_per_request": (
+                round(billed_total / _usage["requests"]) if _usage["requests"] else 0
+            ),
+        }
+
+
 async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
     """Forward a chat completion to the configured OpenAI-compatible provider.
 
@@ -1241,11 +1293,13 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
     import httpx
 
     try:
-        return _strip_thinking(
+        answer = _strip_thinking(
             await _post_to_provider(
                 TRANSLATE_BASE_URL, TRANSLATE_API_KEY, TRANSLATE_MODEL, body
             )
         )
+        _record_usage(answer)
+        return answer
     except httpx.HTTPError as exc:
         primary_error = exc
     except HTTPException:
@@ -1261,11 +1315,13 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
         fallback_body = dict(body)
         fallback_body["model"] = fallback["model"]
         try:
-            return _strip_thinking(
+            answer = _strip_thinking(
                 await _post_to_provider(
                     fallback["base_url"], fallback["api_key"], fallback["model"], fallback_body
                 )
             )
+            _record_usage(answer)
+            return answer
         except httpx.HTTPError as exc:
             primary_error = exc
         except HTTPException:
@@ -1372,6 +1428,10 @@ async def health() -> dict[str, Any]:
         },
         "voices": list_voices(),
         "cache_mb": round(cache_size_mb(), 1),
+        # A small Token Plan runs out after a few dozen translations and the
+        # provider does not say how much is left, it just stops answering.
+        # This makes the burn visible before that happens.
+        "usage": _usage_summary(),
     }
 
 
