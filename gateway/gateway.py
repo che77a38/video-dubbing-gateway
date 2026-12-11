@@ -25,6 +25,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -117,9 +118,11 @@ TRANSLATE_BASE_URL = os.environ.get(
 ).rstrip("/")
 TRANSLATE_API_KEY = os.environ.get("TRANSLATE_API_KEY", "").strip()
 # MiniMax retired "MiniMax-M2" and "MiniMax-M2.1"; asking for them now
-# answers 404 (2069 "no longer available"). "MiniMax-M3.1-Flash" is the one
-# that is live and cheap enough for translation.
-TRANSLATE_MODEL = os.environ.get("TRANSLATE_MODEL", "MiniMax-M3.1-Flash")
+# answers 404 (2069 "no longer available"). "MiniMax-M2.7" is the one to
+# use: measured on 2026-12-11 it is the only live model that spends no
+# reasoning tokens, so a one-line translation is cheaper and the answer
+# carries no thinking.
+TRANSLATE_MODEL = os.environ.get("TRANSLATE_MODEL", "MiniMax-M2.7")
 # Optional: force a specific model on the way through to the provider.
 TRANSLATE_MODEL_OVERRIDE = os.environ.get("TRANSLATE_MODEL_OVERRIDE", "").strip()
 # Optional proxy for the translation call only, e.g. http://127.0.0.1:7890.
@@ -1188,6 +1191,36 @@ async def _post_to_provider(
         ) from exc
 
 
+_THINK_BLOCK = re.compile(r"<think>.*?</think>\s*", re.DOTALL | re.IGNORECASE)
+
+
+def _strip_thinking(payload: Any) -> Any:
+    """Remove a reasoning model's thinking from a chat completion.
+
+    Some models put their reasoning inline in the content rather than in a
+    separate field, wrapped in <think>...</think>. The extension hands that
+    straight to the speech synthesiser, so the dub would read the model's
+    private notes aloud before the translation.
+
+    Only the thinking is removed; the translation itself is untouched.
+    """
+    if not isinstance(payload, dict):
+        return payload
+    choices = payload.get("choices")
+    if not isinstance(choices, list):
+        return payload
+    for choice in choices:
+        if not isinstance(choice, dict):
+            continue
+        message = choice.get("message")
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if isinstance(content, str) and "<think>" in content.lower():
+            message["content"] = _THINK_BLOCK.sub("", content).strip()
+    return payload
+
+
 async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
     """Forward a chat completion to the configured OpenAI-compatible provider.
 
@@ -1208,8 +1241,10 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
     import httpx
 
     try:
-        return await _post_to_provider(
-            TRANSLATE_BASE_URL, TRANSLATE_API_KEY, TRANSLATE_MODEL, body
+        return _strip_thinking(
+            await _post_to_provider(
+                TRANSLATE_BASE_URL, TRANSLATE_API_KEY, TRANSLATE_MODEL, body
+            )
         )
     except httpx.HTTPError as exc:
         primary_error = exc
@@ -1226,8 +1261,10 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
         fallback_body = dict(body)
         fallback_body["model"] = fallback["model"]
         try:
-            return await _post_to_provider(
-                fallback["base_url"], fallback["api_key"], fallback["model"], fallback_body
+            return _strip_thinking(
+                await _post_to_provider(
+                    fallback["base_url"], fallback["api_key"], fallback["model"], fallback_body
+                )
             )
         except httpx.HTTPError as exc:
             primary_error = exc

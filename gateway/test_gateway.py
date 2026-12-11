@@ -1167,3 +1167,73 @@ def test_the_health_check_reuses_its_answer_for_the_configured_time(client, monk
 
     assert len(calls) == 1
     assert gateway._PROVIDER_HEALTH_TTL == 300.0
+
+
+def test_the_models_thinking_is_stripped_before_it_reaches_the_speech(client, monkeypatch):
+    """A reasoning model can put its notes inline, and the dub reads them out.
+
+    Some models answer with the thinking wrapped in <think>...</think> inside
+    the content, rather than in a separate field. The extension hands that
+    straight to the synthesiser, so the user would hear the model's private
+    notes before the translation.
+    """
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": (
+                                "<think>We need output translation only. "
+                                "Chinese: 东京今天天气很美.</think>\n\n"
+                                "今天东京的天气很美。"
+                            ),
+                        }
+                    }
+                ]
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    body = client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "hi"}]},
+    ).json()
+
+    content = body["choices"][0]["message"]["content"]
+    assert "<think>" not in content
+    assert content == "今天东京的天气很美。"
+
+
+def test_a_translation_without_thinking_is_left_alone(client, monkeypatch):
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"choices": [{"message": {"role": "assistant", "content": "今天东京的天气很美。"}}]}
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    body = client.post(
+        "/v1/chat/completions",
+        json={"messages": [{"role": "user", "content": "hi"}]},
+    ).json()
+
+    assert body["choices"][0]["message"]["content"] == "今天东京的天气很美。"
