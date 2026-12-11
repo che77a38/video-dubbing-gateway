@@ -20,3 +20,8 @@ logs/
 tools/
 gateway/checkpoints/
 gateway/tmpi*/
+
+# A filled-in .env and the copies people make of it.
+.env
+.env.bak*
+.env.*.bak
