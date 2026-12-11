@@ -87,6 +87,29 @@ def post(body: dict) -> tuple[int, str]:
         return 0, f"{type(exc).__name__}: {exc}"
 
 
+def _listed_models() -> list[str]:
+    """The ids the provider advertises, or an empty list.
+
+    The list is only a set of candidates: it has carried ids that answer
+    404, so every name still has to be tried.
+    """
+    request = urllib.request.Request(
+        f"{BASE_URL}/models",
+        headers={"Authorization": f"Bearer {API_KEY}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            data = json.loads(response.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - a diagnostic must not crash
+        return []
+    names = []
+    for item in data.get("data", []) or []:
+        name = item.get("id")
+        if name:
+            names.append(name)
+    return names
+
+
 def main() -> int:
     _load_dotenv()
     if not API_KEY:
@@ -187,6 +210,26 @@ def main() -> int:
         }
     )
     print(f"MiniMax-M2 status   : {status}  (404 = retired, 429 = alive but no quota)")
+    print()
+
+    # 4. The model list is not a reliable guide. It still carries ids that
+    #    answer 404, so check what it says against what actually works.
+    listed = _listed_models()
+    if listed:
+        retired = []
+        for name in listed:
+            code, _ = post(
+                {"model": name, "messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}
+            )
+            if code == 404:
+                retired.append(name)
+        print(f"models listed by /models : {len(listed)}")
+        if retired:
+            print(f"  listed but retired (404): {', '.join(retired)}")
+            print("  Do not pick a model from the list. Send one request and")
+            print("  look at the status code: 429 is alive, 404 is gone.")
+        else:
+            print("  every listed model answered")
     return 0
 
 

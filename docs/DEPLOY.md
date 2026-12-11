@@ -463,6 +463,32 @@ model 名 → 再查额度」，所以：
 发一个不存在的 model 名（脚本里就是这么做的）：**收到 429 或 200 说明 override
 把 body 里的 model 改写成了有效 id；收到 400 说明没改写**。
 
+**⚠️ 不要靠 `/models` 列出来的清单选模型 —— 那个清单里有过期的 id。**
+
+2026-12-11 实测：`GET /v1/models` 返回 10 个 id，其中包含 `MiniMax-M2` 和
+`MiniMax-M2.1`，但这两个 id **每次调用都返回 404**（2069 "no longer
+available"）。也就是说：
+
+```
+GET  /v1/models   ->  200, 列出 MiniMax-M2 / MiniMax-M2.1 / ... 共 10 个
+POST /v1/chat/completions  model=MiniMax-M2   ->  404 no longer available
+POST /v1/chat/completions  model=MiniMax-M2.1 ->  404 no longer available
+POST /v1/chat/completions  model=MiniMax-M2.5 ->  200
+```
+
+**唯一可靠的判据是实际发一次请求**：429 = 活着但没额度，404 = 已经下线。
+清单只能用来找候选，不能用来确认。
+
+实测能用的（2026-12-11）：
+
+```
+MiniMax-M4, MiniMax-M3.1-Flash, MiniMax-M3,
+MiniMax-M2.7, MiniMax-M2.7-highspeed, MiniMax-M2.5, MiniMax-M2.5-highspeed
+```
+
+已下线（清单里还有，但调用会 404）：`MiniMax-M2`、`MiniMax-M2.1`、
+`MiniMax-M2.1-highspeed`、`MiniMax-M1`、`MiniMax-Text-01`。
+
 ### 2.6 选翻译模型：实测能用的和会坏掉的
 
 2026-12-11 在国内站实测了全部活着的模型。每个模型用 **10 句**不同的台词各测一次，
