@@ -1007,7 +1007,7 @@
       overlayController?.ensureYouTubeControlButton?.();
       if (LumeoSessionManager.getSession() || LumeoSessionManager.isStarting()) {
         LumeoSessionManager.stopSession("yt-navigation");
-        emitEnded("YouTube 页面已跳转。");
+        emitEnded("页面已跳转。");
       }
     }
   };

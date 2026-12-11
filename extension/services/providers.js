@@ -13,7 +13,7 @@
       modes: ["caption"],
       status: "available",
       noKey: true,
-      description: "当 YouTube 没有字幕时，不使用实时语音识别兜底。",
+      description: "当视频没有字幕时，不使用实时语音识别兜底。",
     },
     ttsOff: {
       id: "off",
@@ -47,7 +47,7 @@
       status: "available",
       noKey: true,
       free: true,
-      description: "当 YouTube 提供字幕时的默认免密钥字幕翻译。",
+      description: "当视频提供字幕时的默认免密钥字幕翻译。",
     },
     gemini: {
       id: "gemini",
@@ -186,7 +186,7 @@
       status: "available",
       helpUrl: "https://soniox.com/console",
       fallbackFor: ["missing-caption-track"],
-      description: "当 YouTube 没有可读字幕时，把标签页音频流式发送到 Soniox 实时语音识别。仅在需要服务商侧转写时使用。",
+      description: "当视频没有可读字幕时，把标签页音频流式发送到 Soniox 实时语音识别。仅在需要服务商侧转写时使用。",
     },
     kyma: {
       id: "kyma",
@@ -310,7 +310,7 @@
       modes: ["caption"],
       status: "available",
       helpUrl: "https://console.groq.com/keys",
-      description: "当 YouTube 没有可读字幕时，把标签页音频分片上传到 Groq Whisper。通常比实时语音识别便宜。",
+      description: "当视频没有可读字幕时，把标签页音频分片上传到 Groq Whisper。通常比实时语音识别便宜。",
     },
     geminiStt: {
       id: "gemini-stt",
@@ -332,7 +332,7 @@
       modes: ["caption"],
       status: "available",
       helpUrl: "https://platform.openai.com/api-keys",
-      description: "当 YouTube 没有可读字幕时，把标签页音频分片上传到 OpenAI Whisper-1。",
+      description: "当视频没有可读字幕时，把标签页音频分片上传到 OpenAI Whisper-1。",
     },
     webSpeech: {
       id: "web-speech",
@@ -366,7 +366,7 @@
       required: true,
       storageKey: "translateProvider",
       defaultProvider: "google-free",
-      copy: "选择用于翻译 YouTube 字幕的模型服务商。",
+      copy: "选择用于翻译字幕的模型服务商。",
     },
     stt: {
       id: "stt",
@@ -374,7 +374,7 @@
       required: false,
       storageKey: "sttProvider",
       defaultProvider: "none",
-      copy: "仅在 YouTube 没有任何字幕轨道时使用。",
+      copy: "仅在视频没有任何字幕轨道时使用。",
     },
     tts: {
       id: "tts",
@@ -412,7 +412,7 @@
       defaultEngine: "google-free",
       requiredProviders: [],
       optionalFallbackProviders: ["soniox"],
-      copy: "以文字为主的翻译。优先使用 YouTube 自带字幕。",
+      copy: "以文字为主的翻译。优先使用视频自带字幕。",
     },
     standard: {
       id: "standard",

@@ -462,7 +462,7 @@
       ctx.setStatusText(captionsEnabled ? `${platformLabel}字幕（实时）` : "正在等待字幕");
       ctx.setOverlayState("connecting");
       ctx.setTargetText(`正在等待 ${platformLabel}字幕...`);
-      ctx.onStateChange({ running: true, paused: false, status: "字幕生成中（YouTube CC）" });
+      ctx.onStateChange({ running: true, paused: false, status: `字幕生成中（${platformLabel} CC）` });
 
       let translating = false;
       const startedAt = Date.now();
@@ -484,7 +484,7 @@
               token,
               pipeline,
               captionsEnabled
-                ? `${reason} YouTube CC turned on, but no rendered caption text appeared.`
+                ? `${reason} ${platformLabel} CC 打开了，但没有渲染出字幕文字。`
                 : `${reason} ${platformLabel}没有可用的字幕。`,
               diagnostics,
               ctx
@@ -552,7 +552,7 @@
       ctx.setYTPlayHandler(() => {
         ctx.setStatusText(`${platformLabel}字幕（实时）`);
         ctx.setOverlayState("live");
-        ctx.onStateChange({ paused: false, status: "字幕生成中（YouTube CC）" });
+        ctx.onStateChange({ paused: false, status: `字幕生成中（${platformLabel} CC）` });
       });
 
       return { ok: true };
@@ -1167,7 +1167,7 @@
 
     async start(ctx) {
       const video = ctx.getVideo();
-      if (!video) return { ok: false, error: "这个页面上没有 YouTube 视频。" };
+      if (!video) return { ok: false, error: "这个页面上没有视频。" };
 
       ctx.buildOverlay();
       ctx.setStatusText("正在加载字幕");
@@ -1181,7 +1181,7 @@
       if (missingDeps.length) {
         return {
           ok: false,
-          error: `字幕功能依赖未加载：${missingDeps.join(", ")}。请重新加载扩展并刷新此 YouTube 标签页。`,
+          error: `字幕功能依赖未加载：${missingDeps.join(", ")}。请重新加载扩展并刷新此标签页。`,
         };
       }
 

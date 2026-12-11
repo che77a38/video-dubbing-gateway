@@ -255,7 +255,7 @@
     } catch (err) {
       if (cancelled()) return { ok: false, error: "启动已取消。" };
       if (!fallbackSession) callbacks.removeOverlay?.();
-      return { ok: false, error: err.message || "无法捕获 YouTube 音频。请先点击视频的播放按钮，然后重试。" };
+      return { ok: false, error: err.message || "无法捕获视频音频。请先点击视频的播放按钮，然后重试。" };
     }
     if (cancelled()) {
       disposeSession({ stream });
@@ -266,7 +266,7 @@
     if (!recorderMime) {
       stream.getTracks().forEach((t) => t.stop());
       if (!fallbackSession) callbacks.removeOverlay?.();
-      return { ok: false, error: "当前浏览器无法为标准配音录制 YouTube 音频。请改用 Chrome/Edge 后重试。" };
+      return { ok: false, error: "当前浏览器无法为标准配音录制视频音频。请改用 Chrome/Edge 后重试。" };
     }
 
     let audioCtx;
@@ -597,7 +597,7 @@
     } catch (err) {
       if (token !== pageToken) return { ok: false, error: "启动已取消。" };
       callbacks.removeOverlay?.();
-      return { ok: false, error: err.message || "无法捕获 YouTube 音频。请先点击视频的播放按钮，然后重试。" };
+      return { ok: false, error: err.message || "无法捕获视频音频。请先点击视频的播放按钮，然后重试。" };
     }
 
     if (token !== pageToken) {
