@@ -478,12 +478,17 @@
       videoEl = videoEl || audioUtils?.findVideo();
       const token = ++pageToken;
       let switchingToStandard = false;
+      // The caption pipeline fills this object in as it learns why the
+      // subtitles could not be read. The orchestrator writes into it too, so
+      // both the "no track" probe and the choice panel see the same facts.
+      let captionDiagnostics = {};
       return window.LumeoCaptionOrchestrator.start({
         getSession: () => session,
         setActivePipeline: (p) => { if (token === pageToken) activeStartingPipeline = p; },
         getSettings: () => settings,
         getPageToken: () => pageToken,
         getVideo: () => videoEl,
+        getDiagnostics: () => captionDiagnostics,
         getElements: () => callbacks.getElements?.(),
         getLangName: (code) => langNameFor(code),
         getTranscriptController: () => callbacks.getTranscriptController?.() || null,

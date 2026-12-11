@@ -4,9 +4,13 @@
   if (window.LumeoCaptionFallbackChoice?.__loaded) return;
 
   function fallbackTitle(diagnostics = {}) {
+    // The platform is named in the title, so a Bilibili page must not claim
+    // the subtitles are missing from YouTube.
+    const platform = diagnostics.platform === "bilibili" ? "B站" : "YouTube";
+    if (diagnostics.reason === "no-subtitle-track") return `这个视频没有字幕轨`;
     if (diagnostics.reason === "no-target-language") return "没有匹配语言的字幕";
-    if (diagnostics.reason === "timedtext-empty-body") return "YouTube 返回了空字幕";
-    return "没有找到 YouTube 字幕";
+    if (diagnostics.reason === "timedtext-empty-body") return `${platform} 返回了空字幕`;
+    return `没有找到 ${platform} 字幕`;
   }
 
   function createButton(doc, className, text, onClick) {
@@ -80,8 +84,17 @@
       );
     }
     if (options.onStandard) {
+      // When the video provably has no subtitle track, the standard dub is
+      // the only route that works, so it leads and is styled as the way out.
+      // Otherwise it is one option among several.
+      const isOnlyRoute = diagnostics.reason === "no-subtitle-track";
       actions.append(
-        createButton(doc, "ec-choice-btn", "切换到标准配音", () => options.onStandard?.())
+        createButton(
+          doc,
+          isOnlyRoute ? "ec-choice-btn ec-choice-btn-accent" : "ec-choice-btn",
+          isOnlyRoute ? "用标准配音（语音识别，无需字幕）" : "切换到标准配音",
+          () => options.onStandard?.()
+        )
       );
     }
     actions.append(

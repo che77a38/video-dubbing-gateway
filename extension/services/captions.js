@@ -1052,6 +1052,131 @@
     });
   }
 
+  // --- Bilibili -----------------------------------------------------------
+  //
+  // Bilibili does not put its subtitles in <track> elements, so the generic
+  // path finds nothing. The player API does list them, though:
+  //
+  //   GET https://api.bilibili.com/x/player/v2?aid=<aid>&cid=<cid>
+  //
+  // answers with data.subtitle.subtitles[], one entry per language, each
+  // carrying a lan code, a lan_doc label and a subtitle_url that serves a
+  // JSON body of {from, to, content} lines.
+  //
+  // The player only lists a subtitle track when the video actually has one.
+  // A video without subtitles answers with an empty list, which is what tells
+  // the caption tier to offer the standard dub instead of waiting for
+  // captions that will never arrive.
+  //
+  // The request needs the aid and the cid. The aid is in the page's initial
+  // state and the cid is the current part; both are read out of the page
+  // rather than guessed, because a multi-part video has one cid per part and
+  // the wrong one serves the wrong subtitles.
+
+  const BILIBILI_API = "https://api.bilibili.com/x/player/v2";
+
+  function readBilibiliIds() {
+    const state = window.__INITIAL_STATE__ || window.__PLAYER_STATE__;
+    const aid = state?.aid || state?.videoData?.aid || null;
+    let cid = state?.cid || state?.videoData?.cid || null;
+
+    // A multi-part video has one cid per part. The URL says which part is
+    // open (?p=2), and the page lists every part with its cid. The part
+    // list is more specific than the state's cid, which is only right for
+    // the first part, so it wins whenever it can answer.
+    const pages = state?.videoData?.pages;
+    if (Array.isArray(pages) && pages.length) {
+      const pageParam = new URL(location.href).searchParams.get("p");
+      const index = Math.max(1, Number(pageParam || 1)) - 1;
+      // The URL can name a part that does not exist, for instance when the
+      // video is split in the page but the link still carries an old ?p=.
+      // Falling back to the first part beats throwing on an out of range
+      // index, and the first part is the one the state already points at.
+      cid = pages[index]?.cid || pages[0]?.cid || cid;
+    }
+    return { aid: aid ? String(aid) : null, cid: cid ? String(cid) : null };
+  }
+
+  function pickBilibiliTrack(tracks, targetLanguage) {
+    if (!Array.isArray(tracks) || !tracks.length) return null;
+    const wanted = String(targetLanguage || "").split("-")[0].toLowerCase();
+    const byExact = tracks.find(t => String(t.lan || "").toLowerCase() === wanted);
+    if (byExact) return byExact;
+    const byPrefix = tracks.find(t => String(t.lan || "").toLowerCase().startsWith(wanted));
+    if (byPrefix) return byPrefix;
+    // Chinese is the subtitle language Bilibili actually publishes, so a
+    // Chinese track is a better source than nothing.
+    const chinese = tracks.find(t => /^(zh|ai-zh|zh-CN)/i.test(String(t.lan || "")));
+    if (chinese) return chinese;
+    return tracks[0];
+  }
+
+  async function fetchBilibiliSubtitles(targetLanguage) {
+    const { aid, cid } = readBilibiliIds();
+    if (!aid || !cid) return null;
+
+    let payload;
+    try {
+      const response = await fetch(
+        `${BILIBILI_API}?aid=${encodeURIComponent(aid)}&cid=${encodeURIComponent(cid)}`,
+        { credentials: "include" }
+      );
+      if (!response.ok) return null;
+      payload = await response.json();
+    } catch {
+      return null;
+    }
+    if (!payload || payload.code !== 0) return null;
+
+    const tracks = payload?.data?.subtitle?.subtitles || [];
+    const track = pickBilibiliTrack(tracks, targetLanguage);
+    if (!track) return null;
+
+    let url = track.subtitle_url || "";
+    if (!url) return null;
+    if (url.startsWith("//")) url = `https:${url}`;
+
+    let body;
+    try {
+      const response = await fetch(url, { credentials: "include" });
+      if (!response.ok) return null;
+      body = await response.json();
+    } catch {
+      return null;
+    }
+
+    const lines = Array.isArray(body?.body) ? body.body : [];
+    if (!lines.length) return null;
+
+    const cues = lines
+      .map(line => ({
+        start: Number(line.from) || 0,
+        end: Number(line.to) || 0,
+        text: String(line.content || "").trim(),
+        translated: "",
+      }))
+      .filter(cue => cue.text && cue.end > cue.start);
+
+    if (!cues.length) return null;
+
+    // The lan code tells the language. Bilibili prefixes machine generated
+    // tracks with "ai-", so "ai-zh" is Chinese and "ai-en" is English.
+    const lan = String(track.lan || "");
+    const bare = lan.replace(/^ai-/, "");
+    const sourceLanguage = /^zh/i.test(bare) ? "zh" : (bare || "en");
+
+    return {
+      cues,
+      sourceLanguage,
+      track,
+      tracks,
+      // Bilibili serves AI-generated subtitles under an "ai-" prefix. They
+      // are worth using, but the caller should know they are machine made.
+      aiGenerated: /^ai-/i.test(lan),
+      bilibili: true,
+    };
+  }
+
   async function fetchGenericSubtitles(targetLanguage) {
     const adapter = window.LumeoPlatformAdapters?.getAdapter();
     const video = adapter?.getVideoElement();
@@ -1106,6 +1231,10 @@
         await fetchViaTranscriptPanel(diagnostics))();
       const deadline = new Promise((resolve) => setTimeout(() => resolve(null), 60000));
       source = await Promise.race([cascade, deadline]);
+    } else if (adapter?.name === "bilibili") {
+      // Bilibili subtitles come from the player API, not from the DOM and
+      // not from <track> elements, so they need their own path.
+      source = await fetchBilibiliSubtitles(targetLanguage);
     } else {
       source = await fetchGenericSubtitles(targetLanguage);
     }
@@ -1215,6 +1344,9 @@
     chooseCaptionTrack,
     fetchSubtitles,
     fetchViaTranscriptPanel,
+    fetchBilibiliSubtitles,
+    pickBilibiliTrack,
+    readBilibiliIds,
     mergeBilingualCues,
     getDiagnosticsSummary,
     readYTCaptions,

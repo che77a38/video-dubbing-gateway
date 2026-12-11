@@ -306,6 +306,67 @@
       if (!reply?.ok) ctx.showToast(reply?.error || "重试失败。", 7000);
     },
 
+    // A video that has no subtitles at all will never produce a caption, so
+    // waiting for the live DOM to show one only wastes the viewer's time. The
+    // platform tells us up front whether a track exists: YouTube answers with
+    // its track list, Bilibili with an empty subtitle list from the player
+    // API. When we can prove there is no track, the choice panel appears
+    // straight away with the standard dub offered, instead of after a
+    // nine second wait that ends in the same panel.
+    async detectMissingSubtitleTrack(ctx) {
+      const adapter = window.LumeoPlatformAdapters?.getAdapter();
+      if (!adapter) return false;
+      const diagnostics = ctx.getDiagnostics?.() || {};
+
+      if (adapter.name === "bilibili") {
+        // The player API answers with an empty list when the video has no
+        // subtitles. An empty list that we could not fetch is a different
+        // thing: that is a network failure, not a missing track.
+        const ids = window.LumeoCaptions?.readBilibiliIds?.();
+        if (!ids?.aid || !ids?.cid) return false;
+        try {
+          const response = await fetch(
+            `https://api.bilibili.com/x/player/v2?aid=${encodeURIComponent(ids.aid)}&cid=${encodeURIComponent(ids.cid)}`,
+            { credentials: "include" }
+          );
+          if (!response.ok) return false;
+          const payload = await response.json();
+          if (!payload || payload.code !== 0) return false;
+          const tracks = payload?.data?.subtitle?.subtitles || [];
+          // No tracks at all means the video has no subtitles. A track that
+          // exists but could not be read is a different case, and the
+          // ordinary DOM fallback handles it.
+          if (tracks.length === 0) {
+            diagnostics.reason = "no-subtitle-track";
+            diagnostics.platform = "bilibili";
+          }
+          return tracks.length === 0;
+        } catch {
+          return false;
+        }
+      }
+
+      if (adapter.name === "youtube") {
+        // YouTube lists its tracks in the player response. If that response
+        // exists and carries an empty track list, there is nothing to read.
+        try {
+          const renderer = window.ytInitialPlayerResponse?.captions?.playerCaptionsTracklistRenderer;
+          if (!renderer) return false;
+          const tracks = renderer.captionTracks;
+          const empty = Array.isArray(tracks) && tracks.length === 0;
+          if (empty) {
+            diagnostics.reason = "no-subtitle-track";
+            diagnostics.platform = "youtube";
+          }
+          return empty;
+        } catch {
+          return false;
+        }
+      }
+
+      return false;
+    },
+
     async startCaptionDomFallback(video, token, pipeline, reason, diagnostics, ctx) {
       const captionsEnabled = await this.enableYouTubeCaptions();
       if (token !== ctx.getPageToken()) return { ok: false, error: "会话已过期。" };
@@ -341,6 +402,30 @@
       const startedAt = Date.now();
       const settings = ctx.getSettings();
       const elements = ctx.getElements();
+
+      // If the platform can tell us there is no subtitle track at all, the
+      // live DOM will never show a caption either. Offer the choice now
+      // rather than after the nine second wait below.
+      try {
+        const noTrack = await this.detectMissingSubtitleTrack(ctx);
+        if (noTrack && token === ctx.getPageToken()) {
+          if (currentSession.captionTimer) {
+            clearInterval(currentSession.captionTimer);
+            currentSession.captionTimer = null;
+          }
+          this.renderCaptionFallbackChoice(
+            video,
+            token,
+            pipeline,
+            `${reason} 这个视频没有字幕轨。`,
+            diagnostics,
+            ctx
+          );
+          return;
+        }
+      } catch {
+        // A failed probe must never block the ordinary fallback.
+      }
 
       const tick = async () => {
         const currentSession = ctx.getSession();
@@ -1122,12 +1207,19 @@
       }
 
       if (!result?.ok) {
+        // The pipeline's diagnostics describe what it found; the shared
+        // object carries them into the fallback so the choice panel can
+        // name the platform and the reason.
+        const diagnostics = result?.diagnostics || ctx.getDiagnostics?.() || {};
+        if (ctx.getDiagnostics && result?.diagnostics) {
+          Object.assign(ctx.getDiagnostics(), result.diagnostics);
+        }
         return this.startCaptionDomFallback(
           video,
           token,
           pipeline,
           result?.error || "无法加载字幕。",
-          result?.diagnostics,
+          diagnostics,
           ctx
         );
       }
