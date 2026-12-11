@@ -1,0 +1,12 @@
+{
+  "name": "video-dubbing-gateway-tools",
+  "private": true,
+  "type": "module",
+  "description": "Developer tools for the gateway repository. The extension itself lives in extension/ and keeps its own package.json.",
+  "scripts": {
+    "test:e2e:bilibili": "node scripts/bilibili_e2e_browser.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.0"
+  }
+}

@@ -319,31 +319,48 @@
       const diagnostics = ctx.getDiagnostics?.() || {};
 
       if (adapter.name === "bilibili") {
-        // The player API answers with an empty list when the video has no
-        // subtitles. An empty list that we could not fetch is a different
-        // thing: that is a network failure, not a missing track.
+        // The player API is answered by more than one backend and they do
+        // not all carry the same data, so the question is asked a few times
+        // and only a track whose address names this video counts. A track
+        // from another video is not this video's track, whatever the listing
+        // said.
+        //
+        // The helpers live with the rest of the Bilibili code so both this
+        // probe and the subtitle fetch ask the question the same way.
         const ids = window.LumeoCaptions?.readBilibiliIds?.();
         if (!ids?.aid || !ids?.cid) return false;
-        try {
-          const response = await fetch(
-            `https://api.bilibili.com/x/player/v2?aid=${encodeURIComponent(ids.aid)}&cid=${encodeURIComponent(ids.cid)}`,
-            { credentials: "include" }
-          );
-          if (!response.ok) return false;
-          const payload = await response.json();
-          if (!payload || payload.code !== 0) return false;
-          const tracks = payload?.data?.subtitle?.subtitles || [];
-          // No tracks at all means the video has no subtitles. A track that
-          // exists but could not be read is a different case, and the
-          // ordinary DOM fallback handles it.
-          if (tracks.length === 0) {
-            diagnostics.reason = "no-subtitle-track";
-            diagnostics.platform = "bilibili";
+        let sawTrack = false;
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          let payload = null;
+          try {
+            payload = await window.LumeoCaptions.fetchBilibiliPlayerPayload?.(
+              ids.aid, ids.cid, "include"
+            );
+          } catch {
+            payload = null;
           }
-          return tracks.length === 0;
-        } catch {
-          return false;
+          if (!payload) {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            continue;
+          }
+          const tracks = payload?.data?.subtitle?.subtitles || [];
+          const mine = tracks.filter((track) =>
+            window.LumeoCaptions.bilibiliUrlMatchesVideo?.(
+              String(track?.subtitle_url || ""), ids.aid, ids.cid
+            )
+          );
+          if (!mine.length) {
+            await new Promise((resolve) => setTimeout(resolve, 400));
+            continue;
+          }
+          sawTrack = true;
+          break;
         }
+        if (sawTrack) return false;
+        // No attempt produced a track that belongs to this video.
+        diagnostics.reason = "no-subtitle-track";
+        diagnostics.platform = "bilibili";
+        return true;
       }
 
       if (adapter.name === "youtube") {

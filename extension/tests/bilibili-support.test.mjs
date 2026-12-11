@@ -172,6 +172,9 @@ describe("services/captions.js — Bilibili subtitles", () => {
     ({ window: win } = await createSandboxWindow({
       url: "https://www.bilibili.com/video/BV1BJgC6yE3s/",
     }));
+    // The real code pauses between attempts so the next request lands on a
+    // different backend. A test does not need to wait that out.
+    win.LUMEO_BILIBILI_PROBE_PAUSE_MS = 0;
     loadService("lib/platform-adapters.js", win);
     loadService("services/captions.js", win);
     api = win.LumeoCaptions;
@@ -253,7 +256,8 @@ describe("services/captions.js — Bilibili subtitles", () => {
   });
 
   it("turns the player API subtitle list into cues", async () => {
-    const subtitleUrl = "https://aisubtitle.hdslb.com/bfs/ai_subtitle/prod/test";
+    // The address of a subtitle file starts with the aid and the cid of the
+    // video it belongs to, run together.
     win.fetch = async (url) => {
       if (String(url).includes("/x/player/v2")) {
         return {
@@ -263,7 +267,11 @@ describe("services/captions.js — Bilibili subtitles", () => {
             data: {
               subtitle: {
                 subtitles: [
-                  { lan: "ai-zh", lan_doc: "中文", subtitle_url: `//aisubtitle.hdslb.com/x` },
+                  {
+                    lan: "ai-zh",
+                    lan_doc: "中文",
+                    subtitle_url: "//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/11696301566135340193034846hash",
+                  },
                 ],
               },
             },
@@ -290,6 +298,76 @@ describe("services/captions.js — Bilibili subtitles", () => {
     expect(source.bilibili).toBe(true);
   });
 
+  it("refuses a track whose address belongs to another video", async () => {
+    // The player API sometimes answers with the track of a different video.
+    // Using it would put the wrong text under the wrong frames.
+    win.fetch = async (url) => {
+      if (String(url).includes("/x/player/v2")) {
+        return {
+          ok: true,
+          json: async () => ({
+            code: 0,
+            data: {
+              subtitle: {
+                subtitles: [
+                  {
+                    lan: "ai-zh",
+                    subtitle_url: "//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/1131978896878962600022837hash",
+                  },
+                ],
+              },
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({ body: [{ from: 0, to: 1, content: "别的视频的字幕" }] }),
+      };
+    };
+
+    expect(await api.fetchBilibiliSubtitles("zh")).toBe(null);
+  });
+
+  it("accepts a track once one answer carries this video's address", async () => {
+    // The backend that answers is picked at random, so the question is asked
+    // more than once and the first answer that names this video is used.
+    let calls = 0;
+    win.fetch = async (url) => {
+      if (String(url).includes("/x/player/v2")) {
+        calls += 1;
+        const own = calls >= 3;
+        return {
+          ok: true,
+          json: async () => ({
+            code: 0,
+            data: {
+              subtitle: {
+                subtitles: [
+                  {
+                    lan: "ai-zh",
+                    subtitle_url: own
+                      ? "//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/11696301566135340193034846hash"
+                      : "//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/9999999999999999999999999hash",
+                  },
+                ],
+              },
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({ body: [{ from: 0, to: 1, content: "对的字幕" }] }),
+      };
+    };
+
+    const source = await api.fetchBilibiliSubtitles("zh");
+    expect(source).toBeTruthy();
+    expect(source.cues[0].text).toBe("对的字幕");
+    expect(calls).toBeGreaterThanOrEqual(3);
+  });
+
   it("drops lines that have no text or no duration", async () => {
     win.fetch = async (url) => {
       if (String(url).includes("/x/player/v2")) {
@@ -297,7 +375,13 @@ describe("services/captions.js — Bilibili subtitles", () => {
           ok: true,
           json: async () => ({
             code: 0,
-            data: { subtitle: { subtitles: [{ lan: "zh-CN", subtitle_url: "//x/y" }] } },
+            data: {
+              subtitle: {
+                subtitles: [
+                  { lan: "zh-CN", subtitle_url: "//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/11696301566135340193034846hash" },
+                ],
+              },
+            },
           }),
         };
       }

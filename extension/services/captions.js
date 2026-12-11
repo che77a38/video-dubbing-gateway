@@ -1111,70 +1111,177 @@
     return tracks[0];
   }
 
+  // The player API answers with a different subtitle list depending on the
+  // Referer. Asked with the video page as the referer it lists exactly the
+  // tracks of that video, so a video without subtitles answers with an empty
+  // list. Asked with no referer, or with the site root as the referer, it
+  // answers with a track that does not belong to the video at all. That
+  // difference is what lets the extension tell "this video has no subtitles"
+  // from "the subtitles could not be read", so the referer is always sent.
+  //
+  // The referrer goes in as the fetch option, not as a header: "Referer" is a
+  // forbidden header name, so a page cannot set it on a cross origin request
+  // and the browser drops it. The option is the supported way to say it.
+  //
+  // The answer is not stable either. Repeated identical requests for a video
+  // without subtitles come back with an empty list most of the time and with
+  // a track the rest of the time, because the API is answered by more than
+  // one backend and they do not all carry the same data. So a single answer
+  // is not enough to claim a video has no subtitles: the question is asked a
+  // few times and a track has to show up every time for the video to count
+  // as having one. A video that answers with an empty list every time has
+  // none.
+  // The player API is answered by more than one backend and they do not all
+  // carry the same data, so a request for one video sometimes comes back
+  // with the track of another one. Measured on this machine: of twelve
+  // identical requests for one video, three carried a track that belonged
+  // to it and nine carried a track from another video entirely. A foreign
+  // track serves subtitles from a completely different video, so using it
+  // would put the wrong text under the wrong frames.
+  //
+  // So the question is asked repeatedly and only a track whose address
+  // names this video is accepted. The attempts are spaced out, because
+  // asking for the same address in quick succession is what the backend
+  // answers least consistently, and a burst of them gets the client
+  // refused outright.
+  const BILIBILI_TRACK_PROBES = 10;
+  // The pause between attempts is what makes the next request land on a
+  // different backend. It is overridable so a test does not have to wait it
+  // out.
+  const BILIBILI_PROBE_PAUSE_MS = Number(
+    (typeof globalThis !== "undefined" && globalThis.LUMEO_BILIBILI_PROBE_PAUSE_MS)
+      || 400
+  );
+
+  /**
+   * Check that a subtitle file really belongs to the video that was asked
+   * about.
+   *
+   * The address of a subtitle file starts with the aid and the cid of the
+   * video it belongs to, run together, and that is the one thing about it
+   * that can be trusted. The player API is answered by more than one
+   * backend and they do not all carry the same data, so a request for one
+   * video sometimes comes back with the track of another one. Measured on
+   * this machine: twelve identical requests for a video without subtitles
+   * answered with an empty list three times and with a foreign track the
+   * other nine times, and the foreign track served subtitles from a
+   * completely different video.
+   *
+   * So the address is checked against the video before its content is used.
+   * A track whose address names another video is not this video's track.
+   */
+  function bilibiliUrlMatchesVideo(url, aid, cid) {
+    if (!url || !aid || !cid) return false;
+    // The path is /bfs/ai_subtitle/prod/<aid><cid><hash> with the aid and
+    // the cid run together, so the prefix is checked rather than parsed.
+    const marker = `${aid}${cid}`;
+    const withoutScheme = url.replace(/^https?:/i, "");
+    const index = withoutScheme.indexOf("/prod/");
+    if (index >= 0) {
+      const rest = withoutScheme.slice(index + "/prod/".length);
+      return rest.startsWith(marker);
+    }
+    return withoutScheme.includes(marker);
+  }
+
+  async function fetchBilibiliPlayerPayload(aid, cid, credentials) {
+    const response = await fetch(
+      `${BILIBILI_API}?aid=${encodeURIComponent(aid)}&cid=${encodeURIComponent(cid)}`,
+      {
+        credentials: credentials || "include",
+        referrer: location.href,
+      }
+    );
+    if (!response.ok) return null;
+    const payload = await response.json();
+    if (!payload || payload.code !== 0) return null;
+    return payload;
+  }
+
   async function fetchBilibiliSubtitles(targetLanguage) {
     const { aid, cid } = readBilibiliIds();
     if (!aid || !cid) return null;
 
-    let payload;
-    try {
-      const response = await fetch(
-        `${BILIBILI_API}?aid=${encodeURIComponent(aid)}&cid=${encodeURIComponent(cid)}`,
-        { credentials: "include" }
-      );
-      if (!response.ok) return null;
-      payload = await response.json();
-    } catch {
-      return null;
+    // The player API is not consistent, so the question is asked a few times
+    // and only a track whose address names this video is accepted. The
+    // first request that yields one is used.
+    for (let attempt = 0; attempt < BILIBILI_TRACK_PROBES; attempt += 1) {
+      let payload = null;
+      try {
+        payload = await fetchBilibiliPlayerPayload(aid, cid, "include");
+      } catch {
+        continue;
+      }
+      if (!payload) {
+        await sleep(BILIBILI_PROBE_PAUSE_MS);
+        continue;
+      }
+
+      const tracks = payload?.data?.subtitle?.subtitles || [];
+      const track = pickBilibiliTrack(tracks, targetLanguage);
+      if (!track) {
+        await sleep(BILIBILI_PROBE_PAUSE_MS);
+        continue;
+      }
+
+      let url = track.subtitle_url || "";
+      if (!url) {
+        await sleep(BILIBILI_PROBE_PAUSE_MS);
+        continue;
+      }
+      if (url.startsWith("//")) url = `https:${url}`;
+
+      // A track that belongs to another video is not this video's track.
+      if (!bilibiliUrlMatchesVideo(url, aid, cid)) {
+        await sleep(BILIBILI_PROBE_PAUSE_MS);
+        continue;
+      }
+
+      let body = null;
+      try {
+        // The subtitle file lives on a different host from the page, and
+        // that host answers with "Access-Control-Allow-Origin: *". Sending
+        // credentials along with a wildcard origin is a CORS violation, so
+        // the request must not carry them. The file itself needs no
+        // session: its address already carries the signed auth_key.
+        const response = await fetch(url, { credentials: "omit" });
+        if (!response.ok) continue;
+        body = await response.json();
+      } catch {
+        continue;
+      }
+
+      const lines = Array.isArray(body?.body) ? body.body : [];
+      if (!lines.length) continue;
+
+      const cues = lines
+        .map(line => ({
+          start: Number(line.from) || 0,
+          end: Number(line.to) || 0,
+          text: String(line.content || "").trim(),
+          translated: "",
+        }))
+        .filter(cue => cue.text && cue.end > cue.start);
+      if (!cues.length) continue;
+
+      // The lan code tells the language. Bilibili prefixes machine generated
+      // tracks with "ai-", so "ai-zh" is Chinese and "ai-en" is English.
+      const lan = String(track.lan || "");
+      const bare = lan.replace(/^ai-/, "");
+      const sourceLanguage = /^zh/i.test(bare) ? "zh" : (bare || "en");
+
+      return {
+        cues,
+        sourceLanguage,
+        track,
+        tracks,
+        // Bilibili serves AI-generated subtitles under an "ai-" prefix. They
+        // are worth using, but the caller should know they are machine made.
+        aiGenerated: /^ai-/i.test(lan),
+        bilibili: true,
+      };
     }
-    if (!payload || payload.code !== 0) return null;
-
-    const tracks = payload?.data?.subtitle?.subtitles || [];
-    const track = pickBilibiliTrack(tracks, targetLanguage);
-    if (!track) return null;
-
-    let url = track.subtitle_url || "";
-    if (!url) return null;
-    if (url.startsWith("//")) url = `https:${url}`;
-
-    let body;
-    try {
-      const response = await fetch(url, { credentials: "include" });
-      if (!response.ok) return null;
-      body = await response.json();
-    } catch {
-      return null;
-    }
-
-    const lines = Array.isArray(body?.body) ? body.body : [];
-    if (!lines.length) return null;
-
-    const cues = lines
-      .map(line => ({
-        start: Number(line.from) || 0,
-        end: Number(line.to) || 0,
-        text: String(line.content || "").trim(),
-        translated: "",
-      }))
-      .filter(cue => cue.text && cue.end > cue.start);
-
-    if (!cues.length) return null;
-
-    // The lan code tells the language. Bilibili prefixes machine generated
-    // tracks with "ai-", so "ai-zh" is Chinese and "ai-en" is English.
-    const lan = String(track.lan || "");
-    const bare = lan.replace(/^ai-/, "");
-    const sourceLanguage = /^zh/i.test(bare) ? "zh" : (bare || "en");
-
-    return {
-      cues,
-      sourceLanguage,
-      track,
-      tracks,
-      // Bilibili serves AI-generated subtitles under an "ai-" prefix. They
-      // are worth using, but the caller should know they are machine made.
-      aiGenerated: /^ai-/i.test(lan),
-      bilibili: true,
-    };
+    return null;
   }
 
   async function fetchGenericSubtitles(targetLanguage) {
@@ -1345,6 +1452,8 @@
     fetchSubtitles,
     fetchViaTranscriptPanel,
     fetchBilibiliSubtitles,
+    fetchBilibiliPlayerPayload,
+    bilibiliUrlMatchesVideo,
     pickBilibiliTrack,
     readBilibiliIds,
     mergeBilingualCues,

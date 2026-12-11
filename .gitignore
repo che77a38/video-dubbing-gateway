@@ -2,6 +2,7 @@
 models/
 cache/
 extension/node_modules/
+node_modules/
 extension/dist/
 gateway/.venv-test/
 gateway/.pytest_cache/
