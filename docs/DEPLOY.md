@@ -273,7 +273,31 @@ curl http://localhost:8000/health
 
 # 音色列表
 curl http://localhost:8000/v1/voices
+
+# 跨域预检（浏览器里的扩展要靠它）
+curl -i -X OPTIONS http://localhost:8000/v1/voices \
+  -H "Origin: https://www.bilibili.com" \
+  -H "Access-Control-Request-Method: GET"
 ```
+
+**最后一条应该回 200，带 `access-control-allow-origin`。**
+
+**为什么这条重要**：扩展的内容脚本跑在视频页上，浏览器规定页面不能读另一个源的
+响应。**网关一个跨域头都不发的时候，请求确实发出去了、服务端也确实返回了 200，
+但扩展永远收不到响应** —— promise 既不 resolve 也不 reject，就那么挂着。看起来像
+网络问题，其实是跨域。
+
+改扩展让它走 background 可以绕开这个限制（background 持有 host permissions），
+网关这边发跨域头是双保险，也让别的客户端能直接用。
+
+**跨域来源可以收紧**，默认是 `*`：
+
+```ini
+CORS_ORIGINS=https://www.bilibili.com,https://www.youtube.com
+```
+
+**注意 `allow_credentials` 是关的**（`false`）。浏览器不允许 `*` 和带凭据的请求
+同时存在，而网关用的是 `Authorization` 头而不是 cookie，所以不影响。
 
 ---
 
@@ -341,6 +365,80 @@ curl http://192.168.1.23:8000/health
 **Mac 和 5070Ti 必须在同一局域网**。不在同一网段的话需要：
 - 把 compose 里的端口改成 `8000:8000`（默认就是，已对所有网卡监听）
 - 用 macOS 的「网络 > 共享」或 Tailscale 做组网
+
+---
+
+### 3.5 在真实浏览器里验证（可选，但推荐）
+
+四个脚本用 Playwright 打开真正的 bilibili.com，把扩展装进去跑。
+
+**先装工具**（Playwright 自带的 Chromium 版本和缓存里的不一定一致，要按它的版本下）：
+
+```bash
+npm install
+npx playwright install chromium
+```
+
+**四个脚本各管一段：**
+
+| 脚本 | 查什么 |
+|---|---|
+| `scripts/bilibili_extension_test.mjs` | 扩展装进浏览器后，能不能认出版频页面 |
+| `scripts/bilibili_e2e_browser.mjs` | 字幕路：拿播放器 API 的字幕轨 |
+| `scripts/bilibili_capture_test.mjs` | 播放器能不能交出自己的音轨 |
+| `scripts/bilibili_standard_dub_test.mjs` | 标准配音全链路 |
+
+**字幕路的检查需要登录 B 站。** 脚本从本地 `bili-cli` 的凭据里读 `SESSDATA`：
+
+```
+~/.agent-reach/sessions/bili-cli/.bilibili-cli/credential.json
+~/.bilibili-cli/credential.json
+```
+
+**没有这个文件，字幕那几项会报 0 条轨并失败** —— 那不是代码问题，是没登录。
+（脚本只发 `SESSDATA`，不发整个 cookie jar —— 带上 `bili_jct` 反而会让播放器返回空
+列表。）
+
+**⚠️ 标准配音那个脚本需要 mock 网关，而且日志路径要自己接上。**
+`mock_gateway.py` 把请求打到 stdout，而测试读的是 `LUMEO_MOCK_LOG` 指向的文件 ——
+两者靠 shell 重定向连起来。**直接跑会报「没有发出请求」，那是假失败。**
+
+Linux / macOS：
+
+```bash
+python3 scripts/mock_gateway.py --port 8898 > /tmp/mock_gw_http.log 2>&1 &
+export LUMEO_MOCK_LOG=/tmp/mock_gw_http.log
+node scripts/bilibili_standard_dub_test.mjs
+```
+
+Windows（PowerShell）：
+
+```powershell
+Start-Process cmd.exe -ArgumentList "/c",
+  "D:\path\to\python.exe scripts\mock_gateway.py --port 8898 > D:\tmp\mock_gw_http.log 2>&1"
+$env:LUMEO_MOCK_LOG = "D:\tmp\mock_gw_http.log"
+node scripts\bilibili_standard_dub_test.mjs
+```
+
+接对了会看到：
+
+```
+Gateway calls in 5261ms:
+  GET /v1/voices
+  POST /v1/audio/transcriptions
+  POST /v1/chat/completions
+  POST /v1/audio/speech
+6/6 checks passed
+```
+
+**`bilibili_e2e_browser.mjs` 还能带真网关跑**，把整条链路走一遍：
+
+```bash
+node scripts/bilibili_e2e_browser.mjs \
+  --base http://192.168.31.188:8000/v1 \
+  --token <GATEWAY_TOKEN> \
+  --audio path/to/clip.wav
+```
 
 ---
 
