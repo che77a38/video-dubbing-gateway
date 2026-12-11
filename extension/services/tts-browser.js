@@ -676,7 +676,16 @@
           });
         }
 
-        const response = await fetch(targetUrl, {
+        // A request to the gateway goes through the background: the gateway
+        // answers with no CORS headers, and the browser will not let a page
+        // on another site read such a response.
+        const isGateway = /\/v1(\/|$)/.test(String(targetUrl))
+          && options.gatewayBaseUrl
+          && String(targetUrl).startsWith(String(options.gatewayBaseUrl).replace(/\/+$/, ""));
+        const doFetch = isGateway && window.LumeoGatewayClient?.fetch
+          ? window.LumeoGatewayClient.fetch
+          : fetch;
+        const response = await doFetch(targetUrl, {
           method: "POST",
           headers,
           body,
