@@ -1077,8 +1077,18 @@
 
   function readBilibiliIds() {
     const state = window.__INITIAL_STATE__ || window.__PLAYER_STATE__;
-    const aid = state?.aid || state?.videoData?.aid || null;
+    let aid = state?.aid || state?.videoData?.aid || null;
     let cid = state?.cid || state?.videoData?.cid || null;
+
+    // A content script runs in the extension's own isolated world, and a
+    // page's globals are not visible there: window.__INITIAL_STATE__ is
+    // undefined even though the page set it. The ids are published by a
+    // helper that runs in the page's world, so they are read from there.
+    if (!aid || !cid) {
+      const published = readPublishedBilibiliIds();
+      if (!aid) aid = published.aid;
+      if (!cid) cid = published.cid;
+    }
 
     // A multi-part video has one cid per part. The URL says which part is
     // open (?p=2), and the page lists every part with its cid. The part
@@ -1095,6 +1105,67 @@
       cid = pages[index]?.cid || pages[0]?.cid || cid;
     }
     return { aid: aid ? String(aid) : null, cid: cid ? String(cid) : null };
+  }
+
+  /**
+   * Read the ids that the page-world helper published.
+   *
+   * The helper puts them on an element in the document, which the content
+   * script can read, and also on a global in the page's world for the case
+   * where the element could not be added.
+   */
+  function readPublishedBilibiliIds() {
+    const result = { aid: null, cid: null };
+    try {
+      const holder = document.getElementById("lumeo-bilibili-ids");
+      if (holder) {
+        result.aid = holder.getAttribute("data-aid");
+        result.cid = holder.getAttribute("data-cid");
+      }
+    } catch {
+      // Fall through to the page's own tags.
+    }
+    if (!result.aid || !result.cid) {
+      // The page keeps its state in a script tag. That is visible from the
+      // content script even though the global the page sets is not.
+      const fromDocument = readBilibiliStateFromDocument();
+      if (!result.aid) result.aid = fromDocument.aid;
+      if (!result.cid) result.cid = fromDocument.cid;
+    }
+    return result;
+  }
+
+  /**
+   * Read the aid and the cid out of the page's own script tag.
+   *
+   * The tag holds the initial state as a JSON object, so the two numbers
+   * are pulled out of the text rather than parsed as a whole: the tag
+   * holds much more than what is needed here, and it is written by the
+   * site, so the less that is taken on trust the better.
+   */
+  function readBilibiliStateFromDocument() {
+    const result = { aid: null, cid: null };
+    try {
+      // More than one script mentions the state: the big one assigns it,
+      // and smaller ones only refer to it. Every one of them is read, and
+      // the first that carries a number wins.
+      for (const script of Array.from(document.scripts)) {
+        const content = script.textContent || "";
+        if (!content.includes("__INITIAL_STATE__")) continue;
+        if (!result.aid) {
+          const aid = content.match(/"aid"\s*:\s*(\d+)/);
+          if (aid) result.aid = aid[1];
+        }
+        if (!result.cid) {
+          const cid = content.match(/"cid"\s*:\s*(\d+)/);
+          if (cid) result.cid = cid[1];
+        }
+        if (result.aid && result.cid) break;
+      }
+    } catch {
+      return result;
+    }
+    return result;
   }
 
   function pickBilibiliTrack(tracks, targetLanguage) {
@@ -1148,6 +1219,11 @@
   // The pause between attempts is what makes the next request land on a
   // different backend. It is overridable so a test does not have to wait it
   // out.
+  //
+  // The first attempt answers right away when the video has no subtitles,
+  // because the backends that carry no track answer with an empty list
+  // without any retry. The wait only matters when a track is expected and
+  // the answers disagree.
   const BILIBILI_PROBE_PAUSE_MS = (() => {
     // The pause is what makes the next request land on a different backend.
     // It is overridable so a test does not have to wait it out, and zero is
@@ -1225,6 +1301,18 @@
     // The player API is not consistent, so the question is asked a few times
     // and only a track whose address names this video is accepted. The
     // first request that yields one is used.
+    //
+    // Two kinds of answer mean the question was not answered: a list with
+    // no track in it, and a track that belongs to another video. Both are
+    // the backends disagreeing, so neither settles anything about whether
+    // this video has a track.
+    //
+    // A run of empty answers means the video has no track: the backends
+    // that carry a track for a video answer with that track, and the ones
+    // that do not carry it answer with nothing. The run has to be
+    // unbroken, because a foreign track in the middle of it is evidence
+    // that the backends do know about tracks.
+    let emptyAnswers = 0;
     for (let attempt = 0; attempt < BILIBILI_TRACK_PROBES; attempt += 1) {
       let payload = null;
       try {
@@ -1239,21 +1327,32 @@
       }
 
       const tracks = payload?.data?.subtitle?.subtitles || [];
-      const track = pickBilibiliTrack(tracks, targetLanguage);
-      if (!track) {
+      if (!tracks.length) {
+        // The answer names no track at all. Two of those in a row settle
+        // the question: the backends that carry a track for a video answer
+        // with that track, and the ones that do not carry it answer with
+        // nothing.
+        emptyAnswers += 1;
+        if (emptyAnswers >= 2) return null;
         await sleep(bilibiliProbePause(attempt));
         continue;
       }
 
-      let url = track.subtitle_url || "";
-      if (!url) {
-        await sleep(bilibiliProbePause(attempt));
-        continue;
-      }
+      const track = pickBilibiliTrack(tracks, targetLanguage);
+      let url = track?.subtitle_url || "";
       if (url.startsWith("//")) url = `https:${url}`;
 
       // A track that belongs to another video is not this video's track.
-      if (!bilibiliUrlMatchesVideo(url, aid, cid)) {
+      const mine = url && bilibiliUrlMatchesVideo(url, aid, cid);
+      if (!mine) {
+        // The answer was about something else, so it does not count towards
+        // a run of answers that settled nothing.
+        emptyAnswers = 0;
+        await sleep(bilibiliProbePause(attempt));
+        continue;
+      }
+      emptyAnswers = 0;
+      if (!track) {
         await sleep(bilibiliProbePause(attempt));
         continue;
       }
@@ -1300,6 +1399,7 @@
         // are worth using, but the caller should know they are machine made.
         aiGenerated: /^ai-/i.test(lan),
         bilibili: true,
+        platform: "bilibili",
       };
     }
     return null;
@@ -1362,7 +1462,15 @@
     } else if (adapter?.name === "bilibili") {
       // Bilibili subtitles come from the player API, not from the DOM and
       // not from <track> elements, so they need their own path.
+      // The platform is named in the diagnostics because the messages that
+      // come out of them should not talk about YouTube on a Bilibili page.
+      diagnostics.platform = "bilibili";
       source = await fetchBilibiliSubtitles(targetLanguage);
+      if (!source?.cues?.length) {
+        // The video has no subtitle track, as far as the player API can
+        // tell. That is a fact about the video, not a failure to read one.
+        diagnostics.reason = "no-subtitle-track";
+      }
     } else {
       source = await fetchGenericSubtitles(targetLanguage);
     }
@@ -1477,6 +1585,8 @@
     bilibiliUrlMatchesVideo,
     pickBilibiliTrack,
     readBilibiliIds,
+    readPublishedBilibiliIds,
+    readBilibiliStateFromDocument,
     mergeBilingualCues,
     getDiagnosticsSummary,
     readYTCaptions,

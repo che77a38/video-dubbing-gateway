@@ -125,12 +125,15 @@
     if (!meta) return "未知字幕源";
     const tracks = Array.isArray(meta.tracks) ? meta.tracks : [];
     const sourceTrack = tracks.find((track) => track.languageCode === meta.sourceLanguage) || tracks[0];
+    // The platform is named in the message, so a Bilibili page must not
+    // talk about YouTube.
+    const platform = meta.platform === "bilibili" ? "B站" : "YouTube";
     const source = meta.nativeTarget
-      ? "YouTube 原生字幕"
+      ? `${platform} 原生字幕`
       : sourceTrack?.kind === "asr"
         ? "自动字幕"
         : meta.sourceLanguage
-          ? "YouTube 字幕"
+          ? `${platform} 字幕`
           : "未知字幕源";
     const mode = meta.cached
       ? "cached"
@@ -143,30 +146,36 @@
   function explainCaptionFailure(diagnostics, targetLanguageName) {
     const reason = diagnostics?.reason;
     const tracks = diagnostics?.tracks || [];
+    // The platform is named in the message, so a Bilibili page must not
+    // talk about YouTube.
+    const platform = diagnostics?.platform === "bilibili" ? "B站" : "YouTube";
     const tracksLabel = tracks.length
       ? tracks
           .slice(0, 6)
           .map((t) => `${t.languageCode}${t.kind === "asr" ? " 自动" : ""}`)
           .join(", ")
       : "";
+    if (reason === "no-subtitle-track") {
+      return `这个视频没有字幕轨${platform === "B站" ? "" : "。该频道很可能关闭了字幕和自动字幕"}。`;
+    }
     if (reason === "no-tracks") {
-      return "YouTube 没有为这个视频提供任何字幕轨。该频道很可能关闭了字幕和自动字幕。";
+      return `${platform} 没有为这个视频提供任何字幕轨。该频道很可能关闭了字幕和自动字幕。`;
     }
     if (reason === "no-target-language") {
       return tracksLabel
-        ? `找到了字幕轨（${tracksLabel}），但没有 ${targetLanguageName} 的字幕。请选择一个 YouTube 提供的语言，或使用下方的兜底方案。`
+        ? `找到了字幕轨（${tracksLabel}），但没有 ${targetLanguageName} 的字幕。请选择一个 ${platform} 提供的语言，或使用下方的兜底方案。`
         : `没有与 ${targetLanguageName} 匹配的字幕轨。`;
     }
     if (reason === "timedtext-empty-body" || reason === "timedtext-fetch-failed") {
-      return `YouTube 字幕暂时不可用${tracksLabel ? `（字幕轨：${tracksLabel}）` : ""}。请手动打开一次 YouTube 的 CC 字幕按钮，然后点重新获取；如果字幕仍然失败，请在下方选择一个兜底方案。`;
+      return `${platform} 字幕暂时不可用${tracksLabel ? `（字幕轨：${tracksLabel}）` : ""}。请手动打开一次 ${platform} 的 CC 字幕按钮，然后点重新获取；如果字幕仍然失败，请在下方选择一个兜底方案。`;
     }
     if (reason === "timedtext-unparsable") {
-      return "YouTube 字幕已下载但无法读取。请重试，或在下方选择一个兜底方案。";
+      return `${platform} 字幕已下载但无法读取。请重试，或在下方选择一个兜底方案。`;
     }
     if (reason === "no-video-id") {
       return "请打开一个 /watch?v= 页面后再使用字幕免费模式。";
     }
-    return "无法加载这个视频的 YouTube 字幕。";
+    return `无法加载这个视频的 ${platform} 字幕。`;
   }
 
   const SENTENCE_END_RE = /[.?!。！？]\s*$/;

@@ -24,8 +24,15 @@ describe("background content script injection", () => {
       const moduleCall = chrome.scripting.executeScript.mock.calls
         .map(([details]) => details)
         .find((details) => details.files?.includes("content.js"));
-      expect(moduleCall.files).toEqual(manifest.content_scripts[1].js);
+      // The entry that carries the content script is the one that is
+      // injected. The manifest also lists page-world helpers, and those go
+      // into the page's world, not the isolated one.
+      const isolatedEntry = manifest.content_scripts.find(
+        (entry) => entry.js?.includes("content.js") && entry.world !== "MAIN"
+      );
+      expect(moduleCall.files).toEqual(isolatedEntry.js);
       expect(moduleCall.files).not.toContain("services/sniffer.js");
+      expect(moduleCall.files).not.toContain("services/bilibili-state.js");
     } finally {
       globalThis.chrome = previous;
     }

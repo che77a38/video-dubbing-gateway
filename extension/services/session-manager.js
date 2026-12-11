@@ -23,6 +23,13 @@
   let startAttempt = null;
   let activeStartingPipeline = null;
   let pageToken = 0;
+  // The caption pipeline fills this object in as it learns why the
+  // subtitles could not be read. The orchestrator writes into it too, so
+  // both the "no track" probe and the choice panel see the same facts.
+  // It is reset for every session: what was true of the last video says
+  // nothing about this one, and a stale reason would put the wrong
+  // message on the next page.
+  let captionDiagnostics = {};
   let settings = null;
   let videoEl = null;
   let initialVideoVolume = 1.0;
@@ -478,10 +485,9 @@
       videoEl = videoEl || audioUtils?.findVideo();
       const token = ++pageToken;
       let switchingToStandard = false;
-      // The caption pipeline fills this object in as it learns why the
-      // subtitles could not be read. The orchestrator writes into it too, so
-      // both the "no track" probe and the choice panel see the same facts.
-      let captionDiagnostics = {};
+      // What was true of the last video says nothing about this one, so
+      // the reasons start over for every session.
+      captionDiagnostics = {};
       return window.LumeoCaptionOrchestrator.start({
         getSession: () => session,
         setActivePipeline: (p) => { if (token === pageToken) activeStartingPipeline = p; },
@@ -489,6 +495,7 @@
         getPageToken: () => pageToken,
         getVideo: () => videoEl,
         getDiagnostics: () => captionDiagnostics,
+        resetDiagnostics: () => { captionDiagnostics = {}; },
         getElements: () => callbacks.getElements?.(),
         getLangName: (code) => langNameFor(code),
         getTranscriptController: () => callbacks.getTranscriptController?.() || null,

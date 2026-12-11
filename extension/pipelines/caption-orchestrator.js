@@ -52,6 +52,15 @@
   const STALE_GAP_SECONDS = 1.5;
   const CAPTION_TICK_MS = 80;
 
+// The platform the page is on, for the messages that name it.
+  function adapterPlatform() {
+    try {
+      return window.LumeoPlatformAdapters?.getAdapter?.()?.name || null;
+    } catch {
+      return null;
+    }
+  }
+
   window.LumeoCaptionOrchestrator = {
     missingCaptionDependencies() {
       const required = [
@@ -362,6 +371,13 @@
         // No attempt produced a track that belongs to this video.
         diagnostics.reason = "no-subtitle-track";
         diagnostics.platform = "bilibili";
+        // The shared object carries the same facts, so a reader that looks
+        // there sees them too.
+        const shared = ctx.getDiagnostics?.();
+        if (shared && shared !== diagnostics) {
+          shared.reason = "no-subtitle-track";
+          shared.platform = "bilibili";
+        }
         return true;
       }
 
@@ -387,6 +403,37 @@
     },
 
     async startCaptionDomFallback(video, token, pipeline, reason, diagnostics, ctx) {
+      // The platform is named in the messages, so a Bilibili page must not
+      // talk about YouTube.
+      const platformLabel = adapterPlatform() === "bilibili" ? "B站" : "YouTube";
+
+      // If the failure already says the video has no subtitle track, the
+      // live DOM will never show a caption either. The choice panel appears
+      // straight away rather than after the nine second wait below.
+      //
+      // The reason comes from the caption fetch, which asked the platform
+      // and knows. Asking again would double the wait for the same answer.
+      const alreadyKnown = diagnostics?.reason === "no-subtitle-track";
+      const missingTrack = alreadyKnown
+        ? true
+        : await this.detectMissingSubtitleTrack(ctx).catch(() => false);
+      if (missingTrack && token === ctx.getPageToken()) {
+        // The panel reads the diagnostics that came with the failure, so
+        // the reason has to be written into that object. The shared one
+        // carries it too, so a later reader sees the same facts.
+        diagnostics.reason = diagnostics.reason || "no-subtitle-track";
+        diagnostics.platform = diagnostics.platform || adapterPlatform();
+        this.renderCaptionFallbackChoice(
+          video,
+          token,
+          pipeline,
+          reason,
+          diagnostics,
+          ctx
+        );
+        return { ok: false, error: "这个视频没有字幕轨。" };
+      }
+
       const captionsEnabled = await this.enableYouTubeCaptions();
       if (token !== ctx.getPageToken()) return { ok: false, error: "会话已过期。" };
 
@@ -412,39 +459,15 @@
 
       const transcript = ctx.getTranscriptController();
       transcript?.renderCaptionTranscript(session.cues);
-      ctx.setStatusText(captionsEnabled ? "YouTube 字幕（实时）" : "正在等待字幕");
+      ctx.setStatusText(captionsEnabled ? `${platformLabel}字幕（实时）` : "正在等待字幕");
       ctx.setOverlayState("connecting");
-      ctx.setTargetText("正在等待 YouTube 字幕...");
+      ctx.setTargetText(`正在等待 ${platformLabel}字幕...`);
       ctx.onStateChange({ running: true, paused: false, status: "字幕生成中（YouTube CC）" });
 
       let translating = false;
       const startedAt = Date.now();
       const settings = ctx.getSettings();
       const elements = ctx.getElements();
-
-      // If the platform can tell us there is no subtitle track at all, the
-      // live DOM will never show a caption either. Offer the choice now
-      // rather than after the nine second wait below.
-      try {
-        const noTrack = await this.detectMissingSubtitleTrack(ctx);
-        if (noTrack && token === ctx.getPageToken()) {
-          if (currentSession.captionTimer) {
-            clearInterval(currentSession.captionTimer);
-            currentSession.captionTimer = null;
-          }
-          this.renderCaptionFallbackChoice(
-            video,
-            token,
-            pipeline,
-            `${reason} 这个视频没有字幕轨。`,
-            diagnostics,
-            ctx
-          );
-          return;
-        }
-      } catch {
-        // A failed probe must never block the ordinary fallback.
-      }
 
       const tick = async () => {
         const currentSession = ctx.getSession();
@@ -462,7 +485,7 @@
               pipeline,
               captionsEnabled
                 ? `${reason} YouTube CC turned on, but no rendered caption text appeared.`
-                : `${reason} The YouTube player says captions are unavailable.`,
+                : `${reason} ${platformLabel}没有可用的字幕。`,
               diagnostics,
               ctx
             );
@@ -513,7 +536,7 @@
             onSkip: () => ctx.showToast("⚠️ 朗读跟不上视频速度，已跳过最早的一句。", 3500),
           }).catch(() => { });
         }
-        ctx.setStatusText("YouTube 字幕（实时）");
+        ctx.setStatusText(`${platformLabel}字幕（实时）`);
         ctx.setOverlayState("live");
       };
 
@@ -527,7 +550,7 @@
         ctx.onStateChange({ paused: true, status: "已暂停" });
       });
       ctx.setYTPlayHandler(() => {
-        ctx.setStatusText("YouTube 字幕（实时）");
+        ctx.setStatusText(`${platformLabel}字幕（实时）`);
         ctx.setOverlayState("live");
         ctx.onStateChange({ paused: false, status: "字幕生成中（YouTube CC）" });
       });

@@ -80,6 +80,16 @@
     },
     {
       "matches": [
+        "https://*.bilibili.com/*"
+      ],
+      "js": [
+        "services/bilibili-state.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
         "https://*.youtube.com/*",
         "https://youtube.com/*",
         "https://*.bilibili.com/*",
@@ -135,6 +145,14 @@
         "https://*.bilibili.com/*",
         "http://*/*",
         "https://*/*"
+      ]
+    },
+    {
+      "resources": [
+        "services/bilibili-state.js"
+      ],
+      "matches": [
+        "https://*.bilibili.com/*"
       ]
     }
   ]

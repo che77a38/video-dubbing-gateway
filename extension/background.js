@@ -332,7 +332,12 @@ async function activeYouTubeTab() {
 
 // Injected into tabs that were open before the extension loaded. Read from
 // the manifest so the list and its order exist in one place only.
+// The isolated-world content scripts, in the order the manifest lists them.
+// The entry is found by the content script itself rather than by being the
+// first one: the manifest also lists page-world helpers, and those must not
+// be injected into the isolated world.
 const CONTENT_SCRIPT_FILES = (chrome.runtime.getManifest()?.content_scripts || [])
+  .filter((entry) => entry.world !== "MAIN")
   .find((entry) => entry.js?.includes("content.js"))?.js || [];
 const EXPECTED_CONTENT_VERSION = chrome.runtime.getManifest()?.version || "2.0.0";
 const CAPTION_CACHE_KEY = "lumeoCaptionCacheV1";
@@ -399,6 +404,24 @@ async function ensureSniffer(tabId) {
   } catch {
     // Firefox < 128 has no MAIN-world scripting support; the manifest
     // document_start injection remains the primary path there.
+  }
+  await ensureBilibiliState(tabId);
+}
+
+// The ids of the Bilibili video a page is showing live on the page's own
+// global, which the content script cannot see: it runs in the extension's
+// isolated world. So a small helper is injected into the page's world and
+// copies the ids where the content script can reach them.
+async function ensureBilibiliState(tabId) {
+  if (!tabId) return;
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "MAIN",
+      files: ["services/bilibili-state.js"],
+    });
+  } catch {
+    // Without MAIN-world scripting the ids have to be found another way.
   }
 }
 
