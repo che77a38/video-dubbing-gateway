@@ -400,6 +400,48 @@ python3 scripts/verify-translate.py
 prompt 缓存命中了多少、模型有没有为一句话烧 reasoning token、翻译出来的是
 不是只有一行。
 
+### 缓存和成本的实测
+
+测于 2026-12-11，对面是 MiniMax 的 provider。**这些数字不是推断，是打出来的**：
+
+| 模型 | reasoning tokens | `<think>` 出现在输出里 |
+|---|---|---|
+| `MiniMax-M2.7` | 0 | 否 |
+| `MiniMax-M2.5` | 35 | 是 |
+| `MiniMax-M3.1-Flash` | 32–46 | 是 |
+| `MiniMax-M3` | 29 | 是 |
+| `MiniMax-M4` | 54 | 是 |
+
+`MiniMax-M2.7` 是唯一三者都占优的：没有 reasoning，所以便宜；输出本来就干净。
+
+网关会把 `<think>...</think>` 从返回里去掉（只动思考部分，翻译不碰），所以就算
+换了别的模型也不会把模型的内心独白念出来 —— 但钱已经付了。
+
+**缓存的行为**（同一个 system prompt，连续请求）：
+
+```
+#1  prompt=269  cached=128
+#2  prompt=269  cached=256
+#3  prompt=269  cached=256
+```
+
+第一次要预热，之后稳定命中。**上下文每句都在变也不影响命中**：
+
+```
+#2  prompt=291  cached=189
+#3  prompt=301  cached=256
+#4  prompt=309  cached=128
+```
+
+变的部分（上下文）本来就要全价算，稳定的部分（system prompt）稳定命中。
+
+**但注意**：cached 的 token 是按更低价计费的，所以「命中 93%」不等于「省了 93%」。
+一次翻译的真实计费大约是「新增 prompt + completion + reasoning」。
+
+**还有一件事容易踩**：如果 user 消息的长度变了，缓存的分块会跟着变，命中率可能
+归零。实测里 269 token 的 prompt 能命中，290 的就 miss 了 —— 差的只是 user 消息
+长了几十个 token。
+
 **它不需要额度就能回答一部分问题。** provider 的检查顺序是「先验 key → 再验
 model 名 → 再查额度」，所以：
 
