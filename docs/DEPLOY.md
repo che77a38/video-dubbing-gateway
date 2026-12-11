@@ -615,6 +615,32 @@ curl -s http://localhost:8000/health | python3 -m json.tool | grep -A 10 '"usage
 
 **一次翻译大概 0.21~0.25。** 这个套餐的额度只够 40~75 句。
 
+### 哪些模型真的能用
+
+provider 的 `/models` 清单**不能直接照用** —— 里面还列着已经下线的 id。清单说有，
+实际调用 404（2069「no longer available」），而那个错误看着像 key 或额度问题，不像
+「这个模型被下线了」。
+
+网关提供一个只读的诊断端点，**把清单和实际对照一遍**：
+
+```bash
+curl -s http://localhost:8000/v1/provider-models | python3 -m json.tool
+```
+
+```json
+{
+  "listed":  ["MiniMax-M2.7", "MiniMax-M2", "MiniMax-M2.1", "MiniMax-M3.1-Flash"],
+  "alive":   ["MiniMax-M2.7", "MiniMax-M3.1-Flash"],
+  "retired": ["MiniMax-M2", "MiniMax-M2.1"]
+}
+```
+
+**照 `alive` 选，不要照 `listed` 选。**
+
+每个 id 会发一次最小请求（`max_tokens: 1`）：**429 = 活着但额度用尽，404 = 已下线**。
+被拒绝的请求不计费，所以额度用完的时候这个检查是免费的；额度正常时每个 id 花一个
+token，所以**结果缓存一小时**（`MODELS_PROBE_TTL`），不会反复花。
+
 ### 还剩多少
 
 provider 不会告诉你套餐还剩多少，它只会突然不回答。但套餐额度是付钱的人知道的，

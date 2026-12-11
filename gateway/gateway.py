@@ -1523,6 +1523,12 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
 # cached. Five minutes is still fast enough for a health check and keeps the
 # cost negligible.
 _PROVIDER_HEALTH_TTL = float(os.environ.get("HEALTH_PROVIDER_TTL", "300"))
+
+# The model probe costs a token per id, so its answer is kept for a while.
+_MODELS_PROBE_TTL = float(os.environ.get("MODELS_PROBE_TTL", "3600"))
+# time.monotonic() starts near zero on a fresh process, so a timestamp of
+# zero would look like "just probed" rather than "never probed".
+_models_probe_cache: dict[str, Any] = {"at": None, "data": {}}
 # time.monotonic() starts near zero on a fresh process, so a timestamp of 0
 # would look like "just checked" rather than "never checked". None is the
 # honest value for that.
@@ -1698,6 +1704,98 @@ async def translate_check(request: Request) -> dict[str, Any]:
         result.update({"ok": False, "error": response.text[:400]})
         return result
     result["ok"] = True
+    return result
+
+
+@app.get("/v1/provider-models")
+async def provider_models(request: Request) -> dict[str, Any]:
+    """Say which model ids the provider actually accepts.
+
+    The provider's own model list is not a reliable guide: it still carries
+    ids that answer 404 with "no longer available", and an error like that
+    reads like a key problem rather than a retired model. Anything that
+    picks a model from the list will pick a dead one.
+
+    This checks the list against reality. Each id is tried with the
+    smallest request there is, and the answer decides: 429 means the model
+    is alive but the plan is spent, 404 means it is gone. A refused
+    request costs nothing, so the check is free while the quota is out.
+
+    Probing every id costs a token each, so it only happens when asked
+    for; the answer is cached for a while afterwards.
+    """
+    await access_guard(request)
+    if not TRANSLATE_API_KEY:
+        return {"ok": False, "error": "TRANSLATE_API_KEY is not set on the gateway."}
+
+    now = time.monotonic()
+    probed_at = _models_probe_cache["at"]
+    if probed_at is not None and now - probed_at < _MODELS_PROBE_TTL:
+        cached = _models_probe_cache["data"]
+        return {**cached, "cached": True}
+
+    import httpx
+
+    listed: list[str] = []
+    try:
+        async with _translate_client() as client:
+            response = await client.get(
+                f"{TRANSLATE_BASE_URL}/models",
+                headers={"Authorization": f"Bearer {TRANSLATE_API_KEY}"},
+                timeout=15.0,
+            )
+        if response.status_code < 400:
+            payload = response.json()
+            data = payload.get("data") if isinstance(payload, dict) else None
+            if isinstance(data, list):
+                for entry in data:
+                    if isinstance(entry, dict) and entry.get("id"):
+                        listed.append(str(entry["id"]))
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must never raise
+        return {"ok": False, "error": f"could not read the model list: {type(exc).__name__}"}
+
+    alive: list[str] = []
+    retired: list[str] = []
+    unknown: dict[str, int] = {}
+    async with _translate_client() as client:
+        for name in listed:
+            try:
+                probe = await client.post(
+                    f"{TRANSLATE_BASE_URL}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {TRANSLATE_API_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": name,
+                        "messages": [{"role": "user", "content": "ping"}],
+                        "max_tokens": 1,
+                    },
+                    timeout=20.0,
+                )
+            except httpx.HTTPError:
+                unknown[name] = 0
+                continue
+            if probe.status_code == 404:
+                retired.append(name)
+            elif probe.status_code in (200, 429):
+                alive.append(name)
+            else:
+                unknown[name] = probe.status_code
+
+    result = {
+        "ok": True,
+        "base_url": TRANSLATE_BASE_URL,
+        "listed": listed,
+        "alive": alive,
+        "retired": retired,
+        "other": unknown,
+        "note": (
+            "The provider's list carries ids that no longer work. Pick from "
+            "'alive', not from 'listed'."
+        ),
+    }
+    _models_probe_cache.update({"at": now, "data": result})
     return result
 
 

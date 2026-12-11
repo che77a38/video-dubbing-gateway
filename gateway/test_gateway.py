@@ -1590,3 +1590,88 @@ def test_no_allowance_means_no_claim_about_what_is_left(client, monkeypatch):
 
     assert "plan_remaining_tokens" not in usage
     assert usage["cost_estimate"] > 0
+
+
+def test_the_model_list_is_checked_against_reality(client, monkeypatch):
+    """The provider's list still carries ids that answer 404.
+
+    Picking a model from the list picks a dead one, and the error reads
+    like a key problem rather than a retired model.
+    """
+    import httpx
+
+    class ListResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"data": [{"id": "MiniMax-M2.7"}, {"id": "MiniMax-M2"}]}
+
+    class ProbeResponse:
+        def __init__(self, status_code):
+            self.status_code = status_code
+            self.text = "{}"
+            self.headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {}
+
+    async def fake_get(self, url, *args, **kwargs):
+        return ListResponse()
+
+    async def fake_post(self, url, *args, **kwargs):
+        body = kwargs.get("json") or {}
+        if body.get("model") == "MiniMax-M2":
+            return ProbeResponse(404)
+        return ProbeResponse(429)
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_models_probe_cache", {"at": None, "data": {}})
+
+    body = client.get("/v1/provider-models").json()
+
+    assert body["ok"] is True
+    assert body["listed"] == ["MiniMax-M2.7", "MiniMax-M2"]
+    assert body["alive"] == ["MiniMax-M2.7"]
+    assert body["retired"] == ["MiniMax-M2"]
+
+
+def test_the_model_probe_is_not_repeated(client, monkeypatch):
+    """Each id costs a token, so the answer is kept."""
+    import httpx
+
+    posts = []
+
+    class ListResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"data": [{"id": "MiniMax-M2.7"}]}
+
+    class ProbeResponse:
+        status_code = 429
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {}
+
+    async def fake_get(self, url, *args, **kwargs):
+        return ListResponse()
+
+    async def fake_post(self, url, *args, **kwargs):
+        posts.append(url)
+        return ProbeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_models_probe_cache", {"at": None, "data": {}})
+
+    client.get("/v1/provider-models")
+    client.get("/v1/provider-models")
+
+    assert len(posts) == 1
