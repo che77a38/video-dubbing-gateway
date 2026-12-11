@@ -599,6 +599,84 @@ Windows 上还有一个更轻量的诊断，只测「能不能连上」不改任
 powershell -ExecutionPolicy Bypass -File scripts\check-translate.ps1
 ```
 
+### 2.8 端到端验证：拿一段真视频跑完整条链路
+
+每个端点各自返回 200 只能证明它们活着，不能证明整条链路通。
+`scripts/bilibili_e2e.py` 用一段真实的 B 站 TEDx 演讲
+（BV1BJgC6yE3s）走完全程：
+
+```
+英文音频 -> /v1/audio/transcriptions -> /v1/chat/completions ->
+/v1/audio/speech -> /v1/audio/transcriptions
+```
+
+**最后一步是回转写** —— 把合成出来的中文再识别一次。如果回来的是中文，
+就说明翻译真的被带到了配音里，而不是每个端点各自 200 却互不相干。
+
+准备音频（`yt-dlp` 和 `ffmpeg` 都要在 PATH 上）：
+
+```powershell
+yt-dlp -f bestaudio -o bili.%(ext)s "https://www.bilibili.com/video/BV1BJgC6yE3s"
+ffmpeg -y -i bili.m4a -ss 30 -t 60 -ac 1 -ar 16000 -c:a pcm_s16le bili_60s.wav
+```
+
+跑起来：
+
+```powershell
+python scripts\bilibili_e2e.py --audio bili_60s.wav --outdir .
+```
+
+2026-12-11 在这台机器上的实测：
+
+```
+[0] health                 200 in 3.61s
+[1] transcribe (English)   200 in 3.90s   802 characters
+[2] translate              200 in 2.89s
+[3] synthesise             200, 2 chunks, 24.46s
+[4] round trip             200 in 2.93s   contains Chinese characters: True
+```
+
+**识别出的英文：**
+
+> Because the way we're going with artificial intelligence and based on its
+> current capabilities, it can solve some really complex business problems
+> through data analysis and reasoning.
+
+**翻译：**
+
+> 鉴于目前人工智能的发展方向及其现有能力，它可以通过数据分析和推理解决一些
+> 非常复杂的商业问题。
+
+**回转写（把合成的中文再识别回来）：**
+
+> 鉴于目前人工智能的发展方向极其先有能力,它可以通过数据分析和推理解决一些
+> 非常复杂的商业问题……
+
+**「极其先有能力」这个错字是验证手段自己的噪声，不是链路的问题**：
+
+1. 演讲原文说的是 "its **present** capabilities"，ASR 听成了 "its **current**
+   capabilities" —— 逐字对比过，`current capabilities` 命中、`present
+   capabilities` 不命中
+2. 翻译忠实地把 "current" 译成「现有」
+3. 回转写时二次 ASR 又把「现有」听成了「先有」
+
+也就是说，**两次 ASR 各错一次，误差叠加**。译文本身是对的。
+
+**换 ASR 参数救不回来** —— 实测过四种组合：
+
+| 参数 | 耗时 | 听成 present? |
+|---|---|---|
+| beam=5（当前默认）| 5.4s | ❌ current |
+| beam=5, language=en | 4.7s | ❌ current |
+| beam=10 | 13.9s | ❌ current |
+| beam=10, language=en, initial_prompt | 3.9s | ❌ current |
+
+**beam 从 5 加到 10 让耗时翻了三倍，一个字都没变准。** 这是 faster-whisper
+large-v3 在这段音频上的固有精度，不是配置问题。
+
+**所以：** 回转写出现个别错字是正常的，别拿它当 bug 追。**判断链路是否正常，看
+「回转写里有没有中文」这个指标就够了** —— 那才是脚本要证明的事。
+
 ### 常见症状
 
 | 症状 | 原因 | 解决 |
