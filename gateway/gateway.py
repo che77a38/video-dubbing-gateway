@@ -1225,6 +1225,14 @@ def _strip_thinking(payload: Any) -> Any:
 _USAGE_LOCK = threading.Lock()
 _usage: dict[str, int] = {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0}
 
+# The published MiniMax rates, per thousand tokens. They are read from the
+# environment because they change and because another provider bills
+# differently. The reasoning tokens count as output, which is the rate that
+# makes them expensive, and the cached input counts a tenth of a fresh one.
+INPUT_PRICE = float(os.environ.get("PRICE_INPUT_PER_K", "1.0"))
+CACHED_INPUT_PRICE = float(os.environ.get("PRICE_CACHED_INPUT_PER_K", "0.1"))
+OUTPUT_PRICE = float(os.environ.get("PRICE_OUTPUT_PER_K", "4.0"))
+
 
 def _record_usage(payload: Any) -> None:
     """Count what the provider just charged for.
@@ -1253,24 +1261,44 @@ def _record_usage(payload: Any) -> None:
 
 
 def _usage_summary() -> dict[str, Any]:
+    """Summarise what the provider has charged so far.
+
+    The token counts are what the provider reported. The cost is worked out
+    from the published rates, because a flat token count hides where the
+    money goes: a cached token counts a tenth of a fresh one, and a
+    reasoning token counts as output, which is four times the input rate.
+    """
     with _USAGE_LOCK:
         prompt = _usage["prompt"]
         cached = _usage["cached"]
-        billed_prompt = max(0, prompt - cached)
-        billed_total = billed_prompt + _usage["completion"] + _usage["reasoning"]
-        return {
-            "requests": _usage["requests"],
-            "prompt_tokens": prompt,
-            "cached_tokens": cached,
-            "completion_tokens": _usage["completion"],
-            "reasoning_tokens": _usage["reasoning"],
-            # The cached tokens are billed at a lower rate, so the total is
-            # roughly what the plan has been charged.
-            "billed_tokens_estimate": billed_total,
-            "avg_tokens_per_request": (
-                round(billed_total / _usage["requests"]) if _usage["requests"] else 0
-            ),
-        }
+        completion = _usage["completion"]
+        reasoning = _usage["reasoning"]
+        requests = _usage["requests"]
+
+    fresh_prompt = max(0, prompt - cached)
+    # The provider counts the reasoning inside the completion tokens.
+    plain_output = max(0, completion - reasoning)
+    cost = (
+        fresh_prompt * INPUT_PRICE
+        + cached * CACHED_INPUT_PRICE
+        + (plain_output + reasoning) * OUTPUT_PRICE
+    ) / 1000.0
+
+    return {
+        "requests": requests,
+        "prompt_tokens": prompt,
+        "cached_tokens": cached,
+        "completion_tokens": completion,
+        "reasoning_tokens": reasoning,
+        # The cached tokens are billed at a lower rate and the reasoning at a
+        # higher one, so a flat token count would not show the cost.
+        "billed_tokens_estimate": fresh_prompt + completion + reasoning,
+        "cost_estimate": round(cost, 4),
+        "cost_per_request": round(cost / requests, 5) if requests else 0,
+        "avg_tokens_per_request": (
+            round((fresh_prompt + completion + reasoning) / requests) if requests else 0
+        ),
+    }
 
 
 async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:

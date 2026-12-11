@@ -552,23 +552,34 @@ powershell -ExecutionPolicy Bypass -File scripts\check-translate.ps1
 provider 不会告诉你套餐还剩多少，它只会突然不回答了。所以网关自己记：
 
 ```bash
-curl -s http://localhost:8000/health | python3 -m json.tool | grep -A 8 '"usage"'
+curl -s http://localhost:8000/health | python3 -m json.tool | grep -A 10 '"usage"'
 ```
 
 ```json
 "usage": {
-  "requests": 3,
-  "prompt_tokens": 807,
-  "cached_tokens": 384,
-  "completion_tokens": 69,
-  "reasoning_tokens": 111,
-  "billed_tokens_estimate": 603,
-  "avg_tokens_per_request": 201
+  "requests": 1,
+  "prompt_tokens": 269,
+  "cached_tokens": 128,
+  "completion_tokens": 23,
+  "reasoning_tokens": 21,
+  "billed_tokens_estimate": 185,
+  "cost_estimate": 0.2458,
+  "cost_per_request": 0.2458,
+  "avg_tokens_per_request": 185
 }
 ```
 
-`billed_tokens_estimate` 是估算：缓存命中的那部分按更低价计费，所以没有算进
-全额。**一次翻译大概 200 token** —— 实测下来这个套餐的额度只够 40~50 句。
+**看 `cost_estimate`，不要只看 token 数。** 缓存命中的部分按十分之一计价，
+而 reasoning 算输出（是输入的四倍），所以一个平的 token 总数会掩盖钱花在哪：
+
+```
+(141×1.0 + 128×0.1 + 23×4.0) / 1000 = 0.2458
+```
+
+单价可以改（`PRICE_INPUT_PER_K`、`PRICE_CACHED_INPUT_PER_K`、
+`PRICE_OUTPUT_PER_K`），provider 调价或换一家就要跟着改。
+
+**一次翻译大概 0.21~0.25。** 这个套餐的额度只够 40~75 句。
 
 这是进程启动以来的累计值，重启网关会清零。
 | 插件 Test 报 `Gateway error 401` | token 填错或两端不一致 | 核对 `.env` 的 `GATEWAY_TOKEN` 与插件里的 Token |

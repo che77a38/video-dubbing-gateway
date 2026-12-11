@@ -1304,3 +1304,44 @@ def test_the_usage_counter_does_not_break_a_provider_that_says_nothing(client, m
     usage = client.get("/health").json()["usage"]
     assert usage["requests"] == 1
     assert usage["billed_tokens_estimate"] == 0
+
+
+def test_the_usage_cost_follows_the_published_rates(client, monkeypatch):
+    """A flat token count hides where the money goes.
+
+    A cached input counts a tenth of a fresh one and the reasoning counts
+    as output, which is four times the input rate, so the cost has to be
+    worked out from the rates rather than counted.
+    """
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {
+                    "prompt_tokens": 1000,
+                    "completion_tokens": 100,
+                    "total_tokens": 1100,
+                    "prompt_tokens_details": {"cached_tokens": 800},
+                    "completion_tokens_details": {"reasoning_tokens": 60},
+                },
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+
+    client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    usage = client.get("/health").json()["usage"]
+
+    # 200 fresh input at 1.0, 800 cached at 0.1, 100 output at 4.0
+    expected = (200 * 1.0 + 800 * 0.1 + 100 * 4.0) / 1000
+    assert usage["cost_estimate"] == round(expected, 4)
+    assert usage["cost_per_request"] == round(expected, 5)
