@@ -565,9 +565,17 @@ curl -s http://localhost:8000/health | python3 -m json.tool | grep -A 10 '"usage
   "billed_tokens_estimate": 185,
   "cost_estimate": 0.2458,
   "cost_per_request": 0.2458,
-  "avg_tokens_per_request": 185
+  "avg_tokens_per_request": 185,
+  "since_restart": {
+    "requests": 1,
+    "cost_estimate": 0.2458
+  }
 }
 ```
+
+**顶层是累计**（套餐一共花了多少），**`since_restart` 是本次运行**（这个进程花了
+多少）。运维两个都要看 —— 累计用来判断要不要充值，本次运行用来判断这个进程有
+没有异常。
 
 **看 `cost_estimate`，不要只看 token 数。** 缓存命中的部分按十分之一计价，
 而 reasoning 算输出（是输入的四倍），所以一个平的 token 总数会掩盖钱花在哪：
@@ -588,6 +596,9 @@ curl -s http://localhost:8000/health | python3 -m json.tool | grep -A 10 '"usage
 ```
 usage carried over: 12 requests, 3600 billed tokens
 ```
+
+**写盘不挡请求。** 落盘在后台线程做，请求不等磁盘；先写临时文件再 rename，所以
+写一半被重启也不会留下半个坏文件。进程退出时会 flush 一次，把最后几笔补上。
 
 这是进程启动以来的累计值，重启网关会清零。
 | 插件 Test 报 `Gateway error 401` | token 填错或两端不一致 | 核对 `.env` 的 `GATEWAY_TOKEN` 与插件里的 Token |

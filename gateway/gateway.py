@@ -25,6 +25,7 @@ import json
 import logging
 import math
 import os
+import queue
 import re
 import shutil
 import struct
@@ -1224,6 +1225,8 @@ def _strip_thinking(payload: Any) -> Any:
 
 _USAGE_LOCK = threading.Lock()
 _usage: dict[str, int] = {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0}
+# What this run has spent, next to the total across every run.
+_session_usage: dict[str, int] = {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0}
 
 # The published MiniMax rates, per thousand tokens. They are read from the
 # environment because they change and because another provider bills
@@ -1243,11 +1246,16 @@ USAGE_STATE_FILE = os.environ.get("USAGE_STATE_FILE", "") or os.path.join(
 
 
 def _load_usage() -> None:
-    """Pick up the total that the last run left behind."""
+    """Pick up the total that the last run left behind.
+
+    A file that cannot be read is not a reason to refuse to start, so
+    anything wrong here just leaves the total at zero.
+    """
     try:
         with open(USAGE_STATE_FILE, encoding="utf-8") as handle:
             saved = json.load(handle)
-    except (OSError, ValueError):
+    except (OSError, ValueError) as exc:
+        LOG.warning("could not read the saved usage from %s: %s", USAGE_STATE_FILE, exc)
         return
     if not isinstance(saved, dict):
         return
@@ -1257,12 +1265,18 @@ def _load_usage() -> None:
                 _usage[key] = int(saved.get(key, 0))
             except (TypeError, ValueError):
                 _usage[key] = 0
-
-
-def _save_usage() -> None:
-    """Write the running total out, so a restart does not lose it."""
+    # The counts from this run start fresh, so the operator can see both.
     with _USAGE_LOCK:
-        snapshot = dict(_usage)
+        for key in _session_usage:
+            _session_usage[key] = 0
+
+
+def _write_usage_file(snapshot: dict[str, int]) -> None:
+    """Write the total out. The file is moved into place, not written over.
+
+    A restart in the middle of a write would otherwise leave a half-written
+    file, and the next start would read nonsense.
+    """
     try:
         os.makedirs(os.path.dirname(USAGE_STATE_FILE) or ".", exist_ok=True)
         tmp = USAGE_STATE_FILE + ".tmp"
@@ -1271,6 +1285,54 @@ def _save_usage() -> None:
         os.replace(tmp, USAGE_STATE_FILE)
     except OSError as exc:
         LOG.warning("could not save the usage total to %s: %s", USAGE_STATE_FILE, exc)
+
+
+def _save_usage() -> None:
+    """Write the running total out, so a restart does not lose it.
+
+    The write happens on a background thread: the request that is being
+    counted must not wait for the disk.
+    """
+    with _USAGE_LOCK:
+        snapshot = dict(_usage)
+    _usage_writer.submit(snapshot)
+
+
+class _UsageWriter:
+    """Writes the usage total out, one write at a time.
+
+    The file is written from a worker thread so the request path does not
+    wait for the disk, and the writes are done one after another so two
+    of them cannot interleave.
+    """
+
+    def __init__(self) -> None:
+        self._queue: "queue.Queue[Optional[dict[str, int]]]" = queue.Queue()
+        self._thread = threading.Thread(target=self._run, name="usage-writer", daemon=True)
+        self._thread.start()
+
+    def submit(self, snapshot: dict[str, int]) -> None:
+        self._queue.put(snapshot)
+
+    def flush(self) -> None:
+        """Write the current total and wait for it, used when shutting down."""
+        with _USAGE_LOCK:
+            snapshot = dict(_usage)
+        self._queue.put(snapshot)
+        self._queue.join()
+
+    def _run(self) -> None:
+        while True:
+            snapshot = self._queue.get()
+            try:
+                if snapshot is None:
+                    return
+                _write_usage_file(snapshot)
+            finally:
+                self._queue.task_done()
+
+
+_usage_writer = _UsageWriter()
 
 
 def _record_usage(payload: Any) -> None:
@@ -1288,32 +1350,42 @@ def _record_usage(payload: Any) -> None:
         # and was still charged. Count it so the count of requests is right.
         with _USAGE_LOCK:
             _usage["requests"] += 1
+            _session_usage["requests"] += 1
+        _save_usage()
         return
     prompt_details = usage.get("prompt_tokens_details") or {}
     completion_details = usage.get("completion_tokens_details") or {}
     with _USAGE_LOCK:
+        prompt = int(usage.get("prompt_tokens") or 0)
+        completion = int(usage.get("completion_tokens") or 0)
+        reasoning = int(completion_details.get("reasoning_tokens") or 0)
+        cached = int(prompt_details.get("cached_tokens") or 0)
         _usage["requests"] += 1
-        _usage["prompt"] += int(usage.get("prompt_tokens") or 0)
-        _usage["completion"] += int(usage.get("completion_tokens") or 0)
-        _usage["reasoning"] += int(completion_details.get("reasoning_tokens") or 0)
-        _usage["cached"] += int(prompt_details.get("cached_tokens") or 0)
+        _usage["prompt"] += prompt
+        _usage["completion"] += completion
+        _usage["reasoning"] += reasoning
+        _usage["cached"] += cached
+        _session_usage["requests"] += 1
+        _session_usage["prompt"] += prompt
+        _session_usage["completion"] += completion
+        _session_usage["reasoning"] += reasoning
+        _session_usage["cached"] += cached
     _save_usage()
 
 
-def _usage_summary() -> dict[str, Any]:
-    """Summarise what the provider has charged so far.
+def _usage_counts(counters: dict[str, int]) -> dict[str, Any]:
+    """Turn the counters into the numbers an operator wants to see.
 
-    The token counts are what the provider reported. The cost is worked out
-    from the published rates, because a flat token count hides where the
-    money goes: a cached token counts a tenth of a fresh one, and a
-    reasoning token counts as output, which is four times the input rate.
+    The cost is worked out from the published rates, because a flat token
+    count hides where the money goes: a cached token counts a tenth of a
+    fresh one, and a reasoning token counts as output, which is four times
+    the input rate.
     """
-    with _USAGE_LOCK:
-        prompt = _usage["prompt"]
-        cached = _usage["cached"]
-        completion = _usage["completion"]
-        reasoning = _usage["reasoning"]
-        requests = _usage["requests"]
+    prompt = counters["prompt"]
+    cached = counters["cached"]
+    completion = counters["completion"]
+    reasoning = counters["reasoning"]
+    requests = counters["requests"]
 
     fresh_prompt = max(0, prompt - cached)
     # The provider counts the reasoning inside the completion tokens.
@@ -1339,6 +1411,22 @@ def _usage_summary() -> dict[str, Any]:
             round((fresh_prompt + completion + reasoning) / requests) if requests else 0
         ),
     }
+
+
+def _usage_summary() -> dict[str, Any]:
+    """Summarise what the provider has charged.
+
+    The total covers every run, because the plan is spent across restarts.
+    The session covers this run alone, so an operator can see both what
+    this process has done and what the plan has been charged altogether.
+    """
+    with _USAGE_LOCK:
+        total = dict(_usage)
+        session = dict(_session_usage)
+
+    summary = _usage_counts(total)
+    summary["since_restart"] = _usage_counts(session)
+    return summary
 
 
 async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1965,6 +2053,13 @@ app.add_api_route("/v1/audio/transcriptions", transcriptions, methods=["POST"], 
 app.add_api_route("/v1/chat/completions", chat_completions, methods=["POST"], include_in_schema=False)
 app.add_api_route("/v1/audio/speech", speech, methods=["POST"], include_in_schema=False)
 app.add_api_route("/voices", voices, methods=["GET"], include_in_schema=False)
+
+
+@app.on_event("shutdown")
+async def on_shutdown() -> None:
+    # The writes happen on a background thread, so the last few requests
+    # could still be on their way out when the process stops.
+    _usage_writer.flush()
 
 
 @app.on_event("startup")

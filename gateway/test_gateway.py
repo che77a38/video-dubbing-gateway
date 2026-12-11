@@ -1449,3 +1449,74 @@ def test_the_usage_total_survives_a_restart(client, monkeypatch, tmp_path):
     assert after["requests"] == 1
     assert after["prompt_tokens"] == 269
     assert after["cost_estimate"] == first["cost_estimate"]
+
+
+def test_the_usage_reports_this_run_next_to_the_total(client, monkeypatch):
+    """The plan is spent across restarts, but the run alone still matters."""
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {
+                    "prompt_tokens": 269,
+                    "completion_tokens": 23,
+                    "total_tokens": 292,
+                    "prompt_tokens_details": {"cached_tokens": 128},
+                    "completion_tokens_details": {"reasoning_tokens": 21},
+                },
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+    monkeypatch.setattr(gateway, "_session_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+
+    client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    usage = client.get("/health").json()["usage"]
+
+    assert usage["requests"] == 1
+    assert usage["since_restart"]["requests"] == 1
+    assert usage["since_restart"]["cost_estimate"] == usage["cost_estimate"]
+
+
+def test_the_write_does_not_hold_up_the_request(client, monkeypatch, tmp_path):
+    """The request being counted must not wait for the disk."""
+    import httpx
+    import time
+
+    slow = {"seconds": 0.6}
+
+    def slow_write(snapshot):
+        time.sleep(slow["seconds"])
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12},
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_write_usage_file", slow_write)
+    monkeypatch.setattr(gateway, "_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+
+    started = time.monotonic()
+    client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    elapsed = time.monotonic() - started
+
+    assert elapsed < slow["seconds"], f"the request waited {elapsed:.2f}s for the disk"
