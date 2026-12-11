@@ -120,10 +120,11 @@ TRANSLATE_BASE_URL = os.environ.get(
 ).rstrip("/")
 TRANSLATE_API_KEY = os.environ.get("TRANSLATE_API_KEY", "").strip()
 # MiniMax retired "MiniMax-M2" and "MiniMax-M2.1"; asking for them now
-# answers 404 (2069 "no longer available"). "MiniMax-M2.7" is the cheapest
-# of the live models per sentence, about 17 percent below M3.1-Flash once
-# the cache discount is counted. It thinks intermittently, but the gateway
-# strips the thinking before the answer reaches the speech synthesiser.
+# answers 404 (2069 "no longer available"). "MiniMax-M2.5" and
+# "MiniMax-M2.7" stopped being served on 2026-11-18 and only answer
+# through a compatibility entry point, and they put their thinking inside
+# the content. "MiniMax-M3.1-Flash" is the one to use: its content is
+# clean, and it caches the most.
 TRANSLATE_MODEL = os.environ.get("TRANSLATE_MODEL", "MiniMax-M3.1-Flash")
 # Optional: force a specific model on the way through to the provider.
 TRANSLATE_MODEL_OVERRIDE = os.environ.get("TRANSLATE_MODEL_OVERRIDE", "").strip()
