@@ -20,7 +20,7 @@
  *
  * The stand-in has to be running:
  *
- *   python3 scripts/mock_gateway.py --port 8899
+ *   python3 scripts/mock_gateway.py --port 8898
  */
 
 import fs from "node:fs";
@@ -101,8 +101,9 @@ async function main() {
   if (!gatewayUp) {
     console.log(`The stand-in gateway is not answering at ${healthUrl}.`);
     console.log("Start it first:");
-    console.log("  python3 scripts/mock_gateway.py --port 8899"
-      + " --tls-cert /tmp/mockgw.crt --tls-key /tmp/mockgw.key");
+    console.log("  python3 scripts/mock_gateway.py --port 8898");
+    console.log("(Plain HTTP: a self-signed certificate is not accepted for");
+    console.log(" requests an extension makes.)");
     process.exit(2);
   }
 
