@@ -20,15 +20,19 @@
 
   function publish(ids) {
     if (!ids || !ids.aid || !ids.cid) return;
-    if (window.__lumeoBilibiliIds) return;
+    const previous = window.__lumeoBilibiliIds;
+    if (previous && previous.aid === ids.aid && previous.cid === ids.cid) return;
     window.__lumeoBilibiliIds = ids;
     try {
-      const holder = document.createElement("div");
-      holder.id = "lumeo-bilibili-ids";
+      let holder = document.getElementById("lumeo-bilibili-ids");
+      if (!holder) {
+        holder = document.createElement("div");
+        holder.id = "lumeo-bilibili-ids";
+        holder.style.display = "none";
+        (document.body || document.documentElement).appendChild(holder);
+      }
       holder.setAttribute("data-aid", String(ids.aid));
       holder.setAttribute("data-cid", String(ids.cid));
-      holder.style.display = "none";
-      (document.body || document.documentElement).appendChild(holder);
     } catch {
       // The attribute holder is a convenience; the global above is enough.
     }
@@ -53,17 +57,19 @@
   }
 
   // The page sets its state while it parses, so the first attempts can find
-  // nothing. The page also replaces it when it moves to another video
-  // without a reload, so the reading is repeated for a while.
-  let attempts = 0;
-  const timer = setInterval(() => {
-    attempts += 1;
+  // nothing.
+  //
+  // The page also replaces its state when it moves to another video without
+  // a reload, and Bilibili is a single page application: the tab stays
+  // open and the video under the player changes. So the reading never
+  // stops. It costs a read every quarter of a second, and it is what keeps
+  // the ids from being the ones of the video that was open before.
+  let lastSeen = null;
+  setInterval(() => {
     const ids = read();
-    if (ids) {
-      publish(ids);
-      clearInterval(timer);
-      return;
-    }
-    if (attempts > 40) clearInterval(timer);
+    if (!ids) return;
+    if (lastSeen && lastSeen.aid === ids.aid && lastSeen.cid === ids.cid) return;
+    lastSeen = ids;
+    publish(ids);
   }, 250);
 })();
