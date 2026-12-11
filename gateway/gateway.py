@@ -1233,6 +1233,45 @@ INPUT_PRICE = float(os.environ.get("PRICE_INPUT_PER_K", "1.0"))
 CACHED_INPUT_PRICE = float(os.environ.get("PRICE_CACHED_INPUT_PER_K", "0.1"))
 OUTPUT_PRICE = float(os.environ.get("PRICE_OUTPUT_PER_K", "4.0"))
 
+# Where the running total is kept between restarts. The gateway is often
+# restarted to pick up new code, and a counter that reset every time would
+# never show the whole bill.
+USAGE_STATE_FILE = os.environ.get("USAGE_STATE_FILE", "") or os.path.join(
+    os.environ.get("CACHE_DIR", os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache")),
+    "usage.json",
+)
+
+
+def _load_usage() -> None:
+    """Pick up the total that the last run left behind."""
+    try:
+        with open(USAGE_STATE_FILE, encoding="utf-8") as handle:
+            saved = json.load(handle)
+    except (OSError, ValueError):
+        return
+    if not isinstance(saved, dict):
+        return
+    with _USAGE_LOCK:
+        for key in _usage:
+            try:
+                _usage[key] = int(saved.get(key, 0))
+            except (TypeError, ValueError):
+                _usage[key] = 0
+
+
+def _save_usage() -> None:
+    """Write the running total out, so a restart does not lose it."""
+    with _USAGE_LOCK:
+        snapshot = dict(_usage)
+    try:
+        os.makedirs(os.path.dirname(USAGE_STATE_FILE) or ".", exist_ok=True)
+        tmp = USAGE_STATE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as handle:
+            json.dump(snapshot, handle)
+        os.replace(tmp, USAGE_STATE_FILE)
+    except OSError as exc:
+        LOG.warning("could not save the usage total to %s: %s", USAGE_STATE_FILE, exc)
+
 
 def _record_usage(payload: Any) -> None:
     """Count what the provider just charged for.
@@ -1258,6 +1297,7 @@ def _record_usage(payload: Any) -> None:
         _usage["completion"] += int(usage.get("completion_tokens") or 0)
         _usage["reasoning"] += int(completion_details.get("reasoning_tokens") or 0)
         _usage["cached"] += int(prompt_details.get("cached_tokens") or 0)
+    _save_usage()
 
 
 def _usage_summary() -> dict[str, Any]:
@@ -1931,6 +1971,9 @@ app.add_api_route("/voices", voices, methods=["GET"], include_in_schema=False)
 async def on_startup() -> None:
     LOG.info("gateway starting: whisper=%s/%s indextts=%s translate=%s",
              WHISPER_MODEL, WHISPER_DEVICE, INDEXTTS_ENABLED, TRANSLATE_BASE_URL)
+    _load_usage()
+    LOG.info("usage carried over: %s requests, %s billed tokens",
+             _usage["requests"], _usage["prompt"] + _usage["completion"])
     if VOICES_DIR.exists():
         LOG.info("voices available: %s", list_voices())
     else:

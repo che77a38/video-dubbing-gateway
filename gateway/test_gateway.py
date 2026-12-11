@@ -1345,3 +1345,107 @@ def test_the_usage_cost_follows_the_published_rates(client, monkeypatch):
     expected = (200 * 1.0 + 800 * 0.1 + 100 * 4.0) / 1000
     assert usage["cost_estimate"] == round(expected, 4)
     assert usage["cost_per_request"] == round(expected, 5)
+
+
+def test_the_usage_counter_is_exact_over_many_requests(client, monkeypatch):
+    """The counters have to stay exact as the numbers vary from call to call.
+
+    A cached input and a reasoning count both move between requests, and a
+    counter that drifts would report a cost that was never charged.
+    """
+    import httpx
+
+    state = {"n": 0}
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            state["n"] += 1
+            n = state["n"]
+            return {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {
+                    "prompt_tokens": 269 + (n % 40),
+                    "completion_tokens": 20 + (n % 10),
+                    "total_tokens": 300,
+                    "prompt_tokens_details": {"cached_tokens": 128 if n % 3 else 256},
+                    "completion_tokens_details": {"reasoning_tokens": n % 50},
+                },
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+
+    count = 50
+    for _ in range(count):
+        client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+
+    usage = client.get("/health").json()["usage"]
+
+    prompt = sum(269 + (n % 40) for n in range(1, count + 1))
+    cached = sum(128 if n % 3 else 256 for n in range(1, count + 1))
+    completion = sum(20 + (n % 10) for n in range(1, count + 1))
+    reasoning = sum(n % 50 for n in range(1, count + 1))
+    expected_cost = ((prompt - cached) * 1.0 + cached * 0.1 + completion * 4.0) / 1000
+
+    assert usage["requests"] == count
+    assert usage["prompt_tokens"] == prompt
+    assert usage["cached_tokens"] == cached
+    assert usage["completion_tokens"] == completion
+    assert usage["reasoning_tokens"] == reasoning
+    assert usage["cost_estimate"] == round(expected_cost, 4)
+
+
+def test_the_usage_total_survives_a_restart(client, monkeypatch, tmp_path):
+    """The gateway is often restarted to pick up new code.
+
+    A counter that reset every time would never show the whole bill, which
+    is the one thing it is there for.
+    """
+    import httpx
+
+    state_file = tmp_path / "usage.json"
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {
+                    "prompt_tokens": 269,
+                    "completion_tokens": 23,
+                    "total_tokens": 292,
+                    "prompt_tokens_details": {"cached_tokens": 128},
+                    "completion_tokens_details": {"reasoning_tokens": 21},
+                },
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "USAGE_STATE_FILE", str(state_file))
+    monkeypatch.setattr(gateway, "_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+
+    client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
+    first = client.get("/health").json()["usage"]
+    assert first["requests"] == 1
+    assert state_file.exists()
+
+    # A restart: the counters are empty again, then the saved total is read.
+    monkeypatch.setattr(gateway, "_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+    gateway._load_usage()
+
+    after = client.get("/health").json()["usage"]
+    assert after["requests"] == 1
+    assert after["prompt_tokens"] == 269
+    assert after["cost_estimate"] == first["cost_estimate"]

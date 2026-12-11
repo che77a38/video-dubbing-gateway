@@ -581,6 +581,14 @@ curl -s http://localhost:8000/health | python3 -m json.tool | grep -A 10 '"usage
 
 **一次翻译大概 0.21~0.25。** 这个套餐的额度只够 40~75 句。
 
+**累计值跨重启保留。** 网关常为了拉新代码而重启，如果每次都清零，就永远看不到整张
+账。总数写在 `CACHE_DIR/usage.json`（可用 `USAGE_STATE_FILE` 改路径），启动时读
+回来：
+
+```
+usage carried over: 12 requests, 3600 billed tokens
+```
+
 这是进程启动以来的累计值，重启网关会清零。
 | 插件 Test 报 `Gateway error 401` | token 填错或两端不一致 | 核对 `.env` 的 `GATEWAY_TOKEN` 与插件里的 Token |
 | 插件 Test 报 `Gateway error 403` | 你的 IP 不在 `ALLOWED_IPS` 里 | 见 0.5；或先把 `ALLOWED_IPS` 清空确认是它 |
