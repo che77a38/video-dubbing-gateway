@@ -489,6 +489,32 @@ MiniMax-M2.7, MiniMax-M2.7-highspeed, MiniMax-M2.5, MiniMax-M2.5-highspeed
 已下线（清单里还有，但调用会 404）：`MiniMax-M2`、`MiniMax-M2.1`、
 `MiniMax-M2.1-highspeed`、`MiniMax-M1`、`MiniMax-Text-01`。
 
+**⚠️ M2.5 和 M2.7 也不该用了 —— 它们已经停止服务，只是还在应答。**
+
+MiniMax 的官方公告（`platform.minimax.cn/docs/faq/models`）写得很清楚：
+
+> MiniMax M2.5、M2.7 系列模型下线通知
+> - 停止向新用户开放调用：**2026年10月19日**
+> - 正式下线：**2026年11月18日**
+> - 按量付费 API 用户：存量用户可继续调用至正式下线日，之后相关 API 调用不再可用
+> - M Plan 和 Token Plan 用户：请求统一路由至 **M3.1 Flash**，原模型名称保留作为兼容入口
+
+**但在这个账户上，那个「路由至 M3.1 Flash」并没有发生。** 同一句话、同样的参数：
+
+| 请求的 model | 返回的 model | 思维链放在哪 | content 干净吗 |
+|---|---|---|---|
+| `MiniMax-M2.7` | `MiniMax-M2.7` | **塞在 `content` 里** | ❌ |
+| `MiniMax-M2.5` | `MiniMax-M2.5` | **塞在 `content` 里** | ❌ |
+| `MiniMax-M3.1-Flash` | `MiniMax-M3.1-Flash` | 独立的 `reasoning_content` 字段 | ✅ |
+| `MiniMax-M4` | `MiniMax-M4` | 独立的 `reasoning_content` 字段 | ✅ |
+
+**思维链放在哪个字段，是不同模型实现的差别** —— M3.1-Flash 和 M4 把它放进
+`reasoning_content`，`content` 只有翻译；M2.5 和 M2.7 把它塞进 `content`，所以
+网关的清洗必须处理它们。
+
+**所以 M2.5 / M2.7 是「已经停止服务但还在应答」的模型：答案不一样、行为也不一样，
+而且思维链更容易泄漏。** 用它们省下的那点钱不值得。
+
 ### 2.6 选翻译模型：实测能用的和会坏掉的
 
 2026-12-11 在国内站实测了全部活着的模型。每个模型用 **10 句**不同的台词各测一次，
@@ -518,7 +544,21 @@ MiniMax-M2.7, MiniMax-M2.7-highspeed, MiniMax-M2.5, MiniMax-M2.5-highspeed
 **网关会剥掉这个块**（`_strip_thinking()`），所以选带思维链的模型也不会出事。实测
 M2.7 连打 10 句，网关返回的 content **10/10 干净、全部单行、0 泄漏**。
 
-**所以默认用 `MiniMax-M2.7`** —— 它每句最便宜，思维链由网关兜底。
+**但默认还是用 `MiniMax-M3.1-Flash`。** 两个原因：
+
+1. **M2.7 和 M2.5 已经停止服务**（见上一节），只是在兼容入口上继续应答。用一个
+   已经退役的模型，省下的那 7% 不值得。
+2. **M3.1-Flash 的缓存命中最好**（204 vs 148），折算后成本几乎持平。
+
+十个句子的对比：
+
+```
+MiniMax-M3.1-Flash   total avg=306  reasoning avg=36  cached avg=204  think=0/10
+MiniMax-M4           total avg=324  reasoning avg=62  cached avg=124  think=0/10
+```
+
+**M4 也干净**，但它推理多烧 62 个 token、缓存命中只有一半 —— 需要更稳定的输出
+时才考虑它。
 
 **注意这些数字会随句子变，单次抽样很容易得出相反的结论。** `MiniMax-M2.7` 有一次
 测出 reasoning 是 0 且没有思维链，另有几次分别到 38；带思维链的比例在多轮测量里
@@ -527,10 +567,6 @@ M2.7 连打 10 句，网关返回的 content **10/10 干净、全部单行、0 �
 **而且「第一次调用」本身就会偏低。** 同一个模型、同样的系统提示，第一句经常是
 reasoning 最少的那个：M2.7 测出来的 0 / 21 / 22 / 21 / 24 里，第一个 0 正好是
 第一句。**只测一句的话，测到的很可能就是那个偏低的值。**
-
-实测下来这两个模型的成本基本持平（M2.7 约 297 total/句，M3.1-Flash 约 312），
-所以选哪个都不影响账。真正影响账的是网关会不会剥 `<think>` —— 剥了它就只是内部
-消耗，不剥就既花钱又会被念出来。
 
 已下线的（会返回 404 / 2069）：`MiniMax-M2`、`MiniMax-M2.1`、
 `MiniMax-M2.1-highspeed`、`MiniMax-M1`、`MiniMax-Text-01`。
