@@ -124,6 +124,15 @@ async function main() {
       failed = 1;
     }
 
+    // The Realtime tier takes its audio the same way, through the same
+    // call, so this covers it too. It talks to a different service and
+    // needs a key, so the tier as a whole cannot be run here - but the
+    // part that belongs to the page, which is finding the element and
+    // taking the audio out of it, is the same part.
+    console.log();
+    console.log("The Realtime tier takes its audio through the same call,");
+    console.log("so this covers the part of it that belongs to the page.");
+
     // The extension's own view: which element does the adapter pick, and
     // can that one be captured?
     let worker = context.serviceWorkers()[0];
