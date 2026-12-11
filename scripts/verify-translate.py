@@ -166,9 +166,12 @@ def main() -> int:
     if apply_override and OVERRIDE:
         probe_body["model"] = OVERRIDE
     status, text = post(probe_body)
-    took_effect = status == 429
-    print(f"nonsense model name : {status} {'(429 = the override rewrote it)' if took_effect else ''}")
-    if status not in (429, 400):
+    # A 200 means the provider answered, which it only does for a model it
+    # knows; a 429 means it answered but the quota is spent. Both prove the
+    # rewrite happened. A 400 means the provider saw the nonsense name.
+    took_effect = status in (200, 429)
+    print(f"nonsense model name : {status} {'(the override rewrote it)' if took_effect else ''}")
+    if status not in (429, 400, 200):
         print(f"  body: {text[:200]}")
     if apply_override and OVERRIDE:
         print(f"override took effect: {took_effect}  (rewrote to {OVERRIDE!r})")

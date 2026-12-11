@@ -410,8 +410,58 @@ model 名 → 再查额度」，所以：
 | 404 (2069) | 这个 model 已下线 |
 | 429 (2056) | 模型活着，但额度用完了 |
 
-发一个不存在的 model 名（脚本里就是这么做的）：**收到 429 说明 override
+发一个不存在的 model 名（脚本里就是这么做的）：**收到 429 或 200 说明 override
 把 body 里的 model 改写成了有效 id；收到 400 说明没改写**。
+
+### 2.6 选翻译模型：实测能用的和会坏掉的
+
+2026-12-11 在国内站实测了全部活着的模型，用同一组 prompt（system + 前文 +
+最后一行），看 `choices[0].message.content` 原文：
+
+| 模型 | reasoning | cached | total | 输出 |
+|---|---|---|---|---|
+| **MiniMax-M3.1-Flash** | 49 | 128–262 | 350 | ✅ 干净 |
+| **MiniMax-M4** | 47 | 184 | 341 | ✅ 干净 |
+| MiniMax-M2.5 | 23 | 256 | 325 | ❌ 带 `<think>` |
+| MiniMax-M2.7 | 41 | 256 | 343 | ❌ 带 `<think>` |
+| MiniMax-M2.5-highspeed | 30 | 256 | 331 | ❌ 带 `<think>` |
+| MiniMax-M3 | 56 | 128 | 353 | ❌ 带 `<think>` |
+
+**⚠️ 带 `<think>` 的模型不能用。** 它们的 content 是这样的：
+
+```
+<think>We need translate only last line, preserve context? Chinese. ...</think>
+
+我们参观了寺庙，并在那里见到了老师。
+```
+
+那个思维链**会被原样送去 TTS 念出来**。翻译质量没问题，问题是多出来的这一段。
+
+**所以默认用 `MiniMax-M3.1-Flash`。** 别被「M2 系列没有 reasoning 所以更便宜」
+的说法带偏 —— 实测 M2.5 的 reasoning 是 23，M3.1-Flash 是 49，差的只是 7% 的总
+token，换来的是一整段会被人念出来的思维链。
+
+已下线的（会返回 404 / 2069）：`MiniMax-M2`、`MiniMax-M2.1`、
+`MiniMax-M2.1-highspeed`、`MiniMax-M1`、`MiniMax-Text-01`。
+
+### 2.7 prompt 缓存：它覆盖整个 prompt
+
+实测同一个请求发两次（第一次填缓存），改 system prompt 的长度：
+
+| system prompt | prompt | cached |
+|---|---|---|
+| 没有 | 205 | 192 |
+| 短（20 词） | 211 | 128 |
+| 真实配音 prompt（60 词） | 263 | 262 |
+| 超长（400 词） | 6605 | 6604 |
+
+**缓存覆盖的是整个 prompt，包括自己的 system prompt** —— 不是只有 provider 的内部
+前缀。长 prompt 几乎全命中，短 prompt 受最小长度限制（约 128）只命中一部分。
+
+这正是把会变的上下文挪出 system prompt 的价值：system prompt 逐字节固定，那部分
+就能稳定命中缓存而不是每次重新计费。
+
+命中率会**偶发掉到 0**（缓存驱逐或 TTL），所以别指望稳定的 100%。
 
 Windows 上还有一个更轻量的诊断，只测「能不能连上」不改任何配置：
 
