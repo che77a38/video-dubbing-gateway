@@ -548,3 +548,71 @@ describe("ui/caption-fallback-choice.js — no subtitle track", () => {
     expect(buttons.some(b => b.includes("标准配音"))).toBe(true);
   });
 });
+
+describe("services/captions.js — the ids from the isolated world", () => {
+  // A content script runs in the extension's own isolated world, and a
+  // page's globals are not visible there. The ids of the video therefore
+  // arrive by another route, and these are the routes that have to work.
+  let win;
+  let api;
+
+  beforeEach(async () => {
+    ({ window: win } = await createSandboxWindow({
+      url: "https://www.bilibili.com/video/BV1BJgC6yE3s/",
+    }));
+    win.LUMEO_BILIBILI_PROBE_PAUSE_MS = 0;
+    loadService("lib/platform-adapters.js", win);
+    loadService("services/captions.js", win);
+    api = win.LumeoCaptions;
+  });
+
+  it("reads the ids the page-world helper published", () => {
+    // The helper puts them on an element, because that is what the
+    // content script can reach.
+    const holder = win.document.createElement("div");
+    holder.id = "lumeo-bilibili-ids";
+    holder.setAttribute("data-aid", "116963015661353");
+    holder.setAttribute("data-cid", "40193034846");
+    win.document.body.appendChild(holder);
+
+    const ids = api.readBilibiliIds();
+    expect(ids.aid).toBe("116963015661353");
+    expect(ids.cid).toBe("40193034846");
+  });
+
+  it("reads the ids out of the page's own script tag", () => {
+    // The page keeps its state in a script tag. The tag is part of the
+    // document, so it is visible from the content script even though the
+    // global the page sets is not.
+    const script = win.document.createElement("script");
+    script.textContent =
+      'window.__INITIAL_STATE__={"spmidPrefix":"333","aid":116963015661353,'
+      + '"bvid":"BV1BJgC6yE3s","cid":40193034846,"p":1};';
+    win.document.body.appendChild(script);
+
+    const ids = api.readBilibiliIds();
+    expect(ids.aid).toBe("116963015661353");
+    expect(ids.cid).toBe("40193034846");
+  });
+
+  it("takes the aid and the cid of the same video, not of another one", () => {
+    // The tag also holds the videos the page recommends. Their numbers are
+    // not wanted, so the pair is read from the one object that names the
+    // video that is open.
+    const script = win.document.createElement("script");
+    script.textContent =
+      'window.__INITIAL_STATE__={"aid":116963015661353,"bvid":"BV1BJgC6yE3s",'
+      + '"cid":40193034846,"recommend":[{"aid":555,"cid":666}]};';
+    win.document.body.appendChild(script);
+
+    const ids = api.readBilibiliIds();
+    expect(ids.aid).toBe("116963015661353");
+    expect(ids.cid).toBe("40193034846");
+  });
+
+  it("reports that it has no ids rather than guessing when the page says nothing", () => {
+    const ids = api.readBilibiliIds();
+    expect(ids.aid).toBeNull();
+    expect(ids.cid).toBeNull();
+  });
+});

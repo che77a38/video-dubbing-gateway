@@ -1152,6 +1152,18 @@
       for (const script of Array.from(document.scripts)) {
         const content = script.textContent || "";
         if (!content.includes("__INITIAL_STATE__")) continue;
+        // The aid and the cid of the video that is open sit next to each
+        // other in the same object: "aid":123,"bvid":"BV...","cid":456.
+        // The tag also holds other videos - the ones the page recommends,
+        // the ones in the comments - and their numbers are not wanted, so
+        // the two are read as a pair rather than on their own.
+        const pair = content.match(/"aid"\s*:\s*(\d+)\s*,\s*"bvid"\s*:\s*"[^"]*"\s*,\s*"cid"\s*:\s*(\d+)/);
+        if (pair) {
+          result.aid = pair[1];
+          result.cid = pair[2];
+          break;
+        }
+        // A tag without that shape is not the state this reads from.
         if (!result.aid) {
           const aid = content.match(/"aid"\s*:\s*(\d+)/);
           if (aid) result.aid = aid[1];
