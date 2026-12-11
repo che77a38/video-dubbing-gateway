@@ -465,6 +465,9 @@ model 名 → 再查额度」，所以：
 
 **⚠️ 不要靠 `/models` 列出来的清单选模型 —— 那个清单里有过期的 id。**
 
+这个问题已经报给 MiniMax 了：
+<https://github.com/MiniMax-AI/MiniMax-MCP/issues/111>
+
 2026-12-11 实测：`GET /v1/models` 返回 10 个 id，其中包含 `MiniMax-M2` 和
 `MiniMax-M2.1`，但这两个 id **每次调用都返回 404**（2069 "no longer
 available"）。也就是说：
