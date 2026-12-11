@@ -12,7 +12,7 @@
 //   LUMEO_GATEWAY_SAMPLE_WAV=/path/to/16k-mono-speech.wav \
 //   node node_modules/.bin/vitest run tests/standard-gateway-live.test.mjs
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { readFile } from "node:fs/promises";
 import { createSandboxWindow, loadService } from "./helpers/load-service.mjs";
 
@@ -138,6 +138,76 @@ function makeSilenceWav(seconds = 2, rate = 16000) {
 }
 
 describe("Standard pipeline against the live gateway", () => {
+  it.skipIf(!LIVE)("sends a prompt the provider can cache", async () => {
+    // The reason the previous lines moved out of the system prompt is that
+    // the provider only caches a prompt that stays the same from one chunk
+    // to the next. This drives the real pipeline and inspects the request
+    // it builds: the system message must not carry the context, and the
+    // user message must ask for the last line only.
+    const { window } = await createSandboxWindow();
+    loadService("ui/voice-picker.js", window);
+    loadService("pipelines/standard.js", window);
+    const api = window.LumeoStandardPipeline;
+
+    const seen = [];
+    const fetchFn = vi.fn(async (url, init) => {
+      const u = String(url);
+      if (u.endsWith("/audio/transcriptions")) {
+        return { ok: true, status: 200, json: async () => ({ text: "we visited the temple and met the teacher there" }) };
+      }
+      if (u.endsWith("/chat/completions")) {
+        seen.push(JSON.parse(init.body));
+        return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: "\u6211\u4eec\u53bb\u8fc7\u4e86\u5bfa\u5802\u3002" } }] }) };
+      }
+      if (u.endsWith("/audio/speech")) {
+        return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(64) };
+      }
+      throw new Error("unexpected url " + u);
+    });
+
+    const session = {
+      token: 7,
+      kymaKey: TOKEN,
+      audioCtx: null,
+      outputGain: {},
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+      contextLines: ["the weather in tokyo is beautiful today"],
+    };
+
+    await api.processChunk(session, { size: 3000 }, {
+      getActiveSession: () => session,
+      getPageToken: () => 7,
+      getSettings: () => ({
+        targetLanguage: "zh",
+        standardVoice: "zh_female_1",
+        geminiModel: "gemini-3.5-flash-lite",
+      }),
+      langNameByCode: { zh: "\u4e2d\u6587" },
+      kymaBase: BASE,
+      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
+      fetch: fetchFn,
+      FormData: vi.fn(function() { return { append: vi.fn() }; }),
+      parseKymaError: vi.fn(),
+      onSourceText: vi.fn(),
+      onTargetText: vi.fn(),
+      onChunkDone: vi.fn(),
+      onError: vi.fn(),
+    });
+
+    expect(seen.length).toBeGreaterThan(0);
+    const body = seen[0];
+    const system = body.messages.find((m) => m.role === "system")?.content || "";
+    const user = body.messages.find((m) => m.role === "user")?.content || "";
+
+    // The context must not be in the system prompt, or the cache misses.
+    expect(system).not.toContain("Previous transcript");
+    expect(system).toContain("last line");
+    // The context travels with the sentence, and only the last line is asked for.
+    expect(user).toContain("Previous transcript");
+    expect(user).toContain("Translate only the last line");
+  });
+
   it.skipIf(!LIVE)("completes STT -> translate -> TTS and schedules audible audio", async () => {
     const { window } = await createSandboxWindow();
     loadService("ui/voice-picker.js", window);
