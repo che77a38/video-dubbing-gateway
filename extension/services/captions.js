@@ -1144,14 +1144,34 @@
   // asking for the same address in quick succession is what the backend
   // answers least consistently, and a burst of them gets the client
   // refused outright.
-  const BILIBILI_TRACK_PROBES = 10;
+  const BILIBILI_TRACK_PROBES = 14;
   // The pause between attempts is what makes the next request land on a
   // different backend. It is overridable so a test does not have to wait it
   // out.
-  const BILIBILI_PROBE_PAUSE_MS = Number(
-    (typeof globalThis !== "undefined" && globalThis.LUMEO_BILIBILI_PROBE_PAUSE_MS)
-      || 400
-  );
+  const BILIBILI_PROBE_PAUSE_MS = (() => {
+    // The pause is what makes the next request land on a different backend.
+    // It is overridable so a test does not have to wait it out, and zero is
+    // a valid value, so the check cannot be a truthiness test.
+    const configured = typeof globalThis !== "undefined"
+      ? globalThis.LUMEO_BILIBILI_PROBE_PAUSE_MS
+      : undefined;
+    const value = Number(configured);
+    return Number.isFinite(value) && value >= 0 ? value : 400;
+  })();
+
+  /**
+   * How long to wait before the next attempt.
+   *
+   * The wait is jittered on purpose. The backend that answers is picked at
+   * random, and a fixed wait makes the attempts land in step, so the same
+   * backend keeps answering and the video's own track never turns up.
+   */
+  function bilibiliProbePause(attempt) {
+    const base = BILIBILI_PROBE_PAUSE_MS;
+    if (!base) return 0;
+    const spread = Math.floor(base * 0.6);
+    return base - spread + Math.floor(Math.random() * (spread * 2 + 1));
+  }
 
   /**
    * Check that a subtitle file really belongs to the video that was asked
@@ -1210,30 +1230,31 @@
       try {
         payload = await fetchBilibiliPlayerPayload(aid, cid, "include");
       } catch {
+        await sleep(bilibiliProbePause(attempt));
         continue;
       }
       if (!payload) {
-        await sleep(BILIBILI_PROBE_PAUSE_MS);
+        await sleep(bilibiliProbePause(attempt));
         continue;
       }
 
       const tracks = payload?.data?.subtitle?.subtitles || [];
       const track = pickBilibiliTrack(tracks, targetLanguage);
       if (!track) {
-        await sleep(BILIBILI_PROBE_PAUSE_MS);
+        await sleep(bilibiliProbePause(attempt));
         continue;
       }
 
       let url = track.subtitle_url || "";
       if (!url) {
-        await sleep(BILIBILI_PROBE_PAUSE_MS);
+        await sleep(bilibiliProbePause(attempt));
         continue;
       }
       if (url.startsWith("//")) url = `https:${url}`;
 
       // A track that belongs to another video is not this video's track.
       if (!bilibiliUrlMatchesVideo(url, aid, cid)) {
-        await sleep(BILIBILI_PROBE_PAUSE_MS);
+        await sleep(bilibiliProbePause(attempt));
         continue;
       }
 

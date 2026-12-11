@@ -340,7 +340,9 @@
             payload = null;
           }
           if (!payload) {
-            await new Promise((resolve) => setTimeout(resolve, 400));
+            // The wait is jittered: the backend that answers is picked at
+            // random, and a fixed wait makes the attempts land in step.
+            await new Promise((resolve) => setTimeout(resolve, 300 + Math.floor(Math.random() * 400)));
             continue;
           }
           const tracks = payload?.data?.subtitle?.subtitles || [];
@@ -350,7 +352,7 @@
             )
           );
           if (!mine.length) {
-            await new Promise((resolve) => setTimeout(resolve, 400));
+            await new Promise((resolve) => setTimeout(resolve, 300 + Math.floor(Math.random() * 400)));
             continue;
           }
           sawTrack = true;

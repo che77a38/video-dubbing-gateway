@@ -435,7 +435,71 @@ describe("services/captions.js — Bilibili subtitles", () => {
 
     expect(result).toBe(null);
     expect(calls.some(c => c.includes("/x/player/v2"))).toBe(true);
-    expect(calls.some(c => c.includes("/x/player/v2"))).toBe(true);
+  });
+
+  it("sends the page as the referrer, because the API answers differently", async () => {
+    // Asked with the video page as the referrer the API lists exactly that
+    // video's tracks. Asked with the site root it answers with a track from
+    // another video, which would hide the "no subtitles" case.
+    //
+    // The referrer has to go in as the fetch option: "Referer" is a
+    // forbidden header name, so a page cannot set it on a cross origin
+    // request and the browser drops it.
+    const seen = [];
+    win.fetch = async (url, init) => {
+      seen.push({ url: String(url), init });
+      return { ok: true, json: async () => ({ code: 0, data: { subtitle: { subtitles: [] } } }) };
+    };
+
+    await api.fetchBilibiliSubtitles("zh");
+
+    expect(seen.length).toBeGreaterThan(0);
+    for (const call of seen) {
+      expect(call.init.referrer).toBe(win.location.href);
+      // The header form does not work, so the code must not use it.
+      expect(call.init.headers?.Referer).toBeUndefined();
+    }
+  });
+
+  it("fetches the subtitle file without credentials", async () => {
+    // The subtitle file is on another host, and that host answers with a
+    // wildcard origin. A request carrying credentials is not allowed to do
+    // that, so it has to go without them. The address already carries the
+    // signed auth_key, so the file needs no session.
+    const seen = [];
+    win.fetch = async (url, init) => {
+      const text = String(url);
+      seen.push({ text, init });
+      if (text.includes("/x/player/v2")) {
+        return {
+          ok: true,
+          json: async () => ({
+            code: 0,
+            data: {
+              subtitle: {
+                subtitles: [
+                  {
+                    lan: "ai-zh",
+                    subtitle_url: "//aisubtitle.hdslb.com/bfs/ai_subtitle/prod/11696301566135340193034846hash",
+                  },
+                ],
+              },
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({ body: [{ from: 0, to: 1, content: "一行" }] }),
+      };
+    };
+
+    const source = await api.fetchBilibiliSubtitles("zh");
+    expect(source).toBeTruthy();
+
+    const fileCall = seen.find(c => c.text.includes("aisubtitle.hdslb.com"));
+    expect(fileCall).toBeTruthy();
+    expect(fileCall.init.credentials).toBe("omit");
   });
 });
 
