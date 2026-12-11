@@ -270,6 +270,20 @@ function isTrustedPageSender(sender) {
 }
 
 /**
+ * Whether a tab owns the live session.
+ *
+ * Any page on the internet may talk to the background, so a request that
+ * the background makes on a page's behalf has to be checked against the
+ * tab that is actually running the session. Otherwise a page could borrow
+ * the extension to reach the gateway.
+ */
+function ownsSession(sender) {
+  const tabId = sender?.tab?.id;
+  if (!tabId || !state.tabId || tabId !== state.tabId) return false;
+  return !!(state.running || state.connecting);
+}
+
+/**
  * Whether a URL is one the gateway may be asked for.
  *
  * Only the three calls the extension makes, on the host that is configured
@@ -896,8 +910,11 @@ function handleLegacyCaptionMessage(message, sender, sendResponse) {
         .catch((err) => sendResponse({ ok: false, error: err.message }));
       return true;
     case "gatewayFetch":
-      if (!isTrustedPageSender(sender)) {
-        sendResponse({ ok: false, error: "已拦截不可信来源。" });
+      // Only the tab that owns the live session may use the proxy. Any page
+      // on the internet may talk to the background, so without this check a
+      // page could borrow the extension to reach the gateway.
+      if (!isTrustedPageSender(sender) || !ownsSession(sender)) {
+        sendResponse({ ok: false, error: "该标签页没有正在运行的 Lumeo 会话。" });
         return false;
       }
       gatewayFetch(message)
