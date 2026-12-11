@@ -400,9 +400,12 @@
     // In buffered mode the picture waits for the first dubbed lines, so the
     // viewer sees the video start only once the dub is already under way.
     if (newSession.bufferedMode && videoEl) {
+      // The picture is held back by crawling, not by being paused. A
+      // paused video hands the recorder silence, and the dub could then
+      // never get ahead of the picture to release it.
       try {
-        videoEl.playbackRate = 1;
-        videoEl.pause();
+        videoEl.playbackRate = 0.03;
+        if (videoEl.paused) videoEl.play().catch(() => {});
       } catch {}
       // The controller owns the picture from here on: it releases it once the
       // dub is ahead, and keeps it from outrunning the dub afterwards.
@@ -427,13 +430,19 @@
       standardDefaultVoice: STANDARD_DEFAULT_VOICE,
       // The self-hosted gateway wins when configured; otherwise fall back to Kyma.
       kymaBase: gatewayBase || window.LumeoKyma?.KYMA_BASE,
+      // The gateway cannot be reached from a content script directly: it
+      // answers with no CORS headers, and the browser blocks a page from
+      // reading such a response. The requests go through the background
+      // instead, which holds the host permissions.
+      fetch: gatewayBase
+        ? (window.LumeoGatewayClient?.fetch || fetch)
+        : fetch,
       translateModel: settings?.gatewayTranslateModel || undefined,
       speechModel: settings?.gatewaySpeechModel || undefined,
       sttModel: settings?.gatewaySttModel || undefined,
       parseKymaError: window.LumeoKyma?.parseError,
       audioUtils: window.LumeoAudioUtils,
       getVideo: () => videoEl,
-      fetch,
       FormData,
       onSourceText: (text) => {
         callbacks.setCurrentTexts?.(text, callbacks.getCurrentTexts?.().target || "");

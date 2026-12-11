@@ -112,6 +112,40 @@ def client():
     return TestClient(gateway.app)
 
 
+def test_gateway_answers_a_page_from_another_site(client):
+    """The extension runs on somebody else's page, so it needs an answer.
+
+    The gateway answers with no CORS headers by default, and the browser
+    then refuses to hand the answer to the extension: the request hangs
+    instead of failing, and the dubbing never starts. The headers say that
+    the answer may be read.
+    """
+    response = client.get("/health", headers={"Origin": "https://www.bilibili.com"})
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin")
+
+
+def test_gateway_answers_the_preflight_for_a_keyed_request(client):
+    """A request with a bearer token is checked before it is sent.
+
+    The browser asks first whether the request may be made, and the
+    answer has to allow the authorization header, or the request is never
+    made at all.
+    """
+    response = client.options(
+        "/v1/voices",
+        headers={
+            "Origin": "https://www.bilibili.com",
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "authorization",
+        },
+    )
+    assert response.status_code == 200
+    assert response.headers.get("access-control-allow-origin")
+    allowed = response.headers.get("access-control-allow-headers", "")
+    assert "authorization" in allowed.lower()
+
+
 @pytest.fixture(autouse=True)
 def _clear_tts_cache():
     """Drop cached audio so every test starts from a cold cache.

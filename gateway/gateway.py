@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 LOG = logging.getLogger("lumeo.gateway")
@@ -321,6 +322,33 @@ async def access_guard(request: Request) -> None:
 TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="Lumeo self-hosted gateway", version="1.0.0")
+
+# The browser extension runs on somebody else's page, so the gateway has to
+# say that it is willing to be called from there. Without these headers the
+# browser refuses to hand the answer to the extension, and the request
+# hangs instead of failing.
+#
+# The origins are configurable because the extension may be used on any
+# site, and the gateway may also be reached from the options page.
+CORS_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get("CORS_ORIGINS", "*").split(",")
+    if origin.strip()
+]
+if CORS_ORIGINS:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=CORS_ORIGINS,
+        # The extension sends a bearer token, not a cookie, so credentials
+        # are not needed and a wildcard origin stays possible.
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        # The private network check: a page on the open internet may not
+        # reach an address on the local network without the server saying
+        # so, and this is what it says.
+        allow_private_network=True,
+    )
 
 
 # --------------------------------------------------------------------------

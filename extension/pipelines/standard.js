@@ -103,6 +103,23 @@
     return true;
   }
 
+  /**
+   * Whether the picture is being held back by the buffer.
+   *
+   * The buffer pauses the video so the dub keeps its lead. That pause is
+   * the extension's own doing, and the recording must go on through it.
+   */
+  function isHeldBackByBuffer(sessionRef) {
+    // The state is asked for rather than read, because it is made on
+    // demand: the first turn of the recording loop runs before the buffer
+    // has looked at the session, and the picture is paused by then.
+    if (!sessionRef) return false;
+    const state = getBufferState(sessionRef);
+    // Once the picture has been released the buffer only slows it down, so
+    // a pause after that is the viewer's.
+    return !state.released;
+  }
+
   function getBufferState(sessionRef) {
     if (!sessionRef.bufferState) {
       sessionRef.bufferState = {
@@ -168,7 +185,12 @@
       state.leadReady = lead >= BUFFER_LEAD_SECONDS;
       return {
         released: false,
-        rate: 0,
+        // The picture is held back by crawling, not by being paused. A
+        // paused video hands the recorder silence, and silence is not a
+        // chunk that can be recognised and translated, so the dub could
+        // never get ahead and the picture could never be released. Crawling
+        // keeps the audio real while the picture barely moves.
+        rate: 0.03,
         videoTime: hasClock ? videoTime : 0,
         dubClock: state.dubClock,
         buffered: state.buffered,
@@ -202,8 +224,11 @@
     const d = decision || computeBufferDecision(sessionRef, context);
     try {
       if (!d.released) {
-        if (!video.paused) video.pause();
-        video.playbackRate = 1;
+        // The picture is held back by crawling rather than by being
+        // paused: a paused video hands the recorder silence, and the dub
+        // could then never get ahead to release the picture.
+        video.playbackRate = 0.03;
+        if (video.paused) video.play().catch(() => {});
         return;
       }
       if (d.rate <= 0) {
@@ -367,7 +392,15 @@
 
     const cycle = () => {
       if (sessionRef !== getActiveSession() || sessionRef.stopFlag) return;
-      if (isVideoPaused()) {
+      // The recording waits while the picture is paused, so that a paused
+      // video does not fill the buffer with silence.
+      //
+      // But in buffered mode the extension pauses the picture itself, to
+      // hold it back until the dub is ahead. Waiting for it then would
+      // wait for the very thing the recording is meant to produce: the
+      // dub cannot get ahead while the recording has not started. So the
+      // wait is only for a pause the viewer made.
+      if (isVideoPaused() && !isHeldBackByBuffer(sessionRef)) {
         setTimer(cycle, retryPausedMs);
         return;
       }

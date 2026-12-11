@@ -766,7 +766,13 @@
     gatewayVoicesLoaded = true;
     try {
       const token = String(settings?.gatewayToken || "").trim();
-      const list = await window.LumeoVoicePicker?.loadGatewayVoices?.(base, undefined, token);
+      // The voice list comes from the gateway, which a content script may
+      // not read directly. The request goes through the background.
+      const list = await window.LumeoVoicePicker?.loadGatewayVoices?.(
+        base,
+        window.LumeoGatewayClient?.fetch,
+        token
+      );
       if (Array.isArray(list) && list.length) populateVoicePicker();
     } catch {}
   }

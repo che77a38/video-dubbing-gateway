@@ -269,6 +269,95 @@ function isTrustedPageSender(sender) {
   }
 }
 
+/**
+ * Whether a URL is one the gateway may be asked for.
+ *
+ * Only the three calls the extension makes, on the host that is configured
+ * as the gateway. The address comes from the background's own settings,
+ * so a page cannot point the extension at a host of its choosing.
+ */
+function isAllowedGatewayUrl(url) {
+  const base = String(state.gatewayBaseUrl || "").trim().replace(/\/+$/, "");
+  if (!base) return false;
+  try {
+    const parsed = new URL(url);
+    const allowed = new URL(base);
+    if (parsed.origin !== allowed.origin) return false;
+    // The base carries the version prefix, so the path is compared after
+    // taking it off.
+    const prefix = allowed.pathname.replace(/\/+$/, "");
+    const path = parsed.pathname.startsWith(prefix)
+      ? parsed.pathname.slice(prefix.length)
+      : parsed.pathname;
+    return ["/audio/transcriptions", "/chat/completions", "/audio/speech", "/voices"]
+      .includes(path);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Make a request to the gateway on behalf of a content script.
+ *
+ * A content script cannot reach the gateway itself: the gateway answers
+ * with no CORS headers, because it was written to be called by something
+ * that is not a web page, and a page on another site may not read a
+ * response from it. The background can, because it holds the host
+ * permissions, so the request is made here and the answer handed back.
+ *
+ * The body travels as an array of bytes rather than as text, because the
+ * voice comes back as audio.
+ */
+async function gatewayFetch(message) {
+  if (!isAllowedGatewayUrl(message.url)) {
+    throw new Error("已拦截非网关地址。");
+  }
+  const headers = {};
+  for (const [key, value] of Object.entries(message.headers || {})) {
+    // Only the header the gateway needs is passed on, so a page cannot
+    // smuggle anything else into the request.
+    if (key.toLowerCase() === "authorization") headers.Authorization = String(value);
+    if (key.toLowerCase() === "content-type") headers["Content-Type"] = String(value);
+  }
+  const init = { method: message.method || "GET", headers, redirect: "follow" };
+  if (Array.isArray(message.multipart)) {
+    // The speech recogniser takes a file, so the request is a form. The
+    // parts travel over the message channel as bytes and are put back
+    // together here.
+    const form = new FormData();
+    for (const part of message.multipart) {
+      if (typeof part.text === "string") {
+        form.append(part.name, part.text);
+      } else {
+
+        form.append(
+          part.name,
+          new Blob([new Uint8Array(part.bytes || [])], { type: part.contentType || "application/octet-stream" }),
+          part.filename || "chunk.wav"
+        );
+      }
+    }
+    init.body = form;
+    // The boundary belongs to the form, so the header is left to the
+    // browser. It was carried over from the request, and it would name a
+    // boundary that does not exist.
+    delete headers["Content-Type"];
+  } else if (message.body) {
+    init.body = new Uint8Array(message.body);
+  }
+  const response = await fetch(message.url, init);
+  const buffer = new Uint8Array(await response.arrayBuffer());
+  // The body is handed back as a plain array: a structured clone of typed
+  // arrays survives the message channel, but a plain array is easier to
+  // read on the other side and does not depend on the platform.
+  return {
+    ok: response.ok,
+    status: response.status,
+    contentType: response.headers.get("Content-Type") || "",
+    body: Array.from(buffer),
+  };
+}
+
 async function fetchText(url) {
   if (!isAllowedCaptionFetchUrl(url)) {
     throw new Error("已拦截非 YouTube 的字幕地址。");
@@ -805,6 +894,15 @@ function handleLegacyCaptionMessage(message, sender, sendResponse) {
       fetchText(message.url)
         .then((text) => sendResponse({ ok: true, text }))
         .catch((err) => sendResponse({ ok: false, error: err.message }));
+      return true;
+    case "gatewayFetch":
+      if (!isTrustedPageSender(sender)) {
+        sendResponse({ ok: false, error: "已拦截不可信来源。" });
+        return false;
+      }
+      gatewayFetch(message)
+        .then((result) => sendResponse({ ok: true, ...result }))
+        .catch((err) => sendResponse({ ok: false, error: err.message || String(err) }));
       return true;
     case "startSonioxWs":
       // The background owns the stored Soniox key. A content script must not

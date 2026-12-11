@@ -112,6 +112,7 @@
         "ui/voice-picker.js",
         "ui/caption-fallback-choice.js",
         "services/providers.js",
+        "services/gateway-client.js",
         "services/translate.js",
         "services/srt-export.js",
         "services/tts-browser.js",
