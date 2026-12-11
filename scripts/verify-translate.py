@@ -33,6 +33,9 @@ API_KEY = os.environ.get("TRANSLATE_API_KEY", "").strip()
 OVERRIDE = os.environ.get("TRANSLATE_MODEL_OVERRIDE", "").strip()
 MODEL = OVERRIDE or os.environ.get("TRANSLATE_MODEL", "MiniMax-M3.1-Flash")
 TIMEOUT = float(os.environ.get("VERIFY_TIMEOUT", "60"))
+# The gateway can check which model ids the provider really accepts, and it
+# keeps the answer, so there is no need to spend a token on every id here.
+GATEWAY_URL = os.environ.get("GATEWAY_URL", "").strip().rstrip("/")
 
 SYSTEM_PROMPT = (
     "You are a live dubbing translator. Translate the last line of the user's "
@@ -66,6 +69,25 @@ def _load_dotenv() -> None:
                 key, _, value = line.partition("=")
                 os.environ.setdefault(key.strip(), value.strip().strip("'\""))
         return
+
+
+def _get(url: str) -> dict:
+    """Ask the gateway something. A failure is not fatal."""
+    request = urllib.request.Request(
+        url,
+        headers={"Authorization": f"Bearer {API_KEY}"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            return json.loads(response.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        try:
+            return json.loads(exc.read().decode("utf-8", "replace"))
+        except Exception:  # noqa: BLE001
+            return {"ok": False, "error": f"HTTP {exc.code}"}
+    except Exception as exc:  # noqa: BLE001 - a diagnostic must not crash
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
 
 def post(body: dict) -> tuple[int, str]:
@@ -108,8 +130,6 @@ def _listed_models() -> list[str]:
         if name:
             names.append(name)
     return names
-
-
 def main() -> int:
     _load_dotenv()
     if not API_KEY:
@@ -214,8 +234,23 @@ def main() -> int:
 
     # 4. The model list is not a reliable guide. It still carries ids that
     #    answer 404, so check what it says against what actually works.
+    #    The gateway does this and keeps the answer, so ask it rather than
+    #    spending a token on every id again from here.
+    if GATEWAY_URL:
+        report = _get(f"{GATEWAY_URL}/provider-models")
+        if report.get("ok"):
+            alive = report.get("alive") or []
+            print(f"models the gateway found alive : {', '.join(alive) or '(none)'}")
+            if report.get("retired"):
+                print(f"  listed but retired (404)      : {', '.join(report['retired'])}")
+                print("  Do not pick a model from the provider's list. Send one")
+                print("  request and look at the status: 429 is alive, 404 is gone.")
+            return 0
+        print(f"the gateway could not check the models: {report.get('error', 'unknown')}")
+
     listed = _listed_models()
     if listed:
+        print(f"models listed by /models : {len(listed)}")
         retired = []
         for name in listed:
             code, _ = post(
@@ -223,7 +258,6 @@ def main() -> int:
             )
             if code == 404:
                 retired.append(name)
-        print(f"models listed by /models : {len(listed)}")
         if retired:
             print(f"  listed but retired (404): {', '.join(retired)}")
             print("  Do not pick a model from the list. Send one request and")

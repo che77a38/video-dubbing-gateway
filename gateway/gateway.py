@@ -1242,6 +1242,30 @@ OUTPUT_PRICE = float(os.environ.get("PRICE_OUTPUT_PER_K", "4.0"))
 # it can be set here and the remaining amount worked out from the total.
 PLAN_TOKEN_LIMIT = int(os.environ.get("PLAN_TOKEN_LIMIT", "0") or 0)
 
+# The provider's model list carries ids that answer 404, and it also carries
+# ids that were retired but still answer through a compatibility entry point.
+# A request cannot tell those two apart, so the retired ones are listed here.
+#
+#   platform.minimax.cn/docs/faq/models
+#   "MiniMax M2.5 and M2.7 retired: new users cut off 2026-10-19,
+#    fully retired 2026-11-18"
+#
+# The announcement says the names stay as a compatibility entry point for
+# plan users, but on this account the requests are not routed to the new
+# model: the answer comes back under the old name and the thinking still
+# lands inside the content.
+RETIRED_MODELS = {
+    "MiniMax-M2",
+    "MiniMax-M2.1",
+    "MiniMax-M2.1-highspeed",
+    "MiniMax-M2.5",
+    "MiniMax-M2.5-highspeed",
+    "MiniMax-M2.7",
+    "MiniMax-M2.7-highspeed",
+    "MiniMax-M1",
+    "MiniMax-Text-01",
+}
+
 # Where the running total is kept between restarts. The gateway is often
 # restarted to pick up new code, and a counter that reset every time would
 # never show the whole bill.
@@ -1780,7 +1804,13 @@ async def provider_models(request: Request) -> dict[str, Any]:
             if probe.status_code == 404:
                 retired.append(name)
             elif probe.status_code in (200, 429):
-                alive.append(name)
+                # A retired model can still answer through a compatibility
+                # entry point, so answering is not the same as being
+                # current. The announced retirement decides.
+                if name in RETIRED_MODELS:
+                    retired.append(name)
+                else:
+                    alive.append(name)
             else:
                 unknown[name] = probe.status_code
 
@@ -1792,8 +1822,9 @@ async def provider_models(request: Request) -> dict[str, Any]:
         "retired": retired,
         "other": unknown,
         "note": (
-            "The provider's list carries ids that no longer work. Pick from "
-            "'alive', not from 'listed'."
+            "The provider's list carries ids that no longer work, and ids "
+            "that were retired but still answer. Pick from 'alive', not "
+            "from 'listed'."
         ),
     }
     _models_probe_cache.update({"at": now, "data": result})

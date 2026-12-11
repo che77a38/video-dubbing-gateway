@@ -1606,7 +1606,7 @@ def test_the_model_list_is_checked_against_reality(client, monkeypatch):
         headers = {"content-type": "application/json"}
 
         def json(self):
-            return {"data": [{"id": "MiniMax-M2.7"}, {"id": "MiniMax-M2"}]}
+            return {"data": [{"id": "MiniMax-M3.1-Flash"}, {"id": "MiniMax-M2"}]}
 
     class ProbeResponse:
         def __init__(self, status_code):
@@ -1633,8 +1633,8 @@ def test_the_model_list_is_checked_against_reality(client, monkeypatch):
     body = client.get("/v1/provider-models").json()
 
     assert body["ok"] is True
-    assert body["listed"] == ["MiniMax-M2.7", "MiniMax-M2"]
-    assert body["alive"] == ["MiniMax-M2.7"]
+    assert body["listed"] == ["MiniMax-M3.1-Flash", "MiniMax-M2"]
+    assert body["alive"] == ["MiniMax-M3.1-Flash"]
     assert body["retired"] == ["MiniMax-M2"]
 
 
@@ -1675,3 +1675,45 @@ def test_the_model_probe_is_not_repeated(client, monkeypatch):
     client.get("/v1/provider-models")
 
     assert len(posts) == 1
+
+
+def test_a_retired_model_that_still_answers_is_not_reported_as_alive(client, monkeypatch):
+    """Answering is not the same as being current.
+
+    A retired id can keep working through a compatibility entry point, so a
+    request cannot tell the two apart. The announced retirement decides,
+    otherwise the list sends people to a model that is on its way out.
+    """
+    import httpx
+
+    class ListResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {"data": [{"id": "MiniMax-M2.7"}, {"id": "MiniMax-M3.1-Flash"}]}
+
+    class ProbeResponse:
+        status_code = 429
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {}
+
+    async def fake_get(self, url, *args, **kwargs):
+        return ListResponse()
+
+    async def fake_post(self, url, *args, **kwargs):
+        return ProbeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", fake_get)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "_models_probe_cache", {"at": None, "data": {}})
+
+    body = client.get("/v1/provider-models").json()
+
+    # M2.7 answers, but it was retired on 2026-11-18.
+    assert body["alive"] == ["MiniMax-M3.1-Flash"]
+    assert body["retired"] == ["MiniMax-M2.7"]

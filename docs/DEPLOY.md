@@ -673,6 +673,23 @@ curl -s http://localhost:8000/v1/provider-models | python3 -m json.tool
 
 **照 `alive` 选，不要照 `listed` 选。**
 
+**「还应答」不等于「还在用」。** 有些 id 已经正式下线，但通过兼容入口还能应答 ——
+**光看状态码分不出来**（返回 429 而不是 404）。所以网关里带了一份已下线的清单：
+
+```
+MiniMax-M2, MiniMax-M2.1, MiniMax-M2.1-highspeed,
+MiniMax-M2.5, MiniMax-M2.5-highspeed,
+MiniMax-M2.7, MiniMax-M2.7-highspeed,
+MiniMax-M1, MiniMax-Text-01
+```
+
+**这些即使应答也归到 `retired`**，因为公告说的是正式下线：
+`platform.minimax.cn/docs/faq/models` 写明 M2.5、M2.7 系列
+**2026-11-18 正式下线**。
+
+公告里说 Token Plan 用户走兼容入口会被路由到 M3.1 Flash —— **实测没有发生**：
+返回的 model 名字没变，思维链也仍然塞在 `content` 里。
+
 每个 id 会发一次最小请求（`max_tokens: 1`）：**429 = 活着但额度用尽，404 = 已下线**。
 被拒绝的请求不计费，所以额度用完的时候这个检查是免费的；额度正常时每个 id 花一个
 token，所以**结果缓存一小时**（`MODELS_PROBE_TTL`），不会反复花。
