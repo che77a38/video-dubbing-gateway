@@ -296,8 +296,51 @@ curl -i -X OPTIONS http://localhost:8000/v1/voices \
 CORS_ORIGINS=https://www.bilibili.com,https://www.youtube.com
 ```
 
+**收紧之后，不匹配的来源会被拒。** 实测（`CORS_ORIGINS` 只写
+`https://www.bilibili.com`）：
+
+```
+OPTIONS /v1/voices   Origin: https://www.bilibili.com
+  HTTP/1.1 200 OK
+  access-control-allow-origin: https://www.bilibili.com
+
+OPTIONS /v1/voices   Origin: http://127.0.0.1:8478
+  HTTP/1.1 400 Bad Request
+  （没有 access-control-allow-origin）
+```
+
+**⚠️ 把 `CORS_ORIGINS` 写空等于没写。** 代码读的是
+`os.environ.get("CORS_ORIGINS", "*")` —— 变量存在但值为空时，拿到的是空字符串，
+切分后是空列表，中间件不会被加载，于是**又回到默认的 `*`**。
+
+**要关掉跨域，得把这一行整个删掉，或者写一个不匹配任何来源的值。**
+
 **注意 `allow_credentials` 是关的**（`false`）。浏览器不允许 `*` 和带凭据的请求
 同时存在，而网关用的是 `Authorization` 头而不是 cookie，所以不影响。
+
+### 2.7 这个头真的有用吗
+
+**有用，而且可以用浏览器直接验证。** 光看响应头不够 —— 页��能不能读到响应是另一回事。
+
+`scripts/` 下面那个探测脚本做的是：起一个 http 服务发一页，那页用 `fetch` 去读网关
+（另一个源），然后在真实浏览器里看结果：
+
+```bash
+GATEWAY_URL=http://192.168.31.188:8000 GATEWAY_TOKEN=<token> node cors_browser.mjs
+```
+
+```
+gateway : http://192.168.31.188:8000
+page    : http://127.0.0.1:8478/  (a different origin)
+
+  result: {"ok":true,"status":200,"ms":5,"voices":29}
+```
+
+**`ok:true` 就是页面真的读到了响应**（29 个音色），5 毫秒。
+
+**没有这个头的时候是什么样**：请求确实发出去了，服务端也确实回了 200，
+**但页面那边既不 resolve 也不 reject，就那么挂着** —— 没有报错、没有超时，
+只有一条永远不settle的 promise。看起来像网络问题，其实是跨域。
 
 ---
 
