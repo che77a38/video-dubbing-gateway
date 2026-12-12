@@ -116,3 +116,26 @@ describe("services/providers.js", () => {
     expect(api.hasRequiredKeys("openai-whisper", { openaiKey: "sk-test" })).toBe(true);
   });
 });
+
+describe("the realtime tier and the self-hosted gateway", () => {
+  // The gateway serves the transcription, the translation and the voice.
+  // It has no streaming path, so it cannot serve the realtime tier. That
+  // is not a temporary state: the gateway's endpoints are fixed.
+  //
+  // It shows up in the choices: the realtime tier offers the Kyma bridge
+  // and nothing else, so a user who has set the gateway up cannot pick it
+  // for the realtime tier and then wonder why it does not work.
+  it("does not offer the self-hosted gateway for the realtime tier", async () => {
+    const { window: win } = await createSandboxWindow({ url: "https://www.bilibili.com/" });
+    loadService("services/providers.js", win);
+    const api = win.LumeoProviders;
+
+    const realtime = api.providersForSlot("realtime", "realtimeBridge").map((p) => p.id);
+    expect(realtime).toContain("kyma-realtime");
+    expect(realtime).not.toContain("self-hosted-gateway");
+
+    // The standard tier is the one the gateway serves.
+    const standard = api.providersForSlot("standard", "dubPipeline").map((p) => p.id);
+    expect(standard).toContain("self-hosted-gateway");
+  });
+});
