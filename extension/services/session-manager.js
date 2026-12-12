@@ -623,8 +623,12 @@
     } catch (err) {
       stream.getTracks().forEach((t) => t.stop());
       if (token !== pageToken) return { ok: false, error: "启动已取消。" };
-      callbacks.removeOverlay?.();
       const msg = err.cta ? `${err.message} (${err.cta})` : err.message;
+      // The reason is said out loud before the panel goes away: without
+      // it the viewer is left with a button that did nothing.
+      callbacks.setStatusText?.(msg);
+      callbacks.showToast?.(`⚠️ ${msg}`, 8000);
+      callbacks.removeOverlay?.();
       return { ok: false, error: msg };
     }
     if (token !== pageToken) {

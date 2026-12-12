@@ -1092,6 +1092,16 @@
             await loadGatewayVoicesOnce();
             populateVoicePicker();
             const startRes = await LumeoSessionManager.startSession(settings);
+            if (!startRes?.ok) {
+              // The session could not start. The reason is worth saying out
+              // loud: without it the panel simply goes away and the viewer
+              // is left wondering what happened.
+              const reason = startRes?.error || "无法开始翻译。";
+              overlayController?.setStatusText?.(reason);
+              overlayController?.setOverlayState?.("error");
+              overlayController?.showToast?.(`⚠️ ${reason}`, 8000);
+              emitState({ running: false, paused: false, status: reason, errorMessage: reason });
+            }
             sendResponse(startRes || { ok: true });
             break;
           case "CONTENT_STOP":
