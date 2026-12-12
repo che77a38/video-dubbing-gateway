@@ -442,6 +442,19 @@ npx playwright install chromium
 （脚本只发 `SESSDATA`，不发整个 cookie jar —— 带上 `bili_jct` 反而会让播放器返回空
 列表。）
 
+**这不是脚本的毛病，是播放器的行为。** 实测过四种参数组合、两种 Referer，每种连问
+四次，未登录时全部返回 0 条轨：
+
+```
+bvid + cid     no referer    code=0    tracks=[0, 0, 0, 0]
+bvid + cid     video page    code=0    tracks=[0, 0, 0, 0]
+aid  + cid     no referer    code=0    tracks=[0, 0, 0, 0]
+aid  + cid     video page    code=0    tracks=[0, 0, 0, 0]
+```
+
+**响应本身是成功的**（`code=0`），只是 `subtitle.subtitles` 是空的。**所以字幕路的检查
+必须在登录状态下跑** —— 没登录就让它跳过，别去追。
+
 **⚠️ 标准配音那个脚本需要 mock 网关，而且日志路径要自己接上。**
 `mock_gateway.py` 把请求打到 stdout，而测试读的是 `LUMEO_MOCK_LOG` 指向的文件 ——
 两者靠 shell 重定向连起来。**直接跑会报「没有发出请求」，那是假失败。**
