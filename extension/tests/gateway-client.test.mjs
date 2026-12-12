@@ -112,6 +112,25 @@ describe("services/gateway-client.js — reaching the gateway from a page", () =
     expect(model.text).toBe("whisper");
   });
 
+  it("knows which requests have to go through the background", () => {
+    // The gateway answers with no CORS headers, so a request to it has to
+    // be made by the background. The voice engine may be pointed at the
+    // same machine, so both addresses count.
+    const isGateway = api.isGatewayRequest;
+    expect(isGateway("http://127.0.0.1:8000/v1/chat/completions", {
+      gatewayBaseUrl: "http://127.0.0.1:8000/v1",
+    })).toBe(true);
+    expect(isGateway("http://127.0.0.1:8000/v1/audio/speech", {
+      customTtsBaseUrl: "http://127.0.0.1:8000/v1",
+    })).toBe(true);
+    // A request to somebody else's address does not.
+    expect(isGateway("https://api.openai.com/v1/chat/completions", {
+      gatewayBaseUrl: "http://127.0.0.1:8000/v1",
+    })).toBe(false);
+    // And with nothing configured, nothing is a gateway request.
+    expect(isGateway("http://127.0.0.1:8000/v1/chat/completions", {})).toBe(false);
+  });
+
   it("says so when the background refuses", async () => {
     win.chrome.runtime.sendMessage = (_message, callback) => {
       callback({ ok: false, error: "已拦截非网关地址。" });

@@ -291,12 +291,20 @@ function ownsSession(sender) {
  * so a page cannot point the extension at a host of its choosing.
  */
 function isAllowedGatewayUrl(url) {
-  const base = String(state.gatewayBaseUrl || "").trim().replace(/\/+$/, "");
-  if (!base) return false;
+  // The voice engine may be pointed at the gateway as well, and that
+  // address is a separate setting. Both are allowed, so a user who wants
+  // the gateway to speak only has to fill in one of them.
+  const bases = [
+    String(state.gatewayBaseUrl || "").trim().replace(/\/+$/, ""),
+    String(state.customTtsBaseUrl || "").trim().replace(/\/+$/, ""),
+  ].filter(Boolean);
+  if (!bases.length) return false;
   try {
     const parsed = new URL(url);
-    const allowed = new URL(base);
-    if (parsed.origin !== allowed.origin) return false;
+    const allowed = bases
+      .map((base) => new URL(base))
+      .find((candidate) => candidate.origin === parsed.origin);
+    if (!allowed) return false;
     // The base carries the version prefix, so the path is compared after
     // taking it off.
     const prefix = allowed.pathname.replace(/\/+$/, "");

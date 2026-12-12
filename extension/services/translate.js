@@ -132,9 +132,7 @@
       // A request to the gateway goes through the background: the gateway
       // answers with no CORS headers, and the browser will not let a page
       // on another site read such a response.
-      const isGateway = /\/v1(\/|$)/.test(String(url))
-        && options.gatewayBaseUrl
-        && String(url).startsWith(String(options.gatewayBaseUrl).replace(/\/+$/, ""));
+      const isGateway = window.LumeoGatewayClient?.isGatewayRequest?.(url, options) || false;
       const doFetch = isGateway && window.LumeoGatewayClient?.fetch
         ? window.LumeoGatewayClient.fetch
         : fetch;

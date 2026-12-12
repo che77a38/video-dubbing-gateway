@@ -154,9 +154,27 @@
     });
   }
 
+  /**
+   * Whether a request should go through the background.
+   *
+   * The gateway answers with no CORS headers, so a request to it has to be
+   * made by the background. The address it answers at is the one in the
+   * settings, and the voice engine may be pointed at the same machine, so
+   * both are accepted.
+   */
+  function isGatewayRequest(url, options = {}) {
+    const target = String(url || "");
+    if (!/\/v1(\/|$)/.test(target)) return false;
+    return [options.gatewayBaseUrl, options.customTtsBaseUrl]
+      .map((value) => String(value || "").trim().replace(/\/+$/, ""))
+      .filter(Boolean)
+      .some((base) => target.startsWith(base));
+  }
+
   window.LumeoGatewayClient = {
     __loaded: true,
     fetch: gatewayFetch,
     buildResponse,
+    isGatewayRequest,
   };
 })();
