@@ -330,10 +330,18 @@ function isAllowedGatewayUrl(url) {
  * The body travels as an array of bytes rather than as text, because the
  * voice comes back as audio.
  */
+// The requests that are in flight, so one that is given up on can be
+// stopped. Without this the background keeps waiting on a request nobody
+// is waiting for any more.
+const inFlightRequests = new Map();
+
 async function gatewayFetch(message) {
   if (!isAllowedGatewayUrl(message.url)) {
     throw new Error("已拦截非网关地址。");
   }
+  const controller = new AbortController();
+  const requestId = message.requestId;
+  if (requestId) inFlightRequests.set(requestId, controller);
   const headers = {};
   for (const [key, value] of Object.entries(message.headers || {})) {
     // Only the header the gateway needs is passed on, so a page cannot
@@ -367,7 +375,12 @@ async function gatewayFetch(message) {
   } else if (message.body) {
     init.body = new Uint8Array(message.body);
   }
-  const response = await fetch(message.url, init);
+  let response;
+  try {
+    response = await fetch(message.url, { ...init, signal: controller.signal });
+  } finally {
+    if (requestId) inFlightRequests.delete(requestId);
+  }
   const buffer = new Uint8Array(await response.arrayBuffer());
   // The body is handed back as a plain array: a structured clone of typed
   // arrays survives the message channel, but a plain array is easier to
@@ -917,6 +930,14 @@ function handleLegacyCaptionMessage(message, sender, sendResponse) {
         .then((text) => sendResponse({ ok: true, text }))
         .catch((err) => sendResponse({ ok: false, error: err.message }));
       return true;
+    case "gatewayFetchAbort": {
+      const controller = inFlightRequests.get(message.requestId);
+      if (controller) {
+        try { controller.abort(); } catch {}
+        inFlightRequests.delete(message.requestId);
+      }
+      return { ok: true };
+    }
     case "gatewayFetch":
       // Only the tab that owns the live session may use the proxy. Any page
       // on the internet may talk to the background, so without this check a

@@ -138,3 +138,46 @@ describe("services/gateway-client.js — reaching the gateway from a page", () =
     await expect(api.fetch("http://127.0.0.1:8000/v1/voices", {})).rejects.toThrow(/拦截/);
   });
 });
+
+describe("aborting a request that goes through the background", () => {
+  it("tells the background to stop when the signal goes off", async () => {
+    const { window: win } = await createSandboxWindow({ url: "https://www.bilibili.com/" });
+    loadService("services/gateway-client.js", win);
+
+    const sent = [];
+    win.chrome = {
+      runtime: {
+        sendMessage: (message, callback) => {
+          sent.push(message);
+          // The background never answers: the request hangs. The abort is
+          // what has to end it.
+          if (message.action === "gatewayFetchAbort") {
+            setTimeout(() => callback?.({ ok: true }), 0);
+          }
+          return undefined;
+        },
+      },
+    };
+
+    const controller = new win.AbortController();
+    const promise = win.LumeoGatewayClient.fetch("http://127.0.0.1:8000/v1/chat/completions", {
+      method: "POST",
+      body: "hello",
+      signal: controller.signal,
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    controller.abort();
+
+    await expect(promise).rejects.toThrow(/取消|abort|Abort/i);
+
+    // The background is told, so it does not keep waiting either.
+    const abort = sent.find((m) => m.action === "gatewayFetchAbort");
+    expect(abort).toBeTruthy();
+    expect(abort.requestId).toBeTruthy();
+    // The request carries the same id, so the background knows which one
+    // to stop.
+    const request = sent.find((m) => m.action === "gatewayFetch");
+    expect(request.requestId).toBe(abort.requestId);
+  });
+});

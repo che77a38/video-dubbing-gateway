@@ -120,24 +120,55 @@
           }
         }
         const reply = await sendToBackground({
-          url, method, headers, multipart: parts,
-        });
+          url, method, headers, multipart: parts, requestId: nextRequestId(),
+        }, init?.signal);
         return buildResponse(reply);
       } else {
         body = Array.from(new TextEncoder().encode(String(raw)));
       }
     }
 
-    return buildResponse(await sendToBackground({ url, method, headers, body }));
+    return buildResponse(await sendToBackground({
+      url, method, headers, body, requestId: nextRequestId(),
+    }, init?.signal));
+  }
+
+  let requestCounter = 0;
+  function nextRequestId() {
+    requestCounter += 1;
+    return `gw-${Date.now()}-${requestCounter}`;
   }
 
   /**
    * Ask the background to make the request.
    */
-  function sendToBackground(payload) {
+  function sendToBackground(payload, signal) {
     return new Promise((resolve, reject) => {
+      // The request is made by the background, so an abort here has to be
+      // told to it: the signal cannot cross the message channel on its own,
+      // and without it a request that hangs would hang here for ever.
+      let aborted = false;
+      const onAbort = () => {
+        aborted = true;
+        try {
+          chrome.runtime.sendMessage({
+            action: "gatewayFetchAbort",
+            requestId: payload.requestId,
+          });
+        } catch {}
+        reject(new DOMException("请求已取消。", "AbortError"));
+      };
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
       try {
         chrome.runtime.sendMessage({ action: "gatewayFetch", ...payload }, (reply) => {
+          signal?.removeEventListener?.("abort", onAbort);
+          if (aborted) return;
           if (chrome.runtime.lastError) {
             reject(new Error(chrome.runtime.lastError.message || "网关请求失败。"));
             return;

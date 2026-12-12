@@ -502,6 +502,62 @@
     const sttModel = context.sttModel || DEFAULT_GATEWAY_STT_MODEL;
     const audioUtils = context.audioUtils || window.LumeoAudioUtils;
     const fetchFn = context.fetch || fetch;
+    //
+    // One request at a time, each with a deadline, and a failed one tried
+    // again.
+    //
+    // The gateway is reached over the public address. Three recognitions
+    // at once do not all come back: one does, and the others hang until
+    // they are given up on. A request that hangs would leave the panel
+    // saying it is working while nothing is happening, so every request
+    // has a deadline and the failure is said out loud.
+    //
+    // The picture is held back until the dub is ahead anyway, so the
+    // dubbing keeps up on its own while the requests take their turn.
+    const requestTimeoutMs = Number(context.requestTimeoutMs) > 0
+      ? Number(context.requestTimeoutMs)
+      : 60_000;
+    const requestAttempts = Number(context.requestAttempts) > 0
+      ? Number(context.requestAttempts)
+      : 3;
+
+    const fetchWithDeadline = async (url, init) => {
+      // The queue hands the turn over when the request before it is done,
+      // whatever happened to it.
+      let release = () => {};
+      const turn = new Promise((resolve) => { release = resolve; });
+      const previous = sessionRef.requestChain || Promise.resolve();
+      sessionRef.requestChain = previous.then(() => turn, () => turn);
+
+      await previous;
+      try {
+        let lastError = null;
+        for (let attempt = 1; attempt <= requestAttempts; attempt += 1) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
+          const onAbort = () => controller.abort();
+          sessionRef.abortController?.signal?.addEventListener?.("abort", onAbort, { once: true });
+          try {
+            const response = await fetchFn(url, { ...init, signal: controller.signal });
+            if (response.ok || attempt >= requestAttempts) return response;
+            lastError = new Error(`HTTP ${response.status}`);
+          } catch (err) {
+            lastError = err;
+            if (err?.name === "AbortError" && sessionRef.abortController?.signal?.aborted) throw err;
+            if (attempt >= requestAttempts) throw err;
+          } finally {
+            clearTimeout(timer);
+            sessionRef.abortController?.signal?.removeEventListener?.("abort", onAbort);
+          }
+          // Wait a moment before trying again: the tunnel gives up under
+          // load, and a second attempt a little later often succeeds.
+          await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
+        }
+        throw lastError || new Error("请求失败。");
+      } finally {
+        release();
+      }
+    };
     const FormDataCtor = context.FormData || FormData;
     const parseKymaError = context.parseKymaError || ((status, body) => ({ status, user: body || "处理管线出错" }));
     const chunkMeta = blob?.__lumeoChunk || { index: 0, sourceStartMs: 0, sourceEndMs: DEFAULT_CHUNK_MS };
@@ -525,13 +581,18 @@
 
     let transcriptionResponse;
     try {
-      transcriptionResponse = await fetchFn(`${kymaBase}/audio/transcriptions`, {
+      transcriptionResponse = await fetchWithDeadline(`${kymaBase}/audio/transcriptions`, {
         method: "POST",
         headers: { Authorization: "Bearer " + kymaKey },
         body: formData,
         signal: sessionRef.abortController.signal,
       });
-    } catch {
+    } catch (err) {
+      if (!isCurrent()) return;
+      if (err?.name === "AbortError" && sessionRef.abortController?.signal?.aborted) return;
+      context.onError?.({
+        user: "语音识别服务多次重试都没有回应。用局域网地址代替公网地址会快很多。",
+      });
       return;
     }
     if (!isCurrent()) return;
@@ -567,7 +628,7 @@
 
     let translationResponse;
     try {
-      translationResponse = await fetchFn(`${kymaBase}/chat/completions`, {
+      translationResponse = await fetchWithDeadline(`${kymaBase}/chat/completions`, {
         method: "POST",
         headers: {
           Authorization: "Bearer " + kymaKey,
@@ -583,7 +644,12 @@
         }),
         signal: sessionRef.abortController.signal,
       });
-    } catch {
+    } catch (err) {
+      if (!isCurrent()) return;
+      if (err?.name === "AbortError" && sessionRef.abortController?.signal?.aborted) return;
+      context.onError?.({
+        user: "翻译服务多次重试都没有回应。用局域网地址代替公网地址会快很多。",
+      });
       return;
     }
     if (!isCurrent()) return;
@@ -629,7 +695,7 @@
 
     let speechResponse;
     try {
-      speechResponse = await fetchFn(`${kymaBase}/audio/speech`, {
+      speechResponse = await fetchWithDeadline(`${kymaBase}/audio/speech`, {
         method: "POST",
         headers: {
           Authorization: "Bearer " + kymaKey,
@@ -638,7 +704,12 @@
         body: JSON.stringify(speechBody),
         signal: sessionRef.abortController.signal,
       });
-    } catch {
+    } catch (err) {
+      if (!isCurrent()) return;
+      if (err?.name === "AbortError" && sessionRef.abortController?.signal?.aborted) return;
+      context.onError?.({
+        user: "配音服务多次重试都没有回应。用局域网地址代替公网地址会快很多。",
+      });
       return;
     }
     if (!isCurrent()) return;
@@ -687,7 +758,6 @@
       return;
     }
     if (!isCurrent()) return;
-
     enqueueOrderedDub(sessionRef, { ...chunkMeta, sourceText, targetText }, audioBuffer, context);
     context.onChunkDone?.();
   }
@@ -925,7 +995,6 @@
     const audioCtx = sessionRef.audioCtx;
     const now = audioCtx.currentTime;
     const bufferedMode = isBufferedMode(sessionRef, context);
-
     if (bufferedMode) {
       // The dub is the master clock: it speaks the moment the chunk is ready,
       // and the picture is held back to match it.
@@ -1026,7 +1095,6 @@
       return false;
     }
     sessionRef.nextPlayAt = item.endAt;
-
     // Show the translated line when its voice actually starts. Showing it at
     // translation time made the subtitle run ahead of the dub by the whole
     // TTS latency.

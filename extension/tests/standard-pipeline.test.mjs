@@ -972,4 +972,83 @@ describe("pipelines/standard.js", () => {
     api.resetDubState(session, 3);
     expect(session.bufferState).toBeNull();
   });
+
+  // The gateway is reached over the public address, and it does not take
+  // three recognitions at once: one comes back and the others hang. So the
+  // requests take their turn, and one that fails is tried again.
+  it("makes one request at a time", async () => {
+    const session = { token: 31, kymaKey: "k", audioCtx: { currentTime: 0 }, abortController: new AbortController() };
+    let inFlight = 0;
+    let peak = 0;
+    const order = [];
+    const fetch = vi.fn(async (url) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, 10));
+      order.push(String(url).split("/").pop());
+      inFlight -= 1;
+      if (String(url).includes("transcriptions")) return { ok: true, json: async () => ({ text: "hello there" }) };
+      if (String(url).includes("chat/completions")) {
+        return { ok: true, json: async () => ({ choices: [{ message: { content: "你好" } }] }) };
+      }
+      return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+    });
+
+    const context = {
+      getActiveSession: () => session,
+      getPageToken: () => 31,
+      getVideo: () => ({ currentTime: 0, playbackRate: 1 }),
+      getSettings: () => ({}),
+      fetch,
+      FormData: class { append() {} },
+      audioUtils: { webmBlobToWav: async () => new Blob() },
+      onChunkDone: () => {},
+    };
+    const blob = Object.assign(new Blob([new Uint8Array(4096)]), {
+      __lumeoChunk: { index: 0, sourceStartMs: 0, sourceEndMs: 5000 },
+    });
+
+    await Promise.all([
+      api.processChunk(session, blob, context),
+      api.processChunk(session, blob, context),
+    ]);
+
+    expect(peak).toBe(1);
+    expect(order.length).toBeGreaterThan(1);
+  });
+
+  it("tries a failed request again before giving up", async () => {
+    const session = { token: 32, kymaKey: "k", audioCtx: { currentTime: 0 }, abortController: new AbortController() };
+    let calls = 0;
+    const fetch = vi.fn(async (url) => {
+      calls += 1;
+      if (String(url).includes("transcriptions")) {
+        if (calls < 3) throw new Error("network down");
+        return { ok: true, json: async () => ({ text: "hello there" }) };
+      }
+      if (String(url).includes("chat/completions")) {
+        return { ok: true, json: async () => ({ choices: [{ message: { content: "你好" } }] }) };
+      }
+      return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+    });
+
+    const context = {
+      getActiveSession: () => session,
+      getPageToken: () => 32,
+      getVideo: () => ({ currentTime: 0, playbackRate: 1 }),
+      getSettings: () => ({}),
+      fetch,
+      requestAttempts: 3,
+      FormData: class { append() {} },
+      audioUtils: { webmBlobToWav: async () => new Blob() },
+      onChunkDone: () => {},
+    };
+    const blob = Object.assign(new Blob([new Uint8Array(4096)]), {
+      __lumeoChunk: { index: 0, sourceStartMs: 0, sourceEndMs: 5000 },
+    });
+
+    await api.processChunk(session, blob, context);
+
+    expect(calls).toBeGreaterThanOrEqual(3);
+  });
 });

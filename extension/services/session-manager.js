@@ -445,14 +445,25 @@
       getVideo: () => videoEl,
       FormData,
       onSourceText: (text) => {
+        console.log("[trace] onSourceText:", String(text).slice(0, 50));
         callbacks.setCurrentTexts?.(text, callbacks.getCurrentTexts?.().target || "");
         callbacks.onSourceText?.(text);
       },
       onTargetText: (text) => {
+        console.log("[trace] onTargetText:", String(text).slice(0, 50), "setTargetText?", typeof callbacks.setTargetText);
         callbacks.setCurrentTexts?.(callbacks.getCurrentTexts?.().source || "", text);
         callbacks.setTargetText?.(text);
         callbacks.setOverlayState?.("live");
       },
+      // A request that hangs would leave the panel saying it is working
+      // while nothing is happening, so the pipeline needs to know how long
+      // to wait and how many times to try.
+      requestTimeoutMs: Number(settings?.gatewayRequestTimeoutMs) > 0
+        ? Number(settings.gatewayRequestTimeoutMs)
+        : 45_000,
+      requestAttempts: Number(settings?.gatewayRequestAttempts) > 0
+        ? Number(settings.gatewayRequestAttempts)
+        : 3,
       onError: (parsed) => {
         callbacks.setStatusText?.(parsed.user || "流程出错");
         callbacks.showToast?.(parsed.user, { cta: parsed.cta, ctaLabel: parsed.ctaLabel }, 6000);
