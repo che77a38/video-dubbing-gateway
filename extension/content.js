@@ -157,6 +157,12 @@
     layoutKey: getOverlayLayoutKey,
     languages: LANGUAGES,
     collapsedOnStart: true,
+    // The panel's own button lives in the YouTube player's controls, so
+    // the overlay has to know the site to give another site a way in.
+    platform: (() => {
+      try { return window.LumeoPlatformAdapters?.getAdapter?.()?.name || "youtube"; }
+      catch { return "youtube"; }
+    })(),
     onButtonClick: () => {
       ensureOverlayBuilt();
       overlayController.toggleSideCollapsed();

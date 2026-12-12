@@ -12,6 +12,10 @@
     const fallbackLayoutKey = "lumeoOverlayLayout";
     const layoutKeyOption = options.layoutKey || fallbackLayoutKey;
     const languages = options.languages || [];
+    // The site the page belongs to. The panel's own button lives in the
+    // YouTube player's controls, so on any other site there has to be
+    // another way in.
+    const platform = options.platform || "youtube";
 
     function currentLayoutKey() {
       const key = typeof layoutKeyOption === "function" ? layoutKeyOption() : layoutKeyOption;
@@ -632,6 +636,41 @@
       if (voiceVolLabelEl) voiceVolLabelEl.textContent = voiceVolItem ? voiceVolItem.label.split("（")[0] : `${currentVoiceVolume}%`;
     }
 
+    /**
+     * A button that opens the panel, for the sites whose player has no
+     * place to put one.
+     *
+     * The panel's own button is part of the YouTube player's controls, so
+     * on another site there would be no way in at all. This is a small
+     * button in the corner of the screen that does the same thing.
+     */
+    function buildFloatingButton() {
+      if (platform === "youtube") return null;
+      if (root && root.querySelector(".ec-floating-launch")) {
+        return root.querySelector(".ec-floating-launch");
+      }
+      const host = doc.body || doc.documentElement;
+      if (!host) return null;
+      const button = doc.createElement("button");
+      button.type = "button";
+      button.className = "ec-floating-launch";
+      button.title = "Lumeo 翻译";
+      button.setAttribute("aria-label", "打开 Lumeo 翻译面板");
+      button.innerHTML = `
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="5" fill="#ea580c"/>
+          <path d="M7 13v-2M10 16V8M14 18V6M17 13v-2" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>`;
+      button.addEventListener("click", (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        build();
+        toggleSideCollapsed(false);
+      });
+      host.appendChild(button);
+      return button;
+    }
+
     function build() {
       if (root) return root;
       root = doc.createElement("aside");
@@ -849,6 +888,7 @@
       doc.addEventListener("keydown", handleShortcutKeydown);
       doc.addEventListener("fullscreenchange", handleFullscreenChange);
       doc.addEventListener("webkitfullscreenchange", handleFullscreenChange);
+      buildFloatingButton();
       return root;
     }
 

@@ -170,6 +170,16 @@ async function probeContentScript(worker) {
         ids: window.LumeoCaptions?.readBilibiliIds?.(),
         published: !!document.getElementById("lumeo-bilibili-ids"),
         videoCount: document.querySelectorAll("video").length,
+        // The panel's own button lives in the YouTube player's controls, so
+        // on another site there has to be another way in. Without it there
+        // is no way to reach the panel at all.
+        floatingButton: (() => {
+          const b = document.querySelector(".ec-floating-launch");
+          if (!b) return null;
+          const r = b.getBoundingClientRect();
+          return { width: Math.round(r.width), height: Math.round(r.height) };
+        })(),
+        panelCollapsed: document.querySelector(".ec-root")?.className.includes("is-side-collapsed") ?? null,
       }),
     });
     return result[0]?.result;
@@ -225,6 +235,13 @@ async function main() {
       record("the ids of the video reach the content script",
         !!probe?.ids?.aid && !!probe?.ids?.cid,
         `aid=${probe?.ids?.aid} cid=${probe?.ids?.cid} published=${probe?.published}`);
+      // The panel's own button is part of the YouTube player's controls,
+      // so on this site there has to be another way in.
+      record("there is a way to open the panel on this site",
+        !!probe?.floatingButton && probe.floatingButton.width > 0,
+        probe?.floatingButton
+          ? `floating button ${probe.floatingButton.width}x${probe.floatingButton.height}`
+          : "no floating button, and the player's own button is not here either");
       await page.close();
     }
 
