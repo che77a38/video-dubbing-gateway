@@ -33,13 +33,17 @@ Chrome 不会盯着扩展文件夹看 —— 代码改了,它还在用旧的文�
 bash scripts/sync_extension.sh
 ```
 
-脚本会告诉你改了几个文件,然后提示你:
+脚本会告诉你改了几个文件,然后你要让 Chrome 重新读一遍:
 
 ```
-1. 打开 chrome://extensions/
-2. 找到 Lumeo,点刷新图标
-3. 刷新你正在看的页面
+1. 完全退出 Chrome（Cmd+Q，不是只关窗口）
+2. 再打开 Chrome
+3. 刷新你正在看的页面（Cmd+R）
 ```
+
+> `chrome://extensions/` 上的刷新图标通常也行,但**有时候不生效** ——
+> Chrome 会留着启动时读的那份 manifest,图标换了它也不换。
+> **完全退出 Chrome 再打开,一定有效。**
 
 ### 1.2 在 Chrome 里加载
 

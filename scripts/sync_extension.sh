@@ -140,8 +140,12 @@ say "Done: ${updated} updated, ${added} added, ${unchanged} already the same"
 
 if [ "$DRY_RUN" -eq 0 ]; then
   echo
-  echo "Now reload the extension in Chrome:"
-  echo "  1. open chrome://extensions/"
-  echo "  2. find Lumeo and press the refresh icon"
-  echo "  3. refresh the page you were on"
+  echo "Now make Chrome read the new files:"
+  echo "  1. quit Chrome entirely (Cmd+Q, not just close the window)"
+  echo "  2. open Chrome again"
+  echo "  3. refresh the page you were on (Cmd+R)"
+  echo
+  echo "The refresh icon on chrome://extensions/ does this too, but it does"
+  echo "not always: Chrome keeps the manifest it read at startup, and the"
+  echo "icon leaves the old one in place. Quitting the browser always works."
 fi
