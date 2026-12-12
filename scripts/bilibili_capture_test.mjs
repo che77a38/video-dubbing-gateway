@@ -130,8 +130,11 @@ async function main() {
     // part that belongs to the page, which is finding the element and
     // taking the audio out of it, is the same part.
     console.log();
-    console.log("The Realtime tier takes its audio through the same call,");
-    console.log("so this covers the part of it that belongs to the page.");
+    console.log("The Realtime tier takes its audio through the same call, so this");
+    console.log("covers the part of it that belongs to the page: finding the");
+    console.log("element and taking the audio out of it. The rest of that tier");
+    console.log("talks to a different service and needs a key of its own, so it");
+    console.log("cannot be run here.");
 
     // The extension's own view: which element does the adapter pick, and
     // can that one be captured?
