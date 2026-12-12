@@ -24,6 +24,23 @@ cd video-dubbing-gateway
 
 已经有了就跳过。
 
+### 1.1b 更新代码之后
+
+Chrome 不会盯着扩展文件夹看 —— 代码改了,它还在用旧的文件。
+所以更新之后要先把文件拷过去,再在 Chrome 里刷新:
+
+```bash
+bash scripts/sync_extension.sh
+```
+
+脚本会告诉你改了几个文件,然后提示你:
+
+```
+1. 打开 chrome://extensions/
+2. 找到 Lumeo,点刷新图标
+3. 刷新你正在看的页面
+```
+
 ### 1.2 在 Chrome 里加载
 
 1. 地址栏输入 `chrome://extensions/`
