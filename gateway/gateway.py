@@ -592,7 +592,7 @@ def _strip_emojis(text: str) -> str:
     return text
 
 
-def _join_words(words: list) -> str:
+def _join_words(words: list, reference: str = "") -> str:
     """Put a sentence back together from the words the model returned.
 
     The recogniser returns one entry per character for a language that is
@@ -606,11 +606,33 @@ def _join_words(words: list) -> str:
     between its words would be wrong. A sentence whose words carry spaces
     is written with them, and a space belongs between two words unless
     one of them already has it or the first ends in punctuation.
+
+    The words do not always carry the spaces themselves. The model can
+    return the words of a sentence written with spaces without any of
+    them holding one, and the sentence only shows up as spaced in the
+    text the model returns alongside them. So the text of the whole
+    recording is passed in as well, and it decides whether this
+    sentence is one that is written with spaces.
     """
     text = [str(w) for w in words]
     if not text:
         return ""
     spaced = any(w.startswith(" ") or " " in w for w in text)
+    if not spaced and reference:
+        # The words carry no spaces, but the text of the recording does,
+        # so the words are of a language written with spaces and the
+        # spaces were left out of them.
+        #
+        # Only when the two texts have the same words in the same order.
+        # The reference is the whole recording and the words are one
+        # sentence of it, so a reference that does not contain these
+        # words says nothing about how these words are written, and
+        # guessing from it would put spaces into a language that has
+        # none.
+        flat = "".join(text)
+        reference_flat = "".join(str(reference).split())
+        if flat and flat in reference_flat:
+            spaced = " " in reference
     if not spaced:
         # A language written without spaces: nothing to put between the
         # words, because there is nothing between them.
@@ -621,14 +643,50 @@ def _join_words(words: list) -> str:
         if not out:
             out.append(word)
             continue
-        previous = out[-1]
+        previous = "".join(out)
         if word.startswith(" ") or previous.endswith((" ", "\n")):
             out.append(word)
-        elif previous[-1] in "\u3001\uff0c\u3002\uff01\uff1f\uff1b\uff1a,.!?;:\u0020":
+        elif previous.endswith("\u0001"):
+            # A full stop ended the previous sentence, so this word starts
+            # a new one and is set apart from it.
+            out.append(" " + word)
+        elif len(word) == 1 and word in "'\u2019\u2018\"-.,!?;:\u3001\uff0c\uff01\uff1f\uff1b\uff1a":
+            # The punctuation is an entry of its own. It belongs to the
+            # word before it and to the word after it both, so neither
+            # side takes a space from it.
+            #
+            # A full stop is the one that ends a sentence, and the word
+            # after it starts a new one, so that word is set apart.
+            out.append(word)
+            if word in ".!?\uff01\uff1f":
+                # The word after a full stop starts a new sentence, so it
+                # is set apart. The space is added when that word comes,
+                # not here, so that it is not added twice.
+                out.append("\u0001")
+        elif previous[-1] in ".,!?;:'\"\u2019\u2018-\u3001\uff0c\uff01\uff1f\uff1b\uff1a":
+            # The text so far ended with punctuation or with a mark that
+            # belongs to a word.
+            #
+            # Some punctuation ends a sentence and some holds it
+            # together, and the two take a different space. A full stop
+            # ends the sentence and the next word starts a new one, so a
+            # space belongs after it. A comma, a colon and the like hold
+            # the sentence together and take none.
+            #
+            # A mark that belongs to a word, such as the apostrophe in a
+            # contraction, takes no space either: the word after it is
+            # the rest of the word it started.
+            if previous[-1] in ".!?\uff01\uff1f" and word[0] not in ".!?\uff01\uff1f":
+                out.append(" " + word)
+            else:
+                out.append(word)
+        elif word[0] in "'\u2019\u2018\"-\u2013":
+            # A mark that begins a word and belongs to it: a dash inside
+            # a word. A space here would split the word in two.
             out.append(word)
         else:
             out.append(" " + word)
-    return "".join(out)
+    return "".join(out).replace("\u0001", "")
 
 
 
@@ -840,13 +898,24 @@ class FunASREngine:
             if not words or not stamps:
                 return segments
 
+            # The text the model returned alongside the words. It is the
+            # one place where the spaces of a language written with them
+            # are certain to be, so it decides how the words are joined.
+            reference_text = ""
+            try:
+                reference_text = str(
+                    rich_transcription_postprocess(payload.get("text", "")) or ""
+                )
+            except Exception:  # noqa: BLE001 - the words are enough on their own
+                reference_text = str(payload.get("text", "") or "")
+
             current: list[str] = []
             start_ms: Optional[int] = None
             end_ms: Optional[int] = None
 
             def _flush() -> None:
                 nonlocal current, start_ms, end_ms
-                text = _join_words(current).strip()
+                text = _join_words(current, reference_text).strip()
                 if text and start_ms is not None:
                     segments.append(
                         {

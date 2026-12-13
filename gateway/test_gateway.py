@@ -1868,6 +1868,43 @@ def test_sentences_are_put_back_together_with_their_spaces():
     assert gateway._join_words(["Hi", ",", "there"]) == "Hi,there"
 
 
+def test_words_that_carry_no_spaces_are_joined_by_the_text_alongside_them():
+    """The model sometimes leaves the spaces out of the words.
+
+    The words of a sentence written with spaces can come back without any
+    of them holding one, and the sentence only shows up as spaced in the
+    text the model returns alongside them. The words on their own then
+    look like a language written without spaces, and joining them without
+    a space glues the sentence into one long word.
+    """
+    english = ["Because", "the", "way", "we're", "going"]
+    reference = "Because the way we're going with artificial intelligence."
+
+    # The reference says this sentence is written with spaces, and the
+    # words are in it, so the spaces go back in.
+    assert gateway._join_words(english, reference) == "Because the way we're going"
+
+    # A reference that does not hold these words says nothing about how
+    # they are written, so nothing is guessed.
+    assert gateway._join_words(english, "a different sentence entirely") == (
+        "Becausethewaywe'regoing"
+    )
+
+    # Chinese must not grow spaces, whatever the reference looks like.
+    chinese = list("今天天气好")
+    assert gateway._join_words(chinese, "") == "今天天气好"
+    assert gateway._join_words(chinese, "a reference with spaces") == "今天天气好"
+    assert gateway._join_words(chinese, "今天天气好") == "今天天气好"
+
+    # A mark that belongs to the word before it stays attached to it.
+    assert gateway._join_words(["we", "'", "re"], "we're going") == "we're"
+
+    # A full stop ends a sentence, so the next word is set apart.
+    assert gateway._join_words(["Because", ".", "the"], "Because. the") == (
+        "Because. the"
+    )
+
+
 def test_speech_honours_a_bit_rate_that_is_asked_for():
     """The voice comes back as audio, and on a slow link the reply is paid
     for twice: once going out and once coming back. Speech does not need
