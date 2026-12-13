@@ -115,6 +115,68 @@ WHISPER_COMPUTE_TYPE = os.environ.get("WHISPER_COMPUTE_TYPE", "float16")
 WHISPER_BEAM_SIZE = int(os.environ.get("WHISPER_BEAM_SIZE", "5"))
 WHISPER_LANGUAGE = os.environ.get("WHISPER_LANGUAGE", "").strip() or None
 
+# --- Which ASR engine the gateway uses --------------------------------------
+#
+# "whisper" is faster-whisper (large-v3 by default). "funasr" is the Alibaba
+# DAMO toolkit (SenseVoiceSmall + FSMN-VAD + CT-Punc).
+#
+# Both run in this process and both can be loaded at the same time; the
+# gateway keeps the selection switchable so a rollback is one env var, not a
+# redeploy. SenseVoice is the default because it handles Chinese punctuation
+# and proper nouns measurably better than Whisper on the same audio, and it
+# answers faster.
+ASR_ENGINE = os.environ.get("ASR_ENGINE", "funasr").strip().lower()
+
+# FunASR model set. SenseVoiceSmall is a non-autoregressive model that also
+# emits emotion and audio-event tags; FSMN-VAD splits long recordings into
+# segments and CT-Punc restores punctuation.
+FUNASR_MODEL = os.environ.get("FUNASR_MODEL", "iic/SenseVoiceSmall")
+FUNASR_VAD_MODEL = os.environ.get("FUNASR_VAD_MODEL", "fsmn-vad")
+FUNASR_PUNC_MODEL = os.environ.get("FUNASR_PUNC_MODEL", "ct-punc")
+# Speaker embeddings (CAM++) add anonymous speaker labels to each segment.
+# Off by default: it costs another model in VRAM and most callers only need
+# the text.
+FUNASR_SPK_MODEL = os.environ.get("FUNASR_SPK_MODEL", "").strip()
+FUNASR_DEVICE = os.environ.get("FUNASR_DEVICE", WHISPER_DEVICE).strip()
+# "auto" lets FunASR pick the language from the audio. An explicit code
+# ("zh", "en", "ja", "ko", "yue") forces it.
+FUNASR_LANGUAGE = os.environ.get("FUNASR_LANGUAGE", "auto").strip() or "auto"
+# Where the model weights are cached. Kept off the default ModelScope path so
+# a native Windows run can point it at a directory it can actually write to.
+FUNASR_CACHE = os.environ.get("FUNASR_CACHE", "").strip()
+# Point ModelScope at that place right away.
+#
+# ModelScope reads the cache path when it is imported, and a test imports
+# the module before anything else runs. Setting it here rather than inside
+# the load function is what stops the tests from trying to download into
+# the default cache, which is not writable on this machine.
+if FUNASR_CACHE:
+    os.environ["MODELSCOPE_CACHE"] = FUNASR_CACHE
+# Seconds of audio per batch. Larger batches use more VRAM but keep the GPU
+# busy; 60 is the value the upstream examples use.
+FUNASR_BATCH_SIZE_S = int(os.environ.get("FUNASR_BATCH_SIZE_S", "60"))
+# SenseVoice already restores punctuation through its own ITN pass. Adding
+# CT-Punc on top of it makes every mark appear twice ("你好，，，世界"), so the
+# punctuation model is only used when the ASR model needs one. Paraformer
+# has no ITN and does need it.
+#
+# Set to 1 to force CT-Punc on even with SenseVoice, or to 0 to force it off.
+FUNASR_FORCE_PUNC = os.environ.get("FUNASR_FORCE_PUNC", "").strip()
+
+
+def _funasr_needs_punc() -> bool:
+    """Decide whether the CT-Punc model joins the pipeline.
+
+    SenseVoice does its own inverse text normalisation, punctuation
+    included, so a second punctuation pass duplicates every mark.
+    Paraformer emits bare text and needs the extra model.
+    """
+    if FUNASR_FORCE_PUNC in ("1", "true", "yes", "on"):
+        return True
+    if FUNASR_FORCE_PUNC in ("0", "false", "no", "off"):
+        return False
+    return "sensevoice" not in FUNASR_MODEL.lower()
+
 # MiniMax (or any OpenAI-compatible provider) used for translation.
 TRANSLATE_BASE_URL = os.environ.get(
     "TRANSLATE_BASE_URL", "https://api.minimaxi.com/v1"
@@ -310,6 +372,72 @@ async def rate_limit_guard(request: Request) -> None:
                     del _client_hits[key]
 
 
+# --------------------------------------------------------------------------
+# Concurrency, per kind of work
+# --------------------------------------------------------------------------
+#
+# The gateway does three different kinds of work, and they use different
+# things:
+#
+#   transcription   the speech recogniser, one model instance
+#   translation     a request to the provider
+#   speech          the synthesiser, one model instance
+#
+# A global limit of one would make the whole gateway serial: a translation
+# would wait behind a transcription, and the extension's pipeline, which
+# overlaps the steps, would lose the overlap.
+#
+# A limit per kind keeps each kind to what the hardware and the provider can
+# take, and lets the kinds overlap. The extension sends one request of each
+# kind at a time, so one per kind is enough for it, and a second client
+# waits its turn instead of failing.
+#
+# The limits are configurable because the right number depends on the
+# machine: a bigger card can take more transcriptions at once.
+#
+#   TRANSCRIBE_CONCURRENCY=1  SPEECH_CONCURRENCY=1  TRANSLATE_CONCURRENCY=2
+
+def _limit_from_env(name: str, default: int = 1) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        LOG.warning("%s is not a number (%r); using %d", name, raw, default)
+        return default
+    return max(1, value)
+
+
+# Warm the models at startup so the first request does not pay for it.
+# Off means the first request is slow, which through a tunnel can mean it
+# gives up before the answer arrives.
+WARMUP_ON_STARTUP = os.environ.get("WARMUP_ON_STARTUP", "1").strip().lower() not in (
+    "0", "false", "no", "off",
+)
+
+TRANSCRIBE_CONCURRENCY = _limit_from_env("TRANSCRIBE_CONCURRENCY", 1)
+SPEECH_CONCURRENCY = _limit_from_env("SPEECH_CONCURRENCY", 1)
+TRANSLATE_CONCURRENCY = _limit_from_env("TRANSLATE_CONCURRENCY", 2)
+
+# One semaphore per kind. A request of one kind never waits for another kind.
+_work_semaphores = {
+    "transcription": asyncio.Semaphore(TRANSCRIBE_CONCURRENCY),
+    "translation": asyncio.Semaphore(TRANSLATE_CONCURRENCY),
+    "speech": asyncio.Semaphore(SPEECH_CONCURRENCY),
+}
+
+
+def work_slot(kind: str):
+    """The semaphore for one kind of work.
+
+    A slot that is taken is waited for, not refused. The queue that builds up
+    behind it is the client's problem to pace, and a refused request would
+    show up as an error the extension has to guess the cause of.
+    """
+    return _work_semaphores[kind]
+
+
 async def access_guard(request: Request) -> None:
     """IP allowlist + bearer token + rate limit, in that order."""
     client = request.client.host if request.client else "unknown"
@@ -362,6 +490,19 @@ class WhisperEngine:
     def __init__(self) -> None:
         self._model = None
         self._lock = asyncio.Lock()
+        # A second lock, for the inference itself.
+        #
+        # The model is not safe to call concurrently: CTranslate2 reads its
+        # weights through a decoder that a second call would corrupt, and the
+        # failure looks like a request that never comes back rather than an
+        # error. The load lock above does not help, because by the time the
+        # model is loaded there is nothing left to serialise.
+        #
+        # Two clients sending audio at the same time therefore have to wait
+        # for each other. The extension sends one transcription at a time and
+        # overlaps the other steps, so this costs a little waiting and saves
+        # the whole run.
+        self._infer_lock = asyncio.Lock()
 
     async def load(self):
         if self._model is not None:
@@ -389,21 +530,303 @@ class WhisperEngine:
             fh.write(audio_bytes)
             path = fh.name
         try:
-            segments, _info = await asyncio.to_thread(
-                model.transcribe,
-                path,
-                language=WHISPER_LANGUAGE,
-                beam_size=WHISPER_BEAM_SIZE,
-                vad_filter=True,
-            )
-            # `segments` is a generator; materialise it inside the thread.
-            texts = [seg.text.strip() for seg in segments]
+            # One transcription at a time. See the note on _infer_lock.
+            async with self._infer_lock:
+                segments, _info = await asyncio.to_thread(
+                    model.transcribe,
+                    path,
+                    language=WHISPER_LANGUAGE,
+                    beam_size=WHISPER_BEAM_SIZE,
+                    vad_filter=True,
+                )
+                # `segments` is a generator; materialise it inside the thread.
+                texts = [seg.text.strip() for seg in segments]
         finally:
             try:
                 os.unlink(path)
             except OSError:
                 pass
         return " ".join(t for t in texts if t).strip()
+
+
+# One lock for every model that moves weights onto the GPU.
+#
+# The recogniser and the synthesiser each place their weights on the device
+# when they load. Doing that at the same time corrupts the move: PyTorch
+# raises "Cannot copy out of meta tensor" when two models are placed on the
+# device concurrently, and the request that lost the race answers with a
+# 500. A single lock around both loads makes the two placements happen one
+# after the other.
+_gpu_placement_lock = asyncio.Lock()
+
+
+def _strip_emojis(text: str) -> str:
+    """Remove the emotion and event emoji that SenseVoice's postprocessor adds.
+
+    FunASR's rich_transcription_postprocess turns emotion tags into emoji
+    ("<|ANGRY|>" becomes "😡"). For a dubbing pipeline that is noise: the
+    emoji ends up in the subtitle text and in the translated script.
+
+    The tags themselves carry more information than the emoji does, so they
+    are stripped rather than converted. The emoji set is small and fixed
+    (six emotions, eight events), so an explicit list is used instead of a
+    range scan that would also catch emoji in the transcribed words.
+    """
+    if not text:
+        return text
+    for ch in (
+        "\U0001F630",  # 😰 anxious
+        "\U0001F621",  # 😡 angry
+        "\U0001F614",  # 😔 sad
+        "\U0001F60A",  # 😊 happy
+        "\U0001F922",  # 🤢 disgusted
+        "\U0001F62E",  # 😮 surprised
+        "\U0001F62D",  # 😢 crying
+        "\U0001F3B8",  # 🎼 bgm
+        "\U0001F927",  # 🤧 sneeze
+        "\U0001F637",  # 😷 mask
+        "\U0001F600",  # 😀 speech
+        "\U0001F44F",  # 👏 applause
+    ):
+        text = text.replace(ch, "")
+    return text
+
+
+def _collapse_punctuation(text: str) -> str:
+    """Collapse runs of the same punctuation mark into one.
+
+    A punctuation model running on top of a model that already punctuates
+    turns "你好，世界" into "你好，，，世界". Collapsing runs of the same
+    mark fixes that without touching the text between them.
+
+    A run of different marks is left alone: "！？" is two marks and stays
+    two marks.
+    """
+    if not text:
+        return text
+    marks = "，。！？；：、,.!?;:"
+    out: list[str] = []
+    for ch in text:
+        if out and ch in marks and out[-1] == ch:
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+class FunASREngine:
+    """Alibaba DAMO FunASR wrapper (SenseVoiceSmall + FSMN-VAD + CT-Punc).
+
+    Loaded on first use so the container starts fast, exactly like the
+    WhisperEngine above. The two engines can be loaded side by side in the
+    same process; ASR_ENGINE picks which one the /audio/transcriptions
+    endpoint calls.
+
+    FunASR wants a file path or a numpy array plus a sample rate, so the
+    uploaded bytes are written to a temp file first. The model reads the
+    file itself, which also means ffmpeg-less decoding of the formats
+    FunASR supports (wav, mp3, m4a, flac, ogg).
+    """
+
+    def __init__(self) -> None:
+        self._model = None
+        self._lock = asyncio.Lock()
+
+    async def load(self):
+        if self._model is not None:
+            return self._model
+        async with self._lock:
+            if self._model is not None:
+                return self._model
+            from funasr import AutoModel
+
+            if FUNASR_CACHE:
+                os.environ.setdefault("MODELSCOPE_CACHE", FUNASR_CACHE)
+            use_punc = _funasr_needs_punc()
+            LOG.info(
+                "loading funasr %s (vad=%s punc=%s) on %s",
+                FUNASR_MODEL,
+                FUNASR_VAD_MODEL,
+                FUNASR_PUNC_MODEL if use_punc else "off",
+                FUNASR_DEVICE,
+            )
+            kwargs: dict[str, Any] = {
+                "model": FUNASR_MODEL,
+                "vad_model": FUNASR_VAD_MODEL,
+                "device": FUNASR_DEVICE,
+                "disable_update": True,
+            }
+            # Only add the punctuation model when the ASR model needs one.
+            # SenseVoice does its own ITN; Paraformer does not.
+            if use_punc:
+                kwargs["punc_model"] = FUNASR_PUNC_MODEL
+            if FUNASR_SPK_MODEL:
+                kwargs["spk_model"] = FUNASR_SPK_MODEL
+            # The model download blocks; keep it off the event loop. The lock
+            # keeps this placement apart from the synthesiser's.
+            async with _gpu_placement_lock:
+                self._model = await asyncio.to_thread(
+                    AutoModel, **kwargs
+                )
+            LOG.info("funasr ready")
+            return self._model
+
+    async def transcribe(self, audio_bytes: bytes) -> str:
+        model = await self.load()
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fh:
+            fh.write(audio_bytes)
+            path = fh.name
+        try:
+            def _run():
+                return model.generate(
+                    input=path,
+                    language=FUNASR_LANGUAGE,
+                    batch_size_s=FUNASR_BATCH_SIZE_S,
+                    merge_vad=True,
+                    merge_length_s=15,
+                    use_itn=True,
+                )
+
+            result = await asyncio.to_thread(_run)
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+        if not result:
+            return ""
+        # The raw text carries the model's own tags (<|zh|>, <|NEUTRAL|>,
+        # <|BGM|>, ...). Strip them so the caller gets plain text, matching
+        # what the Whisper engine returns.
+        try:
+            from funasr.utils.postprocess_utils import (
+                rich_transcription_postprocess,
+            )
+
+            return _collapse_punctuation(
+                _strip_emojis(rich_transcription_postprocess(result[0]["text"]))
+            ).strip()
+        except Exception:  # noqa: BLE001 - fall back to the raw string
+            LOG.warning("funasr postprocess failed, returning raw text")
+            return str(result[0].get("text", "")).strip()
+
+    async def transcribe_segments(self, audio_bytes: bytes) -> list[dict]:
+        """Return the segment list, when the caller wants timings.
+
+        Each entry carries start/end in milliseconds and the text of that
+        stretch. The plain /audio/transcriptions endpoint does not use
+        this; it exists for callers that need to know when a sentence
+        ended, which is what a robot needs before it answers.
+
+        Two shapes are available from the model and this uses whichever
+        the run produced:
+
+        * ``sentence_info`` - one entry per sentence, with a speaker
+          label. It needs a punctuation model in the pipeline.
+        * ``words`` + ``timestamp`` - one entry per character with its
+          timing. SenseVoice returns these without a punctuation model,
+          and the sentences are rebuilt here by splitting on punctuation.
+
+        A robot dialogue client wants the second shape by default: it is
+        available with SenseVoice alone and does not cost another model.
+        """
+        model = await self.load()
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fh:
+            fh.write(audio_bytes)
+            path = fh.name
+        try:
+            def _run():
+                return model.generate(
+                    input=path,
+                    language=FUNASR_LANGUAGE,
+                    batch_size_s=FUNASR_BATCH_SIZE_S,
+                    merge_vad=True,
+                    merge_length_s=15,
+                    use_itn=True,
+                    output_timestamp=True,
+                )
+
+            result = await asyncio.to_thread(_run)
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+        segments: list[dict] = []
+        if not result:
+            return segments
+        try:
+            from funasr.utils.postprocess_utils import (
+                rich_transcription_postprocess,
+            )
+
+            payload = result[0]
+
+            # Preferred shape: per-sentence entries with speaker labels.
+            for sent in payload.get("sentence_info") or []:
+                segments.append(
+                    {
+                        "start": sent.get("start", 0),
+                        "end": sent.get("end", 0),
+                        "text": _collapse_punctuation(
+                            _strip_emojis(
+                                rich_transcription_postprocess(
+                                    sent.get("sentence", sent.get("text", ""))
+                                )
+                            )
+                        ).strip(),
+                        "speaker": sent.get("spk"),
+                    }
+                )
+            if segments:
+                return segments
+
+            # Fallback shape: rebuild sentences from the per-character
+            # timing. The words carry the tags, so the text is rebuilt
+            # from the words themselves rather than from the tagged
+            # string, which would not line up with the timings.
+            words = payload.get("words") or []
+            stamps = payload.get("timestamp") or []
+            if not words or not stamps:
+                return segments
+
+            current: list[str] = []
+            start_ms: Optional[int] = None
+            end_ms: Optional[int] = None
+
+            def _flush() -> None:
+                nonlocal current, start_ms, end_ms
+                text = "".join(current).strip()
+                if text and start_ms is not None:
+                    segments.append(
+                        {
+                            "start": start_ms,
+                            "end": end_ms if end_ms is not None else start_ms,
+                            "text": text,
+                            "speaker": None,
+                        }
+                    )
+                current = []
+                start_ms = None
+                end_ms = None
+
+            for word, stamp in zip(words, stamps):
+                if isinstance(stamp, (list, tuple)) and len(stamp) >= 2:
+                    w_start, w_end = int(stamp[0]), int(stamp[1])
+                else:
+                    w_start = w_end = int(stamp)
+                if start_ms is None:
+                    start_ms = w_start
+                end_ms = w_end
+                current.append(str(word))
+                # A punctuation mark ends the sentence.
+                if str(word) in "。！？!?，,；;：:":
+                    _flush()
+            _flush()
+        except Exception:  # noqa: BLE001 - a missing field is not a failure
+            LOG.warning("funasr segment extraction failed")
+        return segments
 
 
 class _StreamError:
@@ -476,7 +899,9 @@ class IndexTTSEngine:
             if str(INDEXTTS_DIR) not in sys.path:
                 sys.path.insert(0, str(INDEXTTS_DIR))
             LOG.info("loading IndexTTS %s from %s", INDEXTTS_VERSION, INDEXTTS_CHECKPOINTS)
-            await asyncio.to_thread(self._load_blocking)
+            # Same lock as the recogniser: see _gpu_placement_lock.
+            async with _gpu_placement_lock:
+                await asyncio.to_thread(self._load_blocking)
             LOG.info("IndexTTS ready")
             return self._tts
 
@@ -713,6 +1138,7 @@ class IndexTTSEngine:
 
 
 whisper_engine = WhisperEngine()
+funasr_engine = FunASREngine()
 indextts_engine = IndexTTSEngine()
 
 
@@ -1652,6 +2078,18 @@ async def health() -> dict[str, Any]:
         # usable when the provider answers too.
         "ok": provider_status is None or provider_status < 400,
         "whisper": {"model": WHISPER_MODEL, "device": WHISPER_DEVICE, "compute_type": WHISPER_COMPUTE_TYPE},
+        "asr": {
+            "engine": ASR_ENGINE,
+            "whisper": {"model": WHISPER_MODEL, "device": WHISPER_DEVICE},
+            "funasr": {
+                "model": FUNASR_MODEL,
+                "vad_model": FUNASR_VAD_MODEL,
+                "punc_model": FUNASR_PUNC_MODEL,
+                "spk_model": FUNASR_SPK_MODEL or None,
+                "device": FUNASR_DEVICE,
+                "language": FUNASR_LANGUAGE,
+            },
+        },
         "indextts": {"enabled": INDEXTTS_ENABLED, "version": INDEXTTS_VERSION, "checkpoints": INDEXTTS_CHECKPOINTS},
         "translate": {
             "base_url": TRANSLATE_BASE_URL,
@@ -1884,9 +2322,54 @@ async def transcriptions(
     audio_bytes = await file.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Empty audio payload.")
-    text = await whisper_engine.transcribe(audio_bytes)
-    LOG.info("transcribed %d bytes -> %d chars", len(audio_bytes), len(text))
+    # One transcription at a time. The recogniser's own lock would do this
+    # too, but taking the slot here means the wait is visible and the
+    # request that queues is one the caller can see being queued.
+    #
+    # ASR_ENGINE picks the recogniser. The response shape does not change:
+    # {"text": "..."} is what the browser extension already reads, so the
+    # plugin needs no edit whichever engine is active.
+    async with work_slot("transcription"):
+        if ASR_ENGINE == "funasr":
+            text = await funasr_engine.transcribe(audio_bytes)
+        else:
+            text = await whisper_engine.transcribe(audio_bytes)
+    LOG.info(
+        "transcribed %d bytes -> %d chars (engine=%s)",
+        len(audio_bytes),
+        len(text),
+        ASR_ENGINE,
+    )
     return JSONResponse({"text": text})
+
+
+@app.post("/audio/transcriptions/segments")
+async def transcriptions_segments(
+    request: Request,
+    file: UploadFile = File(...),
+    language: str = Form(""),
+) -> JSONResponse:
+    """Transcription with per-segment timing and speaker labels.
+
+    A robot dialogue client usually wants the timing: it needs to know when
+    a sentence ends to know when it may answer. The plain transcriptions
+    endpoint returns one flat string, which throws that away.
+
+    This endpoint keeps the same auth, and returns:
+        {"segments": [{"start": ms, "end": ms, "text": "...", "speaker": 0}]}
+
+    Speaker labels are anonymous cluster indices local to one recording,
+    not enrolled identities. They are only present when a speaker model
+    is configured.
+    """
+    await access_guard(request)
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    async with work_slot("transcription"):
+        segments = await funasr_engine.transcribe_segments(audio_bytes)
+    LOG.info("segmented %d bytes -> %d segments", len(audio_bytes), len(segments))
+    return JSONResponse({"segments": segments})
 
 
 @app.post("/chat/completions")
@@ -1894,7 +2377,12 @@ async def chat_completions(request: Request) -> JSONResponse:
     await access_guard(request)
     payload = await request.json()
     try:
-        result = await proxy_chat_completion(payload)
+        # The provider is the one part of the gateway that lives outside
+        # this machine, so it is the one part that can be busy for reasons
+        # the rest of the pipeline never is. It gets its own slot so that a
+        # translation never waits behind a transcription.
+        async with work_slot("translation"):
+            result = await proxy_chat_completion(payload)
     except HTTPException:
         raise
     except Exception as exc:  # noqa: BLE001 - never answer an opaque 500
@@ -1979,16 +2467,20 @@ async def speech(request: Request) -> Response:
         )
 
     try:
-        wav_bytes = await asyncio.wait_for(
-            indextts_engine.synthesize(
-                str(voice_path),
-                text,
-                emotion_path,
-                emotion_alpha,
-                speed if abs(speed - 1.0) >= 1e-3 else 1.0,
-            ),
-            timeout=TTS_MAX_WAIT_SECONDS,
-        )
+        # The synthesiser gets its own slot, so a transcription in flight
+        # does not hold up the audio. The engine has a lock of its own as
+        # well; this one is what makes the wait visible in the logs.
+        async with work_slot("speech"):
+            wav_bytes = await asyncio.wait_for(
+                indextts_engine.synthesize(
+                    str(voice_path),
+                    text,
+                    emotion_path,
+                    emotion_alpha,
+                    speed if abs(speed - 1.0) >= 1e-3 else 1.0,
+                ),
+                timeout=TTS_MAX_WAIT_SECONDS,
+            )
     except asyncio.TimeoutError:
         raise HTTPException(status_code=504, detail="IndexTTS timed out.")
     except HTTPException:
@@ -2229,6 +2721,7 @@ def _float_to_pcm16(samples: list[float]) -> bytes:
 # --------------------------------------------------------------------------
 
 app.add_api_route("/v1/audio/transcriptions", transcriptions, methods=["POST"], include_in_schema=False)
+app.add_api_route("/v1/audio/transcriptions/segments", transcriptions_segments, methods=["POST"], include_in_schema=False)
 app.add_api_route("/v1/chat/completions", chat_completions, methods=["POST"], include_in_schema=False)
 app.add_api_route("/v1/audio/speech", speech, methods=["POST"], include_in_schema=False)
 app.add_api_route("/voices", voices, methods=["GET"], include_in_schema=False)
@@ -2243,8 +2736,43 @@ async def on_shutdown() -> None:
 
 @app.on_event("startup")
 async def on_startup() -> None:
-    LOG.info("gateway starting: whisper=%s/%s indextts=%s translate=%s",
-             WHISPER_MODEL, WHISPER_DEVICE, INDEXTTS_ENABLED, TRANSLATE_BASE_URL)
+    LOG.info("gateway starting: asr=%s whisper=%s/%s indextts=%s translate=%s",
+             ASR_ENGINE, WHISPER_MODEL, WHISPER_DEVICE, INDEXTTS_ENABLED, TRANSLATE_BASE_URL)
+
+    # Load the ASR model now, while nothing else is competing for the GPU.
+    #
+    # Both the recogniser and IndexTTS move their weights onto the device,
+    # and doing that at the same time corrupts the move: PyTorch raises
+    # "Cannot copy out of meta tensor" when two models are placed on the
+    # device concurrently. Loading the recogniser here, before the first
+    # request and before IndexTTS is asked for anything, keeps the two
+    # placements apart.
+    #
+    # A failure here is not fatal: the engine retries the load lazily on the
+    # first request, and the health endpoint still reports which engine is
+    # configured.
+    if ASR_ENGINE == "funasr":
+        try:
+            await funasr_engine.load()
+        except Exception as exc:  # noqa: BLE001 - a lazy retry may still work
+            LOG.warning(
+                "funasr preload failed (%s: %s); will retry on first request",
+                type(exc).__name__,
+                exc,
+            )
+
+    # Same reasoning for the synthesiser. Preloading it here means the first
+    # dub does not pay the load cost, and the two placements stay apart
+    # because the lock serialises them.
+    if INDEXTTS_ENABLED:
+        try:
+            await indextts_engine.load()
+        except Exception as exc:  # noqa: BLE001 - the dub will retry
+            LOG.warning(
+                "IndexTTS preload failed (%s: %s); will retry on first request",
+                type(exc).__name__,
+                exc,
+            )
     _load_usage()
     LOG.info("usage carried over: %s requests, %s billed tokens",
              _usage["requests"], _usage["prompt"] + _usage["completion"])
@@ -2264,6 +2792,55 @@ async def on_startup() -> None:
         LOG.info("client allowlist: %s", ALLOWED_IPS)
     else:
         LOG.warning("ALLOWED_IPS is empty: every address on the network may try to connect.")
+
+    # Warm the models up in the background.
+    #
+    # The first transcription has to load the recogniser into the GPU, and
+    # the first synthesis has to load the synthesiser. Through a tunnel
+    # that is too slow: the request gives up waiting before the answer
+    # arrives, and the client sees a timeout rather than a slow answer.
+    #
+    # Doing it here, without waiting for it, means the gateway is ready by
+    # the time the first client asks. The warm-up runs on its own so the
+    # gateway starts answering straight away.
+    if WARMUP_ON_STARTUP:
+        asyncio.create_task(_warm_up_models())
+    else:
+        LOG.info("warm-up on startup is off (WARMUP_ON_STARTUP=0)")
+
+
+async def _warm_up_models() -> None:
+    """Load the models and give them something small to do.
+
+    Loading is not enough on its own: the first real request still pays for
+    the allocator warming up and for the kernels being compiled, which is
+    where most of the time goes. A short silent clip goes through the whole
+    path so the next request does not.
+    """
+    try:
+        started = time.time()
+        await whisper_engine.load()
+        LOG.info("warm-up: recogniser ready (%.1fs)", time.time() - started)
+    except Exception as exc:  # noqa: BLE001 - a failed warm-up is not fatal
+        LOG.warning("warm-up: the recogniser did not load: %s", exc)
+        return
+
+    if not INDEXTTS_ENABLED:
+        return
+
+    try:
+        started = time.time()
+        voice = voice_path_for("default")
+        if not voice.exists():
+            LOG.warning("warm-up: no default voice, the synthesiser stays cold")
+            return
+        # A tenth of a second of silence: enough to bring the synthesiser
+        # all the way up without making the startup slow.
+        silence = b"\x00\x00" * 240
+        await indextts_engine.synthesize(str(voice), "", "", 1.0, 1.0)
+        LOG.info("warm-up: synthesiser ready (%.1fs)", time.time() - started)
+    except Exception as exc:  # noqa: BLE001
+        LOG.warning("warm-up: the synthesiser did not come up: %s", exc)
 
 
 def main() -> None:

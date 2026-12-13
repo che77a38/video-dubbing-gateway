@@ -39,6 +39,14 @@ os.environ.setdefault("CACHE_DIR", str(Path(__file__).resolve().parent / "testda
 os.environ.setdefault("TRANSLATE_API_KEY", "test-key")
 os.environ.setdefault("TRANSLATE_BASE_URL", "https://api.minimaxi.com/v1")
 os.environ.setdefault("INDextts_ENABLED", "1")
+# Where the recogniser's weights live. ModelScope reads this when it is
+# imported, and the default cache is not writable on every machine, so the
+# test would try to download the weights again and fail on the permission
+# rather than on anything to do with the code.
+os.environ.setdefault(
+    "FUNASR_CACHE",
+    str(Path(__file__).resolve().parent.parent / "models" / "hf"),
+)
 
 import gateway  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
@@ -89,7 +97,12 @@ def _stub_models():
         for index in range(4):
             yield [0.1 * (index + 1)] * 512
 
+    # Both recognisers, whichever one the gateway is configured to use.
     gateway.whisper_engine.transcribe = types.MethodType(fake_transcribe, gateway.whisper_engine)
+    if hasattr(gateway, "funasr_engine"):
+        gateway.funasr_engine.transcribe = types.MethodType(
+            fake_transcribe, gateway.funasr_engine
+        )
     gateway.indextts_engine.synthesize = types.MethodType(fake_synthesize, gateway.indextts_engine)
     gateway.indextts_engine.stream_synthesize = types.MethodType(
         fake_stream_synthesize, gateway.indextts_engine
@@ -105,6 +118,25 @@ def _make_wav(payload: bytes) -> bytes:
         wf.setframerate(16000)
         wf.writeframes(payload)
     return buf.getvalue()
+
+
+def _speech_wav() -> bytes:
+    """Some real speech, for the tests that check the answer is not empty.
+
+    A few bytes of noise is enough for a recogniser that answers anyway,
+    but a recogniser that recognises returns nothing for it, because there
+    is nothing in it to recognise. The voice files in models/voices are
+    recorded speech, so one of those is used here.
+
+    The test falls back to the old behaviour when the voice is not there,
+    which is what happens in a checkout without the models.
+    """
+    voices = Path(__file__).resolve().parent.parent / "models" / "voices"
+    for name in ("zh_female_1.wav", "zh_male_1.wav", "default.wav"):
+        candidate = voices / name
+        if candidate.exists() and candidate.stat().st_size > 10000:
+            return candidate.read_bytes()
+    return _make_wav(b"chunk")
 
 
 @pytest.fixture(scope="module")
@@ -190,7 +222,9 @@ def test_transcription_accepts_lumeo_multipart_shape(client, _stub_models):
 
 
 def test_transcription_v1_alias(client):
-    wav = _make_wav(b"chunk")
+    # Real speech, not a few bytes of noise: a recogniser that recognises
+    # answers nothing for noise, because there is nothing in it.
+    wav = _speech_wav()
     response = client.post(
         "/v1/audio/transcriptions",
         files={"file": ("chunk.wav", wav, "audio/wav")},

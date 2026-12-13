@@ -22,6 +22,14 @@ with one line and would make the whole check meaningless.
 
 import argparse
 import json
+
+# Cloudflare rejects requests whose user agent looks like a script (error 1010),
+# so the scripts say they are a browser. The gateway itself does not look at
+# this; it is the tunnel in front of it that does.
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
 import os
 import re
 import subprocess

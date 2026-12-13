@@ -7,6 +7,13 @@
 #   4. put your MiniMax key in .env
 #
 # The extension on your Mac talks to http://<windows-lan-ip>:8000
+#
+# Two services:
+#   gateway  - ASR + TTS + translation, on the GPU
+#   asr      - a standalone recogniser for a robot, on the CPU
+#
+# The robot service runs on the CPU on purpose: it answers while the dubbing
+# pipeline is busy, and it never waits behind a synthesis job for VRAM.
 
 services:
   gateway:
@@ -35,7 +42,21 @@ services:
       - "8000:8000"
 
     environment:
-      # --- Whisper (local GPU ASR) ---
+      # --- ASR engine ---
+      # "funasr" = Alibaba DAMO SenseVoiceSmall + FSMN-VAD (default).
+      # "whisper" = faster-whisper large-v3, kept as a fallback.
+      ASR_ENGINE: ${ASR_ENGINE:-funasr}
+
+      # --- FunASR (local GPU ASR) ---
+      FUNASR_MODEL: ${FUNASR_MODEL:-iic/SenseVoiceSmall}
+      FUNASR_VAD_MODEL: ${FUNASR_VAD_MODEL:-fsmn-vad}
+      FUNASR_PUNC_MODEL: ${FUNASR_PUNC_MODEL:-ct-punc}
+      FUNASR_SPK_MODEL: ${FUNASR_SPK_MODEL:-}
+      FUNASR_DEVICE: ${FUNASR_DEVICE:-cuda:0}
+      FUNASR_LANGUAGE: ${FUNASR_LANGUAGE:-auto}
+      FUNASR_BATCH_SIZE_S: ${FUNASR_BATCH_SIZE_S:-60}
+
+      # --- Whisper (local GPU ASR, used when ASR_ENGINE=whisper) ---
       WHISPER_MODEL: ${WHISPER_MODEL:-large-v3}
       WHISPER_DEVICE: cuda
       WHISPER_COMPUTE_TYPE: ${WHISPER_COMPUTE_TYPE:-float16}
@@ -46,7 +67,7 @@ services:
       # --- Translation (cloud) ---
       TRANSLATE_BASE_URL: ${TRANSLATE_BASE_URL:-https://api.minimaxi.com/v1}
       TRANSLATE_API_KEY: ${TRANSLATE_API_KEY:?set TRANSLATE_API_KEY in .env}
-      TRANSLATE_MODEL: ${TRANSLATE_MODEL:-MiniMax-M2}
+      TRANSLATE_MODEL: ${TRANSLATE_MODEL:-MiniMax-M3.1-Flash}
       # Force a specific model id on the way to the provider.
       TRANSLATE_MODEL_OVERRIDE: ${TRANSLATE_MODEL_OVERRIDE:-}
       # Optional proxy for the provider call only, e.g. http://host.docker.internal:7890
@@ -107,3 +128,54 @@ services:
 
     # IndexTTS + faster-whisper both need shared memory for their workers.
     shm_size: "8gb"
+
+  # ---------------------------------------------------------------------------
+  # The robot-facing recogniser.
+  #
+  # It runs on the CPU so it answers while the gateway is busy synthesising,
+  # and it never waits behind the gateway for VRAM. The image is the same
+  # build; only the entrypoint and the device differ.
+  # ---------------------------------------------------------------------------
+  asr:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    image: lumeo-gateway:latest
+    container_name: lumeo-asr
+    restart: unless-stopped
+    # No GPU reservation on purpose: the CPU path is fast enough and it
+    # keeps the GPU entirely for the gateway.
+    command: ["/opt/venv/bin/python", "/app/asr_service.py"]
+
+    ports:
+      - "8010:8010"
+
+    environment:
+      ASR_HOST: 0.0.0.0
+      ASR_PORT: 8010
+      FUNASR_MODEL: ${FUNASR_MODEL:-iic/SenseVoiceSmall}
+      FUNASR_VAD_MODEL: ${FUNASR_VAD_MODEL:-fsmn-vad}
+      FUNASR_PUNC_MODEL: ${FUNASR_PUNC_MODEL:-ct-punc}
+      # CPU by default so this service never competes with the gateway.
+      FUNASR_DEVICE: ${ASR_DEVICE:-cpu}
+      FUNASR_LANGUAGE: ${FUNASR_LANGUAGE:-auto}
+      FUNASR_BATCH_SIZE_S: ${FUNASR_BATCH_SIZE_S:-60}
+      MODELSCOPE_CACHE: /models/hf
+      # The robot's own model. When set, /v1/dialogue posts the transcript
+      # there and returns the reply.
+      DIALOGUE_URL: ${DIALOGUE_URL:-}
+      DIALOGUE_TOKEN: ${DIALOGUE_TOKEN:-}
+      DIALOGUE_MODEL: ${DIALOGUE_MODEL:-}
+      DIALOGUE_TIMEOUT: ${DIALOGUE_TIMEOUT:-60}
+      # A token is required by default; it falls back to GATEWAY_TOKEN.
+      ASR_REQUIRE_AUTH: ${ASR_REQUIRE_AUTH:-1}
+      ASR_TOKEN: ${ASR_TOKEN:-${GATEWAY_TOKEN}}
+      ASR_ALLOWED_IPS: ${ASR_ALLOWED_IPS:-}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+    volumes:
+      # The same model cache the gateway uses, so the weights are fetched
+      # once and shared.
+      - ./models/hf:/models/hf
+
+    shm_size: "4gb"

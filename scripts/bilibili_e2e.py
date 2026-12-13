@@ -96,7 +96,7 @@ def transcribe(session, base, token, audio_path, label):
     with open(audio_path, "rb") as handle:
         files = {"file": (Path(audio_path).name, handle, "audio/wav")}
         data = {"model": "whisper-v3-turbo", "response_format": "json"}
-        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        headers = {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT} if token else {"User-Agent": USER_AGENT}
         return call(
             session, "POST", f"{base}/audio/transcriptions",
             label=label, files=files, data=data, headers=headers,
@@ -111,7 +111,7 @@ def translate(session, base, token, text, label):
             {"role": "user", "content": text},
         ],
     }
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    headers = {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT} if token else {"User-Agent": USER_AGENT}
     return call(
         session, "POST", f"{base}/chat/completions",
         label=label, json=payload, headers=headers,
@@ -143,7 +143,7 @@ def synthesize(session, base, token, text, voice, out_path, label):
         "voice_id": voice,
         "response_format": "mp3",
     }
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    headers = {"Authorization": f"Bearer {token}", "User-Agent": USER_AGENT} if token else {"User-Agent": USER_AGENT}
     started = time.perf_counter()
     try:
         response = session.post(
