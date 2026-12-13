@@ -324,6 +324,55 @@ class Recogniser:
         return {"text": text, "segments": _segments_from_payload(payload)}
 
 
+def _join_words(words: list) -> str:
+    """Put a sentence back together from the words the model returned.
+
+    The recogniser returns one entry per character for a language that is
+    written without spaces, and one entry per word for a language that is
+    written with them. The second kind carries its own leading space, so
+    joining them with a space would double it, and joining them with
+    nothing would glue a sentence written with spaces into one long word.
+
+    The rule that works for both: the sentence decides. A sentence whose
+    words carry no spaces anywhere is written without them, and a space
+    between its words would be wrong. A sentence whose words carry spaces
+    is written with them, and a space belongs between two words unless
+    one of them already has it or the first ends in punctuation.
+    """
+    text = [str(w) for w in words]
+    if not text:
+        return ""
+    spaced = any(w.startswith(" ") or " " in w for w in text)
+    if not spaced:
+        # A language written without spaces: nothing to put between the
+        # words, because there is nothing between them.
+        return "".join(text)
+
+    out: list[str] = []
+    for word in text:
+        if not out:
+            out.append(word)
+            continue
+        previous = out[-1]
+        if word.startswith(" ") or previous.endswith((" ", "\n")):
+            out.append(word)
+        elif previous[-1] in "\u3001\uff0c\u3002\uff01\uff1f\uff1b\uff1a,.!?;:\u0020":
+            out.append(word)
+        else:
+            out.append(" " + word)
+    return "".join(out)
+
+
+
+def _is_spaced_word(char: str) -> bool:
+    """Whether a character is one that is written with a space beside it."""
+    if not char.isalnum():
+        return False
+    # Chinese, Japanese and Korean are written without spaces.
+    return not ("\u3000" <= char <= "\u9fff" or "\uff00" <= char <= "\uffef")
+
+
+
 def _segments_from_payload(payload: dict) -> list[dict]:
     """Rebuild sentence segments with their timings.
 
@@ -362,7 +411,7 @@ def _segments_from_payload(payload: dict) -> list[dict]:
 
     def _flush() -> None:
         nonlocal current, start_ms, end_ms
-        body = "".join(current).strip()
+        body = _join_words(current).strip()
         if body and start_ms is not None:
             segments.append(
                 {

@@ -1785,3 +1785,28 @@ def test_a_retired_model_that_still_answers_is_not_reported_as_alive(client, mon
     # M2.7 answers, but it was retired on 2026-11-18.
     assert body["alive"] == ["MiniMax-M3.1-Flash"]
     assert body["retired"] == ["MiniMax-M2.7"]
+
+
+def test_sentences_are_put_back_together_with_their_spaces():
+    """The words come back one character at a time for a language without
+    spaces and one word at a time for a language with them. The sentence
+    has to read properly either way: a glued-together English sentence
+    cannot be highlighted word by word, and a Chinese sentence must not
+    grow spaces between its characters.
+    """
+    # English: one entry per word, each carrying its own leading space.
+    english = ["Because", " the", " way", " we're", " going"]
+    assert gateway._join_words(english) == "Because the way we're going"
+
+    # A space that comes back as its own entry is kept as it is.
+    assert gateway._join_words(["Because", " ", "the", " ", "way"]) == "Because the way"
+
+    # A word that already begins with a space is not given a second one.
+    assert gateway._join_words(["hello", " world"]) == "hello world"
+
+    # Chinese: one entry per character, and no spaces between them.
+    assert gateway._join_words(list("今天天气好")) == "今天天气好"
+
+    # No space after punctuation, in either language.
+    assert gateway._join_words(["你好", "，", "今天", "好"]) == "你好，今天好"
+    assert gateway._join_words(["Hi", ",", "there"]) == "Hi,there"
