@@ -94,6 +94,23 @@
    * shorter match would leave part of the repetition behind, and a longer
    * one would take away words that were never said twice.
    */
+  /**
+   * Find where the text of a chunk starts repeating what the chunk before
+   * it ended with, and return the place the new text starts.
+   *
+   * Two things are taken off the front:
+   *
+   *   The words that were said twice. The new text starts with what the
+   *   old one ended with, and the longest repetition that can be found is
+   *   the one that is taken off.
+   *
+   *   The remains of a word that was cut in half. The recogniser reads
+   *   what is left of it as a word of its own, and it is at the front of
+   *   the chunk because that is where the cut was. It is recognised by
+   *   being the end of one of the words the chunk before it ended with:
+   *   "yummy" cut in half can be read as "ed", and the "ed" is the tail
+   *   of the "yummy".
+   */
   function findRepeatedHead(text, previous) {
     const head = String(text || "");
     const before = String(previous || "");
@@ -116,6 +133,38 @@
         const joined = headWords.slice(0, count).join(" ");
         return joined.length;
       }
+    }
+    return 0;
+  }
+
+  /**
+   * Find how many words at the front of a text are the remains of a word
+   * that was cut in half.
+   *
+   * The recogniser reads the end of a cut word as a word of its own. The
+   * word is at the front of the text, because that is where the cut was,
+   * and it is the tail of one of the words the text before it ended with.
+   */
+  function findBrokenWordHead(text, previous) {
+    const head = String(text || "");
+    const before = String(previous || "");
+    if (!head || !before) return 0;
+    const headWords = head.split(/\s+/).filter(Boolean);
+    const beforeWords = before.split(/\s+/).filter(Boolean);
+    if (!headWords.length || !beforeWords.length) return 0;
+    const lookBack = Math.min(beforeWords.length, 12);
+    for (let count = 1; count <= Math.min(lookBack, headWords.length); count += 1) {
+      const candidate = headWords.slice(0, count).join("").toLowerCase();
+      if (candidate.length < 2) continue;
+      // The remains of a cut word are the tail of a word that was there
+      // before: "ed" is the tail of "yummy".
+      const found = beforeWords
+        .slice(beforeWords.length - lookBack)
+        .some((word) => {
+          const clean = word.replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+          return clean.length > candidate.length && clean.endsWith(candidate);
+        });
+      if (found) return headWords.slice(0, count).join(" ").length;
     }
     return 0;
   }
@@ -1142,7 +1191,10 @@
     let trimmed = String(transcription.text || joinedText || "");
     if (overlapMs > 0 && sessionRef.lastChunkText) {
       const cut = findRepeatedHead(trimmed, sessionRef.lastChunkText);
-      if (cut > 0) trimmed = trimmed.slice(cut).replace(/^[\s,.;:!?、，。；：！？]+/, "").trim();
+      if (cut > 0) trimmed = trimmed.slice(cut);
+      const broken = findBrokenWordHead(trimmed, sessionRef.lastChunkText);
+      if (broken > 0) trimmed = trimmed.slice(broken);
+      trimmed = trimmed.replace(/^[\s,.;:!?、，。；：！？]+/, "").trim();
     }
     if (!trimmed) return;
     const sourceText = trimmed
@@ -1156,6 +1208,7 @@
     // The chunk before this one ended with this text, so the next chunk
     // can find the part it repeats.
     sessionRef.lastChunkText = sourceText;
+
 
     const userPrompt = [
       contextText,
