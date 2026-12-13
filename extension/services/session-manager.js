@@ -396,6 +396,9 @@
       // The picture may be held back, so the recording has to be stretched
       // to cover the whole span of video a chunk stands for.
       getVideoRate: () => videoEl?.playbackRate || 1,
+      // Counts the audio going into the recording, so a chunk is cut on the
+      // speech it holds rather than on the wall clock.
+      createSampleCounter: (stream, ctx) => window.LumeoAudioUtils?.createSampleCounter?.(stream, ctx) || null,
       processChunk: (sessionRef, blob) => window.LumeoStandardPipeline.processChunk(sessionRef, blob, standardPipelineContext()),
       chunkMs: window.LumeoStandardPipeline.DEFAULT_CHUNK_MS || 5000,
     });

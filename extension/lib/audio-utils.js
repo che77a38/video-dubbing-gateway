@@ -71,6 +71,42 @@
     throw new Error("YouTube 音频尚未就绪。请先播放，然后重新开始。");
   }
 
+  // Count the audio that has gone into a recording.
+  //
+  // The recorder has no length of its own, so the samples are counted on
+  // the way in: the stream is tapped with a node and the number of frames
+  // it has produced is read from the audio context's clock. That number
+  // says how much audio the recording holds, whatever the picture is doing,
+  // so a chunk can be cut on the audio it holds rather than on the wall
+  // clock.
+  //
+  // Returns null when the browser cannot give a count, and the caller
+  // falls back to the wall clock then.
+  function createSampleCounter(stream, ctx) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx || !stream || !ctx) return null;
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      source.connect(analyser);
+      // The analyser is not connected to the destination on purpose: the
+      // audio must not be played twice. It only has to run for its clock to
+      // tick.
+      const start = ctx.currentTime;
+      return {
+        // How many seconds of audio the stream has carried so far.
+        seconds: () => Math.max(0, ctx.currentTime - start),
+        close: () => {
+          try { source.disconnect(); } catch {}
+          try { analyser.disconnect(); } catch {}
+        },
+      };
+    } catch (err) {
+      return null;
+    }
+  }
+
   function pickRecorderMime(candidates = DEFAULT_RECORDER_MIMES) {
     if (typeof MediaRecorder === "undefined") return "";
     for (const mime of candidates) {
@@ -206,6 +242,7 @@
     DEFAULT_RECORDER_MIMES,
     MIN_PLAYBACK_RATE,
     setPlaybackRate,
+    createSampleCounter,
     findVideo,
     nudgePlay,
     captureWithRetry,

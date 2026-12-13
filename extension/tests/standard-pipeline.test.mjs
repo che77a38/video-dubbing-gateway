@@ -64,20 +64,20 @@ describe("pipelines/standard.js", () => {
       }
     }
     const session = { token: 1, stream: {}, recorderMime: "audio/webm", stopFlag: false };
-    // The picture advances, so the recording is cut once it has covered a
-    // chunk of video time.
-    let videoTime = 0;
+    // The audio in the recording covers a chunk, so the recording is cut.
+    let audioSeconds = 0;
     api.runChunkLoop(session, {
       getActiveSession: () => session,
       isVideoPaused: () => false,
       MediaRecorder: FakeRecorder,
-      getVideoTime: () => videoTime,
+      getVideoTime: () => 0,
+      createSampleCounter: () => ({ seconds: () => audioSeconds, close: () => {} }),
       setTimeout: (fn) => { timers.push(fn); return timers.length; },
       processChunk,
     });
-    // The loop polls for the picture to move on rather than waiting for a
-    // fixed number of milliseconds.
-    videoTime = 10;
+    // The loop polls for the audio to cover the chunk rather than waiting
+    // for a fixed number of milliseconds.
+    audioSeconds = 10;
     let guard = 0;
     while (!processChunk.mock.calls.length && guard < 5) {
       const fn = timers[timers.length - 1];
@@ -457,17 +457,21 @@ describe("pipelines/standard.js", () => {
     }
     const processChunk = vi.fn(async () => {});
     const session = { token: 1, stream: {}, recorderMime: "audio/webm", stopFlag: false };
+    const timers = [];
     api.runChunkLoop(session, {
       getActiveSession: () => session,
       isVideoPaused: () => false,
       MediaRecorder: FakeRecorder,
-      setTimeout: () => 1,
+      setTimeout: (fn) => { timers.push(fn); return timers.length; },
       getVideoTime: () => videoTime,
       processChunk,
     });
 
     videoTime = 15;
     recorder.stop();
+    // The last piece of the recording arrives after the stop, so the chunk
+    // is put together when the data comes in.
+    timers.forEach((fn) => fn());
 
     expect(processChunk).toHaveBeenCalledOnce();
     const blob = processChunk.mock.calls[0][1];
@@ -1312,12 +1316,16 @@ describe("pipelines/standard.js", () => {
     expect(video.playbackRate).toBeLessThan(1);
   });
 
-  it("stretches the recording when the picture is held back", () => {
+  it("cuts the recording on the speech it holds, not on the wall clock", () => {
     // In buffered mode the picture is held back, so five seconds of video
     // can take a minute of wall clock to play. A recording cut on the wall
     // clock would put a fraction of a second of speech into every chunk,
-    // and the recogniser would return fragments. So the recording is
-    // stretched to cover the video span the chunk stands for.
+    // and the recogniser would return fragments.
+    //
+    // The cut is made on the audio the recording holds. The picture may
+    // change speed while the recording runs, so a length worked out from
+    // the rate at the start would be wrong: too short and the chunk holds
+    // only part of a sentence, too long and it holds the next one too.
     const timers = [];
     const processChunk = vi.fn(async () => {});
     let stopped = false;
@@ -1339,34 +1347,34 @@ describe("pipelines/standard.js", () => {
       }
     }
     const session = { token: 1, stream: {}, recorderMime: "audio/webm", stopFlag: false };
+    let audioSeconds = 0;
     let videoRate = 1;
     api.runChunkLoop(session, {
       getActiveSession: () => session,
       isVideoPaused: () => false,
       MediaRecorder: FakeRecorder,
       getVideoRate: () => videoRate,
-      setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+      createSampleCounter: () => ({ seconds: () => audioSeconds, close: () => {} }),
+      setTimeout: (fn) => { timers.push(fn); return timers.length; },
       processChunk,
     });
 
-    // The picture is running at its own speed: the chunk is five seconds
-    // long.
-    const own = timers[timers.length - 1];
-    expect(own.ms).toBe(5000);
+    // The picture is running at its own speed: the chunk holds five
+    // seconds of speech.
+    audioSeconds = 4;
+    timers.pop()();
+    expect(stopped).toBe(false);
 
-    // The picture is crawling: the chunk is stretched, because the audio
-    // in it has to cover the whole span of video it stands for.
-    videoRate = 0.0625;
-    api.runChunkLoop(session, {
-      getActiveSession: () => session,
-      isVideoPaused: () => false,
-      MediaRecorder: FakeRecorder,
-      getVideoRate: () => videoRate,
-      setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
-      processChunk,
-    });
-    const crawled = timers[timers.length - 1];
-    expect(crawled.ms).toBeGreaterThan(5000);
+    // The picture is crawling, so the chunk has to hold more speech: ten
+    // seconds of it for five seconds of video.
+    videoRate = 0.5;
+    audioSeconds = 4;
+    timers.pop()();
+    expect(stopped).toBe(false);
+
+    audioSeconds = 6;
+    timers.pop()();
+    expect(stopped).toBe(true);
   });
 
   it("does not dub a chunk that is only punctuation", () => {

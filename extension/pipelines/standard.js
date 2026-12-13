@@ -4,6 +4,10 @@
   if (window.LumeoStandardPipeline?.__loaded) return;
 
   const DEFAULT_CHUNK_MS = 5000;
+  // The first chunk of a session is shorter than the rest. The picture is
+  // held back until the dub has spoken once, so a short first chunk is
+  // what gets the first line on the screen.
+  const FIRST_CHUNK_MS = 2000;
   // Kyma serves exact model ids only; the Gemini model chosen for direct
   // Gemini translation is not a Kyma id.
   const KYMA_TRANSLATE_MODEL = "gemini-3.5-flash-lite";
@@ -453,12 +457,19 @@
       setTimeout: setTimer = setTimeout,
       processChunk = () => Promise.resolve(),
       chunkMs = DEFAULT_CHUNK_MS,
+      // The chunk size while the buffer is still being filled. A short
+      // chunk reaches the first line sooner, which matters because the
+      // picture is held back until the dub has spoken once.
+      firstChunkMs = FIRST_CHUNK_MS,
       retryPausedMs = 400,
       retryErrorMs = 1000,
       getVideoTime = () => 0,
       // The rate the picture is running at. A picture that is held back
       // covers less video time per second of wall clock.
       getVideoRate = () => 1,
+      // Counts the audio that has gone into the recording, so a chunk can
+      // be cut on the speech it holds rather than on the wall clock.
+      createSampleCounter = null,
       // Wall clock used to stamp chunk slots. The video clock cannot be used
       // for this in buffered mode: the picture is held back while the dub
       // catches up, so video.currentTime no longer tracks the recording.
@@ -497,8 +508,16 @@
       const parts = [];
       recorder.addEventListener("dataavailable", (event) => {
         if (event.data && event.data.size > 0) parts.push(event.data);
+        // The recorder may be stopped before it has delivered anything, and
+        // the last piece arrives after the stop. The chunk is only put
+        // together once the data is in, otherwise it is lost and the next
+        // one starts with nothing.
+        if (recorder.state === "inactive" && !chunkFinished) finishChunk();
       });
-      recorder.addEventListener("stop", () => {
+      let chunkFinished = false;
+      const finishChunk = () => {
+        if (chunkFinished) return;
+        chunkFinished = true;
         wallNow = now();
         if (sessionRef !== getActiveSession() || sessionRef.stopFlag) return;
         // A seek bumps chunkGeneration and stops the in-flight recorder so a
@@ -526,6 +545,11 @@
           processChunk(sessionRef, blob).catch(() => {});
         }
         cycle();
+      };
+      recorder.addEventListener("stop", () => {
+        // The last piece of the recording may still be on its way, so the
+        // chunk is put together when the data arrives rather than here.
+        setTimer(finishChunk, 120);
       });
 
       let sourceStartMs = 0;
@@ -561,13 +585,48 @@
       // fraction of a chunk of video time, so the recording is stretched
       // to cover the whole video span it stands for. The recogniser then
       // hears a whole sentence instead of a fragment.
+      // The recording is cut when the audio in it covers the span of video
+      // the chunk stands for. The span is measured in the samples the
+      // recorder has taken, not on the wall clock: the picture may change
+      // speed while the recording runs, and a length worked out from the
+      // rate at the start would then be wrong.
+      // The recording is cut when the audio in it covers the span of video
+      // the chunk stands for.
+      //
+      // The span is measured on the audio itself, not on the wall clock.
+      // The picture may change speed while the recording runs, and a length
+      // worked out from the rate at the start would then be wrong: too
+      // short and the chunk holds only part of a sentence, too long and it
+      // holds the speech of the next one as well.
+      //
+      // The audio is counted where it comes in, so the count says how much
+      // speech the recording holds however slowly the picture is moving.
+      // The audio in a chunk has to cover the video the chunk stands for.
+      // The picture moves at `rate`, so a chunk of video takes that many
+      // seconds of audio divided by the rate.
       const rate = Math.max(0.0625, Number(getVideoRate()) || 1);
-      const wallMs = Math.min(Math.max(chunkMs * 4, 30_000), Math.round(chunkMs / rate));
-      setTimer(() => {
-        try {
-          if (recorder.state !== "inactive") recorder.stop();
-        } catch {}
-      }, wallMs);
+      // The first chunks are short, so the first line reaches the viewer
+      // sooner; after that a chunk covers a whole sentence.
+      const thisChunkMs = Number(sessionRef.nextChunkIndex) === 0 ? firstChunkMs : chunkMs;
+      const targetSeconds = (thisChunkMs / 1000) / rate;
+      const counter = createSampleCounter?.(sessionRef.stream, sessionRef.audioCtx) || null;
+      const maxWallMs = Math.max(thisChunkMs * 4, 30_000);
+      const wallStart = now();
+      let pollTimer = null;
+      const cutWhenTheAudioCoversTheSpan = () => {
+        const seconds = counter ? counter.seconds() : null;
+        const elapsed = now() - wallStart;
+        const covered = seconds != null ? seconds >= targetSeconds : elapsed >= maxWallMs;
+        if (covered || elapsed >= maxWallMs) {
+          try {
+            if (recorder.state !== "inactive") recorder.stop();
+          } catch {}
+          counter?.close?.();
+          return;
+        }
+        pollTimer = setTimer(cutWhenTheAudioCoversTheSpan, 120);
+      };
+      pollTimer = setTimer(cutWhenTheAudioCoversTheSpan, 120);
     };
 
     cycle();
@@ -1304,6 +1363,7 @@
   window.LumeoStandardPipeline = {
     __loaded: true,
     DEFAULT_CHUNK_MS,
+    FIRST_CHUNK_MS,
     MIN_CHUNK_BYTES,
     RECORDER_MIMES,
     pickRecorderMime,
