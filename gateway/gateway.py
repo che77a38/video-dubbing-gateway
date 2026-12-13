@@ -958,6 +958,13 @@ class FunASREngine:
         milliseconds, measured from the beginning of the audio that was
         sent:
             [{"word": "Because", "start": 750, "end": 930}, ...]
+
+        Each entry also carries the text of the words joined together the
+        way they belong, in "text". A caller that has cut the list at a
+        word can use that to put the words back together without having
+        to know whether the language is written with spaces: a language
+        written without them must not grow a space between its
+        characters.
         """
         model = await self.load()
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fh:
@@ -989,6 +996,21 @@ class FunASREngine:
             payload = result[0]
             words = payload.get("words") or []
             stamps = payload.get("timestamp") or []
+            # The text the model returned alongside the words. It is the
+            # one place where the spaces of a language written with them
+            # are certain to be, so it decides how the words are joined.
+            reference_text = ""
+            try:
+                from funasr.utils.postprocess_utils import (
+                    rich_transcription_postprocess,
+                )
+
+                reference_text = str(
+                    rich_transcription_postprocess(payload.get("text", "")) or ""
+                )
+            except Exception:  # noqa: BLE001 - the words are enough on their own
+                reference_text = str(payload.get("text", "") or "")
+
             for word, stamp in zip(words, stamps):
                 if isinstance(stamp, (list, tuple)) and len(stamp) >= 2:
                     w_start, w_end = int(stamp[0]), int(stamp[1])
@@ -1001,6 +1023,13 @@ class FunASREngine:
                         "end": w_end,
                     }
                 )
+            # The whole of it, joined the way it belongs, so a caller
+            # that cuts the list can put the words back together without
+            # having to know whether the language is written with spaces.
+            if out:
+                joined = _join_words([w["word"] for w in out], reference_text)
+                for entry in out:
+                    entry["text"] = joined
         except Exception:  # noqa: BLE001 - a missing field is not a failure
             LOG.warning("funasr word extraction failed")
         return out
@@ -2619,6 +2648,146 @@ async def transcriptions(
     return JSONResponse({"text": text})
 
 
+@app.post("/audio/transcribe-and-translate")
+async def transcribe_and_translate(
+    request: Request,
+    file: UploadFile = File(...),
+    tail: UploadFile | None = File(None),
+    model: str = Form("whisper-v3-turbo"),
+    response_format: str = Form("json"),
+    language: str = Form(""),
+    target_language: str = Form(""),
+    system_prompt: str = Form(""),
+    context: str = Form(""),
+    granularity: str = Form("sentence"),
+) -> JSONResponse:
+    """Recognise the audio and translate it in one request.
+
+    On a slow link every request is paid for twice: once for the handshake
+    and once for the body. A chunk of dubbing needs a recognition and then
+    a translation, and asking for them separately pays the fixed cost
+    twice for the same chunk.
+
+    This endpoint does both in one request. It is an addition and not a
+    change: the plain transcriptions and chat completions endpoints do
+    exactly what they did before, with their own slots, so a caller that
+    wants them separately still can.
+
+    The reply carries the recognised text and the translation:
+        {"text": "...", "translation": "...", "words": [...]}
+
+    The words are only there when the caller asked for them, and the
+    translation is empty when the provider could not be reached, so a
+    failure is visible rather than silent.
+    """
+    await access_guard(request)
+    audio_bytes = await file.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    if tail is not None:
+        tail_bytes = await tail.read()
+        if tail_bytes:
+            audio_bytes = await asyncio.to_thread(_join_audio, tail_bytes, audio_bytes)
+
+    want_words = str(granularity).lower() in ("word", "words")
+    source_text = ""
+    words: list[dict] = []
+    segments: list[dict] = []
+    async with work_slot("transcription"):
+        if want_words:
+            words = await funasr_engine.transcribe_words(audio_bytes)
+            if words:
+                source_text = str(words[0].get("text") or "")
+        elif str(granularity).lower() in ("segment", "segments"):
+            segments = await funasr_engine.transcribe_segments(audio_bytes)
+            source_text = " ".join(str(s.get("text") or "") for s in segments).strip()
+        else:
+            if ASR_ENGINE == "funasr":
+                source_text = await funasr_engine.transcribe(audio_bytes)
+            else:
+                source_text = await whisper_engine.transcribe(audio_bytes)
+
+    LOG.info(
+        "transcribed %d bytes -> %d chars (engine=%s)",
+        len(audio_bytes),
+        len(source_text),
+        ASR_ENGINE,
+    )
+
+    translation = ""
+    if source_text and target_language:
+        prompt = _dub_translation_prompt(
+            source_text,
+            target_language,
+            system_prompt=system_prompt,
+            context=context,
+        )
+        async with work_slot("translation"):
+            try:
+                result = await proxy_chat_completion(
+                    {
+                        "model": TRANSLATE_MODEL,
+                        "messages": prompt,
+                        "temperature": 0.2,
+                    }
+                )
+                translation = _first_message_text(result)
+            except HTTPException:
+                raise
+            except Exception as exc:  # noqa: BLE001 - a failure is visible
+                LOG.warning("the translation of a combined request failed")
+                translation = ""
+                del exc
+
+    body: dict[str, Any] = {"text": source_text, "translation": translation}
+    if want_words:
+        body["words"] = words
+    if segments:
+        body["segments"] = segments
+    return JSONResponse(body)
+
+
+def _first_message_text(result: Any) -> str:
+    """The text of the first choice of a chat completion reply."""
+    try:
+        choices = result.get("choices") or []
+        if not choices:
+            return ""
+        message = choices[0].get("message") or {}
+        return str(message.get("content") or "").strip()
+    except Exception:  # noqa: BLE001 - a shape that is not the usual one
+        return ""
+
+
+def _dub_translation_prompt(
+    source_text: str,
+    target_language: str,
+    system_prompt: str = "",
+    context: str = "",
+) -> list[dict[str, str]]:
+    """The messages that ask for one line of live dubbing to be translated.
+
+    The system message has to stay the same from one chunk to the next,
+    or the provider's prompt cache misses and the fixed part is billed
+    again every time. The line being translated changes with every chunk,
+    so it belongs in the user message together with the context.
+    """
+    fixed = system_prompt.strip() or (
+        "You are a live dubbing translator. Translate the last line of the "
+        f"user's message into {target_language}. Output ONLY that "
+        "translation. No quotes, no commentary, no explanation, no labels. "
+        "Do not translate or repeat the previous transcript. Preserve "
+        "names, brand names, and technical terms verbatim."
+    )
+    if context.strip():
+        fixed = f"{fixed}\nGlossary / user context: {context.strip()}"
+    user = f"Translate only the last line:\n{source_text}"
+    return [
+        {"role": "system", "content": fixed},
+        {"role": "user", "content": user},
+    ]
+
+
 @app.post("/audio/transcriptions/segments")
 async def transcriptions_segments(
     request: Request,
@@ -3021,6 +3190,7 @@ def _float_to_pcm16(samples: list[float]) -> bytes:
 
 app.add_api_route("/v1/audio/transcriptions", transcriptions, methods=["POST"], include_in_schema=False)
 app.add_api_route("/v1/audio/transcriptions/segments", transcriptions_segments, methods=["POST"], include_in_schema=False)
+app.add_api_route("/v1/audio/transcribe-and-translate", transcribe_and_translate, methods=["POST"], include_in_schema=False)
 app.add_api_route("/v1/chat/completions", chat_completions, methods=["POST"], include_in_schema=False)
 app.add_api_route("/v1/audio/speech", speech, methods=["POST"], include_in_schema=False)
 app.add_api_route("/voices", voices, methods=["GET"], include_in_schema=False)
