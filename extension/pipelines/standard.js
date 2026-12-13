@@ -81,6 +81,45 @@
    * nothing around it. Translating such a line puts an ellipsis on the
    * screen and a pause in the voice, which is noise rather than speech.
    */
+  /**
+   * Find where the text of a chunk repeats what the chunk before it ended
+   * with, and return the place the new text starts.
+   *
+   * The chunk begins with the last second of the one before it, so the
+   * words in that part were already said. The two texts are compared by
+   * their words, so a language that is written without spaces is handled
+   * the same way as one that is written with them.
+   *
+   * The longest repetition that can be found is the one that is used: a
+   * shorter match would leave part of the repetition behind, and a longer
+   * one would take away words that were never said twice.
+   */
+  function findRepeatedHead(text, previous) {
+    const head = String(text || "");
+    const before = String(previous || "");
+    if (!head || !before) return 0;
+    const headWords = head.split(/\s+/).filter(Boolean);
+    const beforeWords = before.split(/\s+/).filter(Boolean);
+    if (!headWords.length || !beforeWords.length) return 0;
+    // The repetition is a second of speech, so it is short. Looking at
+    // the last few words of the earlier chunk covers it.
+    const lookBack = Math.min(beforeWords.length, 12);
+    for (let count = Math.min(lookBack, headWords.length); count >= 1; count -= 1) {
+      const tail = beforeWords.slice(beforeWords.length - count);
+      const start = headWords.slice(0, count);
+      // The words are compared without regard to their case: the same
+      // words are recognised the same way both times, but a capital
+      // letter at the start of a sentence is not a different word.
+      const same = tail.every((word, i) => word.toLowerCase() === start[i].toLowerCase());
+      if (same) {
+        // The place in the text where the new words start.
+        const joined = headWords.slice(0, count).join(" ");
+        return joined.length;
+      }
+    }
+    return 0;
+  }
+
   function isSpeakableText(text) {
     const value = String(text || "").trim();
     if (!value) return false;
@@ -1088,12 +1127,25 @@
     // The recogniser writes a note when it hears music in the background.
     // It is not a word, so it is not translated and it should not reach
     // the screen either.
-    // The words are put back together when the endpoint gave words
-    // rather than a finished line.
+    // The chunk begins with the last second of the one before it, so the
+    // words in that part were already said. They are taken off the front
+    // here: the earlier chunk said them, and saying them twice is worse
+    // than a line that starts a little late.
+    //
+    // The overlap is found by comparing the words: the text of the chunk
+    // starts with what the chunk before it ended with. A language that is
+    // written without spaces is compared the same way, by the words
+    // themselves rather than by the spaces between them.
     const joinedText = words?.length
       ? words.map((w) => String(w?.word ?? "")).join(" ").replace(/\s+/g, " ").trim()
       : "";
-    const sourceText = String(transcription.text || joinedText || "")
+    let trimmed = String(transcription.text || joinedText || "");
+    if (overlapMs > 0 && sessionRef.lastChunkText) {
+      const cut = findRepeatedHead(trimmed, sessionRef.lastChunkText);
+      if (cut > 0) trimmed = trimmed.slice(cut).replace(/^[\s,.;:!?、，。；：！？]+/, "").trim();
+    }
+    if (!trimmed) return;
+    const sourceText = trimmed
       .replace(/[\u{1F3B5}-\u{1F3BC}\u{266A}-\u{266F}\u{1F1A6}-\u{1F1A9}]/gu, " ")
       .replace(/\s+/g, " ")
       .trim();
@@ -1101,12 +1153,14 @@
     // A chunk of silence comes back as a row of dots. It is not speech, so
     // it is not translated and it does not go on the screen either.
     if (!isSpeakableText(sourceText)) return;
+    // The chunk before this one ended with this text, so the next chunk
+    // can find the part it repeats.
+    sessionRef.lastChunkText = sourceText;
 
     const userPrompt = [
       contextText,
       `Translate only the last line:\n${sourceText}`,
     ].filter(Boolean).join("\n");
-
     markStep(sessionRef, "翻译开始");
     let translationResponse;
     // The gateway hands the translation back with the words when it was
@@ -1712,6 +1766,7 @@
     pickRecorderMime,
     shouldProcessChunk,
     isSpeakableText,
+    findRepeatedHead,
     markStep,
     MAX_READY_CHUNKS,
     MAX_WAIT_MS,

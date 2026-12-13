@@ -1598,4 +1598,48 @@ describe("pipelines/standard.js", () => {
     expect(sent.target_language).toBe("Chinese");
   });
 
+  it("takes off the part of a chunk that the chunk before it already said", async () => {
+    // The chunk begins with the last second of the one before it, so the
+    // words in that part were already said. Saying them twice is worse
+    // than a line that starts a little late.
+    const session = {
+      token: 7,
+      kymaKey: "kyma-test",
+      audioCtx: {
+        currentTime: 0,
+        createBufferSource: () => ({ connect() {}, start() {}, stop() {}, playbackRate: { value: 1 }, addEventListener() {} }),
+        decodeAudioData: async () => ({ duration: 1, getChannelData: () => new Float32Array(1), numberOfChannels: 1 }),
+      },
+      outputGain: { connect: vi.fn(), gain: { value: 1 } },
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+      // The chunk before this one ended with these words.
+      lastChunkText: "Because the way we're going with artificial intelligence",
+    };
+    const formData = { append: vi.fn() };
+    const fetch = vi.fn(async (url) => {
+      if (url.endsWith("/audio/transcribe-and-translate")) {
+        return { ok: true, json: async () => ({ text: "because the way we're going with artificial intelligence and based on its current capabilities", translation: "因为我们是这样走的，基于它目前的能力" }) };
+      }
+      if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8), headers: { get: () => "audio/opus" } };
+      throw new Error("unexpected url");
+    });
+
+    await api.processChunk(session, { size: 3000, __lumeoOverlapMs: 1000 }, {
+      getActiveSession: () => session,
+      getPageToken: () => 7,
+      getSettings: () => ({ targetLanguage: "zh", standardVoice: "zh_female_1" }),
+      langNameByCode: { zh: "Chinese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
+      fetch,
+      FormData: vi.fn(function () { return formData; }),
+      parseKymaError: vi.fn(),
+    });
+
+    // The text of the chunk is the part that was not said before: the
+    // repeated words are gone and the new ones are still there.
+    expect(session.lastChunkText).toBe("and based on its current capabilities");
+  });
+
 });
