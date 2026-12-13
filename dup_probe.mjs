@@ -29,6 +29,14 @@ await p.waitForTimeout(1000);
 await p.click("[data-lumeo-toggle-session]");
 await p.waitForTimeout(120000);
 // Read the text of each chunk that was recognised.
+const dbg = await worker.evaluate(async () => {
+  const g = await chrome.storage.local.get(["lumeoDbgB", "lumeoDbgC", "lumeoDbgD", "lumeoDbgE"]);
+  return { b: g.lumeoDbgB, c: g.lumeoDbgC, d: g.lumeoDbgD, e: g.lumeoDbgE };
+});
+console.log("算出来的边界:", JSON.stringify(dbg.b));
+console.log("发出的边界:", JSON.stringify(dbg.c));
+console.log("元数据:", JSON.stringify(dbg.d));
+console.log("每块:", JSON.stringify(dbg.e));
 const texts = await worker.evaluate(async () => {
   const tabs = await chrome.tabs.query({});
   const tab = tabs.find((t) => String(t.url || "").includes("bilibili"));

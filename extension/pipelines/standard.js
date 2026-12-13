@@ -819,7 +819,21 @@
           // How much of the chunk is the repeat of the one before it, in
           // milliseconds of audio. The words in that part belong to the
           // earlier chunk.
-          blob.__lumeoOverlapMs = Math.round(overlapSeconds * 1000);
+          //
+          // The repeat is a second of the *picture*, but the sound is
+          // recorded at the rate the picture is playing at, so it is
+          // longer than a second of sound when the picture is held back.
+          // The number has to be the length of the sound, because that is
+          // what the recogniser's timestamps are counted in.
+          blob.__lumeoOverlapMs = Math.round((overlapSeconds / Math.max(rate, 0.0625)) * 1000);
+          // How long the sound of this chunk is. The next chunk repeats
+          // the tail of it, and the boundary between the two is worked out
+          // from the words that were said here.
+          blob.__lumeoAudioMs = Math.round(targetSeconds * 1000);
+          // The tail is a second of the picture, but it is recorded at the
+          // rate the picture plays at, so it is longer than a second of
+          // sound when the picture is held back.
+          blob.__lumeoTailMs = Math.round((overlapSeconds / Math.max(rate, 0.0625)) * 1000);
           // The last second of the chunk travels with it, so the next
           // chunk can repeat it and give the recogniser the words that
           // fall on the boundary.
@@ -1104,6 +1118,27 @@
     // chunk that repeats the one before it can be told from the words
     // that belong here. A gateway that does not know the request still
     // answers with the text alone.
+    // The words are asked for as well as the text, so the part of the
+    // chunk that repeats the one before it can be told from the words
+    // that belong here.
+    //
+    // A word that straddles the boundary is kept: the repeat holds all of
+    // it, and the earlier chunk had only part of it, so it comes back
+    // whole in this one.
+    formData.append("granularity", "word");
+    // The gateway cuts the text at the boundary: the words that end
+    // before it were said in the chunk before this one, and the words
+    // that reach past it are this chunk's own.
+    //
+    // The cut is made on the words, so it never falls in the middle of
+    // one.
+    //
+    // The boundary is where the last word of the chunk before this one
+    // ended, when that is known. It is a place between two words, so the
+    // word the cut fell in is not left over at the front of this chunk.
+    // When it is not known, the boundary is the length of the repeat.
+    const boundaryMs = Number(sessionRef.nextBoundaryMs) || overlapMs;
+    if (overlapMs > 0) formData.append("boundary", String(boundaryMs));
     // The target language and the wording of the request, so the gateway
     // can hand the translation back with the words.
     formData.append("target_language", languageName);
@@ -1171,6 +1206,31 @@
       const text = mine.map((w) => String(w?.word ?? "")).join(" ").replace(/\s+/g, " ").trim();
       if (text) transcription.text = text;
     }
+    // The boundary for the next chunk is worked out here, while the words
+    // of this chunk are in hand.
+    //
+    // The next chunk begins with the tail of this one, and the tail
+    // begins wherever this chunk was cut. The cut falls in the middle of
+    // a word now and then, and the part of the word that is left over is
+    // read as a word of its own at the front of the next chunk. So the
+    // boundary is put where the last word of this chunk ended, which is
+    // a place between two words.
+    //
+    // The boundary is measured in the sound of the next chunk: the tail
+    // is that long, and the last word ended that much before the end of
+    // this chunk.
+    if (words?.length) {
+      const last = words[words.length - 1];
+      const audioMs = Number(blob?.__lumeoAudioMs) || 0;
+      const tailMs = Number(blob?.__lumeoTailMs) || 0;
+      const lastEnd = Number(last?.end) || 0;
+      if (audioMs > 0 && tailMs > 0 && lastEnd > 0 && lastEnd <= audioMs) {
+        const boundary = tailMs - (audioMs - lastEnd);
+        if (boundary > 0 && boundary < tailMs) {
+          sessionRef.nextBoundaryMs = Math.round(boundary);
+        }
+      }
+    }
     // This chunk's tail is what the next chunk repeats.
     if (blob?.__lumeoTail) sessionRef.pendingTail = blob.__lumeoTail;
     // The recogniser writes a note when it hears music in the background.
@@ -1189,7 +1249,21 @@
       ? words.map((w) => String(w?.word ?? "")).join(" ").replace(/\s+/g, " ").trim()
       : "";
     let trimmed = String(transcription.text || joinedText || "");
-    if (overlapMs > 0 && sessionRef.lastChunkText) {
+    if (overlapMs > 0 && words?.length) {
+      // The gateway was asked to cut the text at the boundary, so the text
+      // it handed back is already the part of the chunk that belongs here.
+      // The cut was made on the words, so it never falls in the middle of
+      // one.
+      //
+      // The words are counted to see whether the cut happened: a chunk
+      // whose words all end before the boundary was said already, and
+      // there is nothing left to speak.
+      const kept = words.filter((w) => Number(w?.end) > overlapMs);
+      if (!kept.length) return;
+    }
+    if (overlapMs > 0 && !words?.length && sessionRef.lastChunkText) {
+      // The gateway did not give the words, so the words that were said
+      // twice are found by comparing the texts.
       const cut = findRepeatedHead(trimmed, sessionRef.lastChunkText);
       if (cut > 0) trimmed = trimmed.slice(cut);
       const broken = findBrokenWordHead(trimmed, sessionRef.lastChunkText);
@@ -1208,6 +1282,9 @@
     // The chunk before this one ended with this text, so the next chunk
     // can find the part it repeats.
     sessionRef.lastChunkText = sourceText;
+    sessionRef.chunkTexts = sessionRef.chunkTexts || [];
+    sessionRef.chunkTexts.push({ 原文: sourceText, 切分前: String(transcription.text || "") });
+    if (sessionRef.chunkTexts.length > 20) sessionRef.chunkTexts.splice(0, sessionRef.chunkTexts.length - 20);
 
 
     const userPrompt = [
