@@ -1389,4 +1389,74 @@ describe("pipelines/standard.js", () => {
     expect(api.isSpeakableText("2024 年")).toBe(true);
   });
 
+  it("records through the compressed stream when there is one", () => {
+    // The recorder writes a fixed bit rate, so the track straight from the
+    // video gives a file several times larger than the recogniser needs.
+    // On a slow link every byte is paid for, so the recording is made
+    // through a stream the browser has processed, and the rate is asked
+    // for on the way out.
+    const timers = [];
+    const used = [];
+    let audioSeconds = 0;
+    class FakeRecorder {
+      constructor(stream, options) {
+        this.listeners = new Map();
+        this.state = "inactive";
+        used.push({ stream, options });
+      }
+      addEventListener(type, handler) {
+        this.listeners.set(type, handler);
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.listeners.get("stop")?.();
+      }
+    }
+    const compressedStream = { stream: { id: "compressed" }, bitrate: 24000 };
+    const rawStream = { id: "raw" };
+    const session = { token: 1, stream: rawStream, recorderMime: "audio/webm", stopFlag: false };
+    api.runChunkLoop(session, {
+      getActiveSession: () => session,
+      isVideoPaused: () => false,
+      MediaRecorder: FakeRecorder,
+      getVideoTime: () => 0,
+      getCompressedStream: () => compressedStream,
+      createSampleCounter: () => ({ seconds: () => audioSeconds, close: () => {} }),
+      setTimeout: (fn) => { timers.push(fn); return timers.length; },
+      processChunk: async () => {},
+    });
+
+    expect(used).toHaveLength(1);
+    // The recording is made from the compressed stream, and the bit rate
+    // is asked for.
+    expect(used[0].stream).toBe(compressedStream.stream);
+    expect(used[0].options.audioBitsPerSecond).toBe(24000);
+
+    // Without a compressed stream the track is recorded as it is.
+    const plain = [];
+    class PlainRecorder extends FakeRecorder {
+      constructor(stream, options) {
+        super(stream, options);
+        plain.push({ stream, options });
+      }
+    }
+    const session2 = { token: 1, stream: rawStream, recorderMime: "audio/webm", stopFlag: false };
+    api.runChunkLoop(session2, {
+      getActiveSession: () => session2,
+      isVideoPaused: () => false,
+      MediaRecorder: PlainRecorder,
+      getVideoTime: () => 0,
+      getCompressedStream: () => null,
+      createSampleCounter: () => ({ seconds: () => audioSeconds, close: () => {} }),
+      setTimeout: (fn) => { timers.push(fn); return timers.length; },
+      processChunk: async () => {},
+    });
+    expect(plain).toHaveLength(1);
+    expect(plain[0].stream).toBe(rawStream);
+    expect(plain[0].options.audioBitsPerSecond).toBeUndefined();
+  });
+
 });

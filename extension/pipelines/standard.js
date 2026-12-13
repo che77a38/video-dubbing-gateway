@@ -56,6 +56,19 @@
     return /[\p{L}\p{N}]/u.test(value);
   }
 
+  // Record how long each step of a chunk took.
+  //
+  // The time between a step being sent and its answer arriving is the
+  // part that is not the browser's doing: it is the network and the
+  // gateway. Keeping the steps apart says where the waiting is, so the
+  // slow part can be found instead of guessed at.
+  function markStep(sessionRef, step, extra) {
+    if (!sessionRef) return;
+    sessionRef.timings = sessionRef.timings || [];
+    sessionRef.timings.push({ step, at: Date.now(), ...(extra || {}) });
+    if (sessionRef.timings.length > 200) sessionRef.timings.splice(0, sessionRef.timings.length - 200);
+  }
+
   function shouldProcessChunk(sessionRef, activeSession, pageToken, blob) {
     if (sessionRef !== activeSession) return false;
     if (sessionRef?.token !== pageToken) return false;
@@ -470,6 +483,13 @@
       // Counts the audio that has gone into the recording, so a chunk can
       // be cut on the speech it holds rather than on the wall clock.
       createSampleCounter = null,
+      // Makes a stream the recording can be written at a smaller rate on.
+      compressedStreamFactory = null,
+      compressedSampleRate = 16000,
+      compressedBitrate = 24000,
+      // The stream the recording is made from, when it was made once at the
+      // start of the session.
+      getCompressedStream = () => null,
       // Wall clock used to stamp chunk slots. The video clock cannot be used
       // for this in buffered mode: the picture is held back while the dub
       // catches up, so video.currentTime no longer tracks the recording.
@@ -491,12 +511,27 @@
         return;
       }
 
+      // The recording is made through an audio context of its own, so the
+      // file can be written at a rate the recogniser can use. The track
+      // straight from the video is still at the video's own rate, and the
+      // recorder writes that at its fixed rate, which gives a file several
+      // times larger than needed. On a slow link every byte is paid for.
+      //
+      // The context is made once when the session starts, so the loop
+      // stays synchronous. When the browser will not do it, the track is
+      // recorded as it is.
+      const compressed = getCompressedStream?.() || sessionRef.compressedStream || null;
+      const recordStream = compressed?.stream || sessionRef.stream;
+      const recordOptions = compressed
+        ? { mimeType: sessionRef.recorderMime, audioBitsPerSecond: compressed.bitrate }
+        : { mimeType: sessionRef.recorderMime };
+
       let recorder;
       try {
-        recorder = new Recorder(sessionRef.stream, { mimeType: sessionRef.recorderMime });
+        recorder = new Recorder(recordStream, recordOptions);
       } catch {
         try {
-          recorder = new Recorder(sessionRef.stream);
+          recorder = new Recorder(recordStream);
         } catch {
           setTimer(cycle, retryErrorMs);
           return;
@@ -762,6 +797,7 @@
     formData.append("model", sttModel);
     formData.append("response_format", "json");
 
+    markStep(sessionRef, "识别开始", { 字节: wavBlob?.size });
     let transcriptionResponse;
     try {
       transcriptionResponse = await fetchWithDeadline(`${kymaBase}/audio/transcriptions`, {
@@ -786,6 +822,7 @@
     }
 
     const transcription = await transcriptionResponse.json().catch(() => ({}));
+    markStep(sessionRef, "识别返回");
     // The recogniser writes a note when it hears music in the background.
     // It is not a word, so it is not translated and it should not reach
     // the screen either.
@@ -818,6 +855,7 @@
       `Translate only the last line:\n${sourceText}`,
     ].filter(Boolean).join("\n");
 
+    markStep(sessionRef, "翻译开始");
     let translationResponse;
     try {
       translationResponse = await fetchWithDeadline(`${kymaBase}/chat/completions`, {
@@ -857,6 +895,7 @@
     }
 
     const translation = await translationResponse.json().catch(() => ({}));
+    markStep(sessionRef, "翻译返回");
     const targetText = String(translation?.choices?.[0]?.message?.content || "").trim();
     if (!targetText) return;
 
@@ -890,6 +929,7 @@
       speechBody.stream = true;
     }
 
+    markStep(sessionRef, "合成开始");
     let speechResponse;
     try {
       speechResponse = await fetchWithDeadline(`${kymaBase}/audio/speech`, {
@@ -951,6 +991,7 @@
     let audioBuffer;
     try {
       audioBuffer = await sessionRef.audioCtx.decodeAudioData(arrayBuffer);
+      markStep(sessionRef, "合成返回", { 字节: arrayBuffer?.byteLength });
     } catch {
       return;
     }
@@ -1118,6 +1159,7 @@
     applyBufferDecision(sessionRef, context);
 
     showBufferedSubtitle(sessionRef, context, meta, startAt);
+    markStep(sessionRef, "上屏");
     duckOriginalAudio(sessionRef, context, item, startAt, playedDuration);
     return true;
   }
@@ -1374,6 +1416,7 @@
     pickRecorderMime,
     shouldProcessChunk,
     isSpeakableText,
+    markStep,
     MAX_READY_CHUNKS,
     MAX_WAIT_MS,
     DRAIN_TICK_MS,

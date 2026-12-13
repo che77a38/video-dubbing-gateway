@@ -316,8 +316,21 @@
       bufferState: null,
       slotOriginMs: null,
       slotOriginWallMs: null,
+      // The recording is written through an audio context of its own, so
+      // the file can be small enough for a slow link to carry. The browser
+      // may refuse, and the recording then uses the track as it is.
+      compressedStream: null,
     };
     session = newSession;
+    // The compressed stream is made once, here, so the recording loop
+    // stays synchronous.
+    try {
+      const compressed = await window.LumeoAudioUtils?.createCompressedStream?.(stream, {
+        sampleRate: 16000,
+        bitrate: 24000,
+      });
+      if (compressed?.stream) newSession.compressedStream = compressed;
+    } catch {}
     callbacks.applyTierToolbar?.();
 
     callbacks.setStatusText?.("翻译中");
@@ -399,6 +412,10 @@
       // Counts the audio going into the recording, so a chunk is cut on the
       // speech it holds rather than on the wall clock.
       createSampleCounter: (stream, ctx) => window.LumeoAudioUtils?.createSampleCounter?.(stream, ctx) || null,
+      // The recording is written at a rate the recogniser can use, which
+      // makes the file several times smaller. On a slow link that is the
+      // difference between keeping up and falling behind.
+      getCompressedStream: () => newSession.compressedStream || null,
       processChunk: (sessionRef, blob) => window.LumeoStandardPipeline.processChunk(sessionRef, blob, standardPipelineContext()),
       chunkMs: window.LumeoStandardPipeline.DEFAULT_CHUNK_MS || 5000,
     });

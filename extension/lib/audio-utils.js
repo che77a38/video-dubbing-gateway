@@ -237,10 +237,43 @@
     }
   }
 
+  // Record the audio in a smaller form.
+  //
+  // The recorder writes a fixed bit rate whatever the audio coming in
+  // looks like, so a track that is still at the video's own rate produces
+  // a file several times larger than the recogniser needs.
+  //
+  // The bit rate can be set, but only on a stream the browser has
+  // processed: asking the recorder for a small rate on the raw track
+  // gives an empty file. So the track goes through an audio context of
+  // our own first, and the rate is asked for on the way out.
+  //
+  // The recording is given its own context rather than the one the dubbing
+  // plays through, so the two do not share a clock.
+  //
+  // Returns null when the browser will not do it, and the caller records
+  // the track as it is then.
+  async function createCompressedStream(stream, { sampleRate = 16000, bitrate = 24000 } = {}) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx || !stream) return null;
+      const ctx = new AudioCtx({ sampleRate });
+      const source = ctx.createMediaStreamSource(stream);
+      const dest = ctx.createMediaStreamDestination();
+      source.connect(dest);
+      // A short wait lets the graph settle, so the first frames are not lost.
+      await new Promise((r) => setTimeout(r, 200));
+      return { stream: dest.stream, ctx, bitrate };
+    } catch (err) {
+      return null;
+    }
+  }
+
   window.LumeoAudioUtils = {
     __loaded: true,
     DEFAULT_RECORDER_MIMES,
     MIN_PLAYBACK_RATE,
+    createCompressedStream,
     setPlaybackRate,
     createSampleCounter,
     findVideo,
