@@ -521,13 +521,32 @@
       ? Number(context.requestAttempts)
       : 3;
 
-    const fetchWithDeadline = async (url, init) => {
+    //
+    // One request at a time per kind of request.
+    //
+    // The gateway does not take three recognitions at once: one comes back
+    // and the others hang until they are given up on. So each kind waits
+    // its turn.
+    //
+    // But the kinds do not wait for each other. The recognition of the
+    // next chunk runs while the previous chunk is being translated, and
+    // the synthesis of one runs while the next is being recognised. The
+    // dubbing is a pipeline rather than one long queue, and the line
+    // reaches the viewer that much sooner.
+    //
+    // The queue is per kind, so the queue is told which kind this is.
+    const queueFor = (kind) => {
+      const queues = (sessionRef.requestQueues = sessionRef.requestQueues || {});
+      return (queues[kind] = queues[kind] || Promise.resolve());
+    };
+
+    const fetchWithDeadline = async (url, init, kind) => {
       // The queue hands the turn over when the request before it is done,
       // whatever happened to it.
       let release = () => {};
       const turn = new Promise((resolve) => { release = resolve; });
-      const previous = sessionRef.requestChain || Promise.resolve();
-      sessionRef.requestChain = previous.then(() => turn, () => turn);
+      const previous = queueFor(kind || "other");
+      sessionRef.requestQueues[kind || "other"] = previous.then(() => turn, () => turn);
 
       await previous;
       try {
@@ -586,7 +605,7 @@
         headers: { Authorization: "Bearer " + kymaKey },
         body: formData,
         signal: sessionRef.abortController.signal,
-      });
+      }, "transcription");
     } catch (err) {
       if (!isCurrent()) return;
       if (err?.name === "AbortError" && sessionRef.abortController?.signal?.aborted) return;
@@ -643,7 +662,7 @@
           temperature: 0.2,
         }),
         signal: sessionRef.abortController.signal,
-      });
+      }, "translation");
     } catch (err) {
       if (!isCurrent()) return;
       if (err?.name === "AbortError" && sessionRef.abortController?.signal?.aborted) return;
@@ -703,7 +722,7 @@
         },
         body: JSON.stringify(speechBody),
         signal: sessionRef.abortController.signal,
-      });
+      }, "speech");
     } catch (err) {
       if (!isCurrent()) return;
       if (err?.name === "AbortError" && sessionRef.abortController?.signal?.aborted) return;

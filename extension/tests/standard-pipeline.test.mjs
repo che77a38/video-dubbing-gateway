@@ -975,20 +975,28 @@ describe("pipelines/standard.js", () => {
 
   // The gateway is reached over the public address, and it does not take
   // three recognitions at once: one comes back and the others hang. So the
-  // requests take their turn, and one that fails is tried again.
-  it("makes one request at a time", async () => {
+  // recognitions take their turn.
+  //
+  // The kinds do not wait for each other, though: the recognition of the
+  // next chunk runs while the previous chunk is being translated, and the
+  // synthesis of one runs while the next is being recognised. The dubbing
+  // is a pipeline rather than one long queue, and the line reaches the
+  // viewer that much sooner.
+  it("makes one request of a kind at a time, but overlaps the kinds", async () => {
     const session = { token: 31, kymaKey: "k", audioCtx: { currentTime: 0 }, abortController: new AbortController() };
-    let inFlight = 0;
-    let peak = 0;
+    const inFlight = { transcription: 0, translation: 0, speech: 0 };
+    const peak = { transcription: 0, translation: 0, speech: 0 };
     const order = [];
     const fetch = vi.fn(async (url) => {
-      inFlight += 1;
-      peak = Math.max(peak, inFlight);
+      const kind = String(url).includes("transcriptions") ? "transcription"
+        : String(url).includes("chat/completions") ? "translation" : "speech";
+      inFlight[kind] += 1;
+      peak[kind] = Math.max(peak[kind], inFlight[kind]);
       await new Promise((r) => setTimeout(r, 10));
-      order.push(String(url).split("/").pop());
-      inFlight -= 1;
-      if (String(url).includes("transcriptions")) return { ok: true, json: async () => ({ text: "hello there" }) };
-      if (String(url).includes("chat/completions")) {
+      order.push(kind);
+      inFlight[kind] -= 1;
+      if (kind === "transcription") return { ok: true, json: async () => ({ text: "hello there" }) };
+      if (kind === "translation") {
         return { ok: true, json: async () => ({ choices: [{ message: { content: "你好" } }] }) };
       }
       return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
@@ -1013,8 +1021,55 @@ describe("pipelines/standard.js", () => {
       api.processChunk(session, blob, context),
     ]);
 
-    expect(peak).toBe(1);
+    // One of each kind at a time.
+    expect(peak.transcription).toBe(1);
+    expect(peak.translation).toBe(1);
+    expect(peak.speech).toBe(1);
     expect(order.length).toBeGreaterThan(1);
+  });
+
+  it("runs the recognition of the next chunk while the previous one is spoken", async () => {
+    const session = { token: 33, kymaKey: "k", audioCtx: { currentTime: 0 }, abortController: new AbortController() };
+    const events = [];
+    const fetch = vi.fn(async (url) => {
+      const kind = String(url).includes("transcriptions") ? "stt"
+        : String(url).includes("chat/completions") ? "tr" : "tts";
+      events.push(`start:${kind}`);
+      await new Promise((r) => setTimeout(r, 20));
+      events.push(`end:${kind}`);
+      if (kind === "stt") return { ok: true, json: async () => ({ text: "hello there" }) };
+      if (kind === "tr") {
+        return { ok: true, json: async () => ({ choices: [{ message: { content: "你好" } }] }) };
+      }
+      return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+    });
+
+    const context = {
+      getActiveSession: () => session,
+      getPageToken: () => 33,
+      getVideo: () => ({ currentTime: 0, playbackRate: 1 }),
+      getSettings: () => ({}),
+      fetch,
+      FormData: class { append() {} },
+      audioUtils: { webmBlobToWav: async () => new Blob() },
+      onChunkDone: () => {},
+    };
+    const makeBlob = (index) => Object.assign(new Blob([new Uint8Array(4096)]), {
+      __lumeoChunk: { index, sourceStartMs: index * 5000, sourceEndMs: index * 5000 + 5000 },
+    });
+
+    await Promise.all([
+      api.processChunk(session, makeBlob(0), context),
+      api.processChunk(session, makeBlob(1), context),
+    ]);
+
+    // The second recognition starts before the first synthesis ends, so
+    // the work overlaps instead of queueing up.
+    const secondStt = events.indexOf("start:stt", events.indexOf("start:stt") + 1);
+    const firstTts = events.indexOf("start:tts");
+    expect(secondStt).toBeGreaterThan(-1);
+    expect(firstTts).toBeGreaterThan(-1);
+    expect(secondStt).toBeLessThan(events.indexOf("end:tts"));
   });
 
   it("tries a failed request again before giving up", async () => {
