@@ -1509,4 +1509,70 @@ describe("pipelines/standard.js", () => {
     expect(body.bitrate).toBe(24);
   });
 
+  it("keeps only the words that belong to this chunk", async () => {
+    // The chunk begins with the last second of the one before it, so the
+    // words in that part belong to the earlier chunk and were already
+    // said then.
+    //
+    // A word that straddles the boundary is kept: the repeat holds all of
+    // it, so it comes back whole in this chunk.
+    const session = {
+      token: 7,
+      kymaKey: "kyma-test",
+      audioCtx: {
+        currentTime: 0,
+        createBufferSource: () => ({ connect() {}, start() {}, stop() {}, playbackRate: { value: 1 }, addEventListener() {} }),
+        decodeAudioData: async () => ({ duration: 1, getChannelData: () => new Float32Array(1), numberOfChannels: 1 }),
+      },
+      outputGain: { connect: vi.fn(), gain: { value: 1 } },
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+    };
+    const formData = { append: vi.fn() };
+    const fetch = vi.fn(async (url) => {
+      if (url.endsWith("/audio/transcriptions")) {
+        return {
+          ok: true,
+          json: async () => ({
+            words: [
+              { word: "Because", start: 100, end: 400 },
+              { word: "the", start: 400, end: 700 },
+              // This one starts before the boundary and ends after it, so
+              // it is kept: the repeat holds all of it.
+              { word: "way", start: 800, end: 1100 },
+              { word: "we're", start: 1100, end: 1500 },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "因为" } }] }) };
+      if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8), headers: { get: () => "audio/opus" } };
+      throw new Error("unexpected url");
+    });
+    const blob = { size: 3000, __lumeoOverlapMs: 1000 };
+
+    await api.processChunk(session, blob, {
+      getActiveSession: () => session,
+      getPageToken: () => 7,
+      getSettings: () => ({ targetLanguage: "zh", standardVoice: "zh_female_1" }),
+      langNameByCode: { zh: "Chinese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
+      fetch,
+      FormData: vi.fn(function () { return formData; }),
+      parseKymaError: vi.fn(),
+    });
+
+    // The text that is translated is the text of the words that belong
+    // here: the ones that ended before the boundary are gone, and the one
+    // that straddles it is kept.
+    const chat = fetch.mock.calls.find(([url]) => url.endsWith("/chat/completions"));
+    expect(chat).toBeTruthy();
+    expect(chat[1].body).toContain("way we're");
+    expect(chat[1].body).not.toContain("Because");
+    // The request asks for the words as well as the text.
+    const granularity = formData.append.mock.calls.find(([name]) => name === "granularity");
+    expect(granularity?.[1]).toBe("word");
+  });
+
 });

@@ -678,6 +678,10 @@
             sourceStartMs,
             sourceEndMs,
           };
+          // How much of the chunk is the repeat of the one before it, in
+          // milliseconds of audio. The words in that part belong to the
+          // earlier chunk.
+          blob.__lumeoOverlapMs = Math.round(overlapSeconds * 1000);
           // The last second of the chunk travels with it, so the next
           // chunk can repeat it and give the recogniser the words that
           // fall on the boundary.
@@ -929,6 +933,11 @@
     formData.append("file", wavBlob, wavName);
     formData.append("model", sttModel);
     formData.append("response_format", "json");
+    // The words are asked for as well as the text, so the part of the
+    // chunk that repeats the one before it can be told from the words
+    // that belong here. A gateway that does not know the request still
+    // answers with the text alone.
+    formData.append("granularity", "word");
 
     // The tail of the previous chunk goes in front of this one.
     //
@@ -969,6 +978,21 @@
 
     const transcription = await transcriptionResponse.json().catch(() => ({}));
     markStep(sessionRef, "识别返回");
+
+    // The chunk begins with the last second of the one before it, so the
+    // words in that part belong to the earlier chunk and are dropped
+    // here: they were already said then.
+    //
+    // A word that straddles the boundary is kept, because the repeat
+    // holds all of it: the earlier chunk had only part of it, so it comes
+    // back whole in this one.
+    const overlapMs = Number(blob?.__lumeoOverlapMs) || 0;
+    const words = Array.isArray(transcription.words) ? transcription.words : null;
+    if (overlapMs > 0 && words?.length) {
+      const mine = words.filter((w) => Number(w?.end) > overlapMs);
+      const text = mine.map((w) => String(w?.word ?? "")).join(" ").replace(/\s+/g, " ").trim();
+      if (text) transcription.text = text;
+    }
     // This chunk's tail is what the next chunk repeats.
     if (blob?.__lumeoTail) sessionRef.pendingTail = blob.__lumeoTail;
     // The recogniser writes a note when it hears music in the background.
