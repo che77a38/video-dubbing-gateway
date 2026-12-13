@@ -426,8 +426,13 @@
       // The picture is held back by crawling, not by being paused. A
       // paused video hands the recorder silence, and the dub could then
       // never get ahead of the picture to release it.
+      //
+      // The rate it starts at is the rate the buffer is built at, not the
+      // slowest a browser accepts. A picture at that slowest rate looks
+      // broken to a viewer, and the buffer is built in a second or two
+      // anyway.
       try {
-        window.LumeoAudioUtils?.setPlaybackRate?.(videoEl, 0.0625);
+        window.LumeoAudioUtils?.setPlaybackRate?.(videoEl, 0.8);
         if (videoEl.paused) videoEl.play().catch(() => {});
       } catch {}
       // The controller owns the picture from here on: it releases it once the

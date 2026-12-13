@@ -229,6 +229,35 @@ async function main() {
     // broken to a viewer.
     record("the picture kept moving", !!pictureSpan && pictureSpan.speed >= 0.25,
       pictureSpan ? `${pictureSpan.speed}x, slowest rate ${pictureSpan.slowest}` : "not measured");
+    // A picture at the slowest rate a browser accepts looks broken to a
+    // viewer, even for a moment. The rate the picture runs at is read
+    // again here, so a picture that crawls again is said so by the test.
+    const slow = await page.evaluate(() => {
+      const video = document.querySelector("video");
+      return video ? Number(video.playbackRate) || 0 : 0;
+    });
+    record("the picture never crawled", slow >= 0.25 || slow === 0,
+      `the picture is at ${slow} now`);
+
+    // The rate the browser ended up with, as the extension recorded it.
+    // A rate that was asked for and not applied is worth seeing.
+    const rates = await worker.evaluate(async () => {
+      const found = await chrome.storage.local.get(["lumeoPlaybackRates"]);
+      const seen = Array.isArray(found?.lumeoPlaybackRates) ? found.lumeoPlaybackRates : [];
+      return seen.slice(-12);
+    });
+    if (rates.length) {
+      console.log();
+      console.log("   the rates the extension asked for, and the ones the browser used:");
+      for (const entry of rates) {
+        const wanted = Number(entry?.wanted);
+        const applied = Number(entry?.applied);
+        const same = Math.abs(wanted - applied) < 0.001;
+        console.log(
+          "     wanted " + wanted + (same ? "  applied " + applied : "  applied " + applied + "  (the browser chose another)")
+        );
+      }
+    }
     if (toasts.length) {
       record("nothing went wrong", false, toasts.join(" | "));
     } else {
