@@ -112,7 +112,7 @@
   // first line would arrive long after the viewer gave up waiting. This
   // rate keeps the picture moving briskly enough for the recording to
   // hold a whole sentence, while still holding it back.
-  const PICTURE_BUILD_RATE = 0.5;
+  const PICTURE_BUILD_RATE = 0.8;
   // The picture never runs faster than this to catch up, so the viewer does
   // not see a lurch.
   const MAX_VIDEO_CATCHUP_RATE = 1.05;
@@ -847,6 +847,11 @@
     if (!isCurrent()) return;
     if (!translationResponse.ok) {
       const body = await translationResponse.text().catch(() => "");
+      // The original text was put on the screen when it was recognised.
+      // Leaving it there with no translation beside it looks like a line
+      // that was never translated, so the target line is cleared and the
+      // failure is reported instead.
+      context.onTargetText?.("");
       context.onError?.(parseKymaError(translationResponse.status, body));
       return;
     }
