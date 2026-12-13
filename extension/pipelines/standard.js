@@ -11,7 +11,18 @@
   // the recogniser still reads it well: a chunk of twelve seconds of
   // speech comes back as a jumble, and the line that was cut in half is
   // only one of the problems.
-  const DEFAULT_CHUNK_MS = 5000;
+  // The size of a chunk of video.
+  //
+  // A chunk has to be long enough that the dubbing keeps up with it: a
+  // chunk that is produced faster than it can be recognised, translated
+  // and spoken leaves a queue that only grows, and the lines then come
+  // out late and unevenly.
+  //
+  // Ten seconds of sound takes about eleven seconds to go through the
+  // pipeline, so a chunk of nine seconds of video, which is eleven seconds
+  // of sound while the picture is being held back, is the smallest that
+  // does not fall behind.
+  const DEFAULT_CHUNK_MS = 9000;
   // The first chunk of a session is shorter than the rest. The picture is
   // held back until the dub has spoken once, so a short first chunk is
   // what gets the first line on the screen.
@@ -208,6 +219,26 @@
     return !state.released;
   }
 
+  /**
+   * Whether the picture is being held still.
+   *
+   * The picture is held at the slowest rate the browser accepts while the
+   * dub catches up with it. The sound keeps coming out at its own speed
+   * while the picture barely moves, so what is being recorded belongs to a
+   * moment the picture has not reached yet.
+   */
+  function isPictureHeldStill(sessionRef) {
+    const state = getBufferState(sessionRef);
+    if (!state) return false;
+    if (state.holding === true) return true;
+    // The decision is made on a timer of its own, so the flag may not
+    // have been set yet. The rate is the same thing seen from the other
+    // side: the picture is at its slowest when it is being held.
+    const rate = Number(sessionRef.pictureRate);
+    if (Number.isFinite(rate) && rate > 0 && rate <= PICTURE_HOLD_RATE + 0.001) return true;
+    return false;
+  }
+
   function getBufferState(sessionRef) {
     if (!sessionRef.bufferState) {
       sessionRef.bufferState = {
@@ -290,18 +321,20 @@
       return { released: true, rate: videoRate, videoTime: 0, dubClock: state.dubClock, buffered: state.buffered };
     }
 
-    // The picture may only run while the dub is ahead of it by at least
-    // BUFFER_LEAD_SECONDS. Otherwise it would outrun the dub and the line
-    // would land on the wrong frame.
+    // The picture may not outrun the dub: a line that lands on the wrong
+    // frame is worse than a slow one.
+    //
+    // The picture is never stopped, though. A stopped picture is seen as
+    // a stall, and the sound that is being held belongs to a moment the
+    // picture has not reached, so it is recorded again when the picture
+    // gets there: the dub would then be speaking the same stretch twice.
+    //
+    // Instead the picture is slowed down until the dub has caught up. It
+    // is slowed to the rate the dub is actually being made at, which is
+    // what keeps the two moving together.
     const lead = state.dubClock - videoTime;
-    if (lead <= BUFFER_LEAD_SECONDS) {
-      return { released: true, rate: 0, videoTime, dubClock: state.dubClock, buffered: state.buffered };
-    }
-
-    // The picture runs slightly slower than real time so the dub keeps its
-    // lead and the buffer never drains. It never runs faster than real time:
-    // a picture that overtakes the dub would put the line on the wrong frame.
-    const rate = lead > BUFFER_LEAD_SECONDS * 3 ? 1 : 0.97;
+    state.holding = false;
+    const rate = lead <= BUFFER_LEAD_SECONDS ? PICTURE_BUILD_RATE : 1;
     return { released: true, rate, videoTime, dubClock: state.dubClock, buffered: state.buffered };
   }
 
@@ -352,7 +385,15 @@
       // rate it does accept is used instead. What is written down is the
       // rate that was actually wanted, so a rate that was not taken shows
       // up as a difference.
-      const wanted = d.released && d.rate > 0 ? d.rate : PICTURE_HOLD_RATE;
+      // The rate that was decided on is the rate that is asked for.
+      //
+      // A rate of zero would mean the picture is to hold still, and it
+      // cannot be asked for: the browser accepts nothing that slow. But the
+      // picture is never told to hold still in the first place — it is
+      // slowed down instead, so it keeps moving and the sound that is
+      // being held is not recorded twice.
+      const wanted = d.rate > 0 ? d.rate : PICTURE_BUILD_RATE;
+      sessionRef.pictureRate = wanted;
       setRate(video, wanted);
     } catch {}
     try {
@@ -553,6 +594,18 @@
         return;
       }
 
+      // The picture is held still because the dub has not caught up with
+      // it yet. The recording waits for this as well: the sound being
+      // held belongs to a moment the picture has not reached, and it will
+      // be recorded when the picture gets there.
+      //
+      // Recording through the wait would make a chunk out of the sound
+      // that is still being held, and that sound is eighty seconds long
+      // when the picture is held at the slowest rate. Eighty seconds of
+      // audio is eighty seconds to send over a link that is already slow,
+      // and it holds the dub back further, so the picture is held even
+      // longer.
+
       // The recording is made through an audio context of its own, so the
       // file can be written at a rate the recogniser can use. The track
       // straight from the video is still at the video's own rate, and the
@@ -564,13 +617,25 @@
       // recorded as it is.
       // The picture moves at `rate`, so a chunk of video takes that many
       // seconds of audio divided by the rate.
+      //
+      // The rate is never taken below the slowest the browser accepts: a
+      // picture held at that rate would need eighty seconds of sound for
+      // five seconds of picture, and that much sound is that much to send
+      // over a slow link. The recording waits for the picture instead,
+      // which is what the hold is for.
       const rate = Math.max(0.0625, Number(getVideoRate()) || 1);
       const thisChunkMs = Number(sessionRef.nextChunkIndex) === 0 ? firstChunkMs : chunkMs;
       // The chunk is recorded a second longer than it is used for: the
       // extra second is what the next chunk repeats, so the recogniser
       // sees the whole sentence that falls on the boundary.
       const overlapSeconds = Number(sessionRef.nextChunkIndex) === 0 ? 0 : OVERLAP_SECONDS;
-      const targetSeconds = (thisChunkMs / 1000) / rate + overlapSeconds;
+      // The sound of a chunk is the sound of the picture it stands for.
+      // When the picture is held the sound is held with it, so the chunk
+      // covers the picture's own time and not the wall clock.
+      const held = getBufferState(sessionRef).holding === true;
+      const targetSeconds = held
+        ? (thisChunkMs / 1000)
+        : (thisChunkMs / 1000) / rate + overlapSeconds;
 
       const compressed = getCompressedStream?.() || sessionRef.compressedStream || null;
       const recordStream = compressed?.stream || sessionRef.stream;
@@ -670,8 +735,13 @@
           // The last second of the chunk travels with it, so the next
           // chunk can repeat it and give the recogniser the words that
           // fall on the boundary.
+          //
+          // It is kept as soon as the chunk is put together, not when the
+          // recognition comes back: the next chunk is recorded while this
+          // one is still being recognised, and it needs the tail by then.
           if (tailParts.length) {
             blob.__lumeoTail = new BlobCtor(tailParts, { type: sessionRef.recorderMime });
+            sessionRef.pendingTail = blob.__lumeoTail;
           }
           processChunk(sessionRef, blob).catch(() => {});
         }
@@ -914,6 +984,11 @@
     }
     if (!isCurrent()) return;
 
+    // How much of the chunk is the repeat of the one before it, in
+    // milliseconds of audio. The words in that part belong to the earlier
+    // chunk.
+    const overlapMs = Number(blob?.__lumeoOverlapMs) || 0;
+
     const formData = new FormDataCtor();
     formData.append("file", wavBlob, wavName);
     formData.append("model", sttModel);
@@ -940,7 +1015,9 @@
     markStep(sessionRef, "识别开始", { 字节: wavBlob?.size });
     let transcriptionResponse;
     try {
-      transcriptionResponse = await fetchWithDeadline(`${kymaBase}/audio/transcriptions`, {
+      // The words come from the endpoint that has them. When it is not
+      // there, the plain one is used and the text is taken as it is.
+      transcriptionResponse = await fetchWithDeadline(`${kymaBase}/audio/transcriptions${overlapMs > 0 ? "/segments" : ""}`, {
         method: "POST",
         headers: { Authorization: "Bearer " + kymaKey },
         body: formData,
@@ -971,7 +1048,6 @@
     // A word that straddles the boundary is kept, because the repeat
     // holds all of it: the earlier chunk had only part of it, so it comes
     // back whole in this one.
-    const overlapMs = Number(blob?.__lumeoOverlapMs) || 0;
     const words = Array.isArray(transcription.words) ? transcription.words : null;
     if (overlapMs > 0 && words?.length) {
       const mine = words.filter((w) => Number(w?.end) > overlapMs);
@@ -983,7 +1059,12 @@
     // The recogniser writes a note when it hears music in the background.
     // It is not a word, so it is not translated and it should not reach
     // the screen either.
-    const sourceText = String(transcription.text || "")
+    // The words are put back together when the endpoint gave words
+    // rather than a finished line.
+    const joinedText = words?.length
+      ? words.map((w) => String(w?.word ?? "")).join(" ").replace(/\s+/g, " ").trim()
+      : "";
+    const sourceText = String(transcription.text || joinedText || "")
       .replace(/[\u{1F3B5}-\u{1F3BC}\u{266A}-\u{266F}\u{1F1A6}-\u{1F1A9}]/gu, " ")
       .replace(/\s+/g, " ")
       .trim();

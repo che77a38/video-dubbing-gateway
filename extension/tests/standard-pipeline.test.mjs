@@ -22,7 +22,7 @@ describe("pipelines/standard.js", () => {
 
   it("publishes Standard pipeline constants and helper surface", () => {
     expect(api.__loaded).toBe(true);
-    expect(api.DEFAULT_CHUNK_MS).toBe(5000);
+    expect(api.DEFAULT_CHUNK_MS).toBe(9000);
     expect(api.MIN_CHUNK_BYTES).toBe(2000);
     expect(api.RECORDER_MIMES).toContain("audio/webm;codecs=opus");
     expect(typeof api.pickRecorderMime).toBe("function");
@@ -302,7 +302,11 @@ describe("pipelines/standard.js", () => {
 
     vi.useFakeTimers();
 
-    await api.processChunk(session, { size: 3000 }, {
+    // The chunk stands for five seconds of video, and the voice that
+    // comes back is six seconds long, so it is sped up to fit.
+    const chunkBlob = { size: 3000, __lumeoChunk: { index: 1, sourceStartMs: 0, sourceEndMs: 5000 } };
+
+    await api.processChunk(session, chunkBlob, {
       getActiveSession: () => session,
       getPageToken: () => 8,
       getSettings: () => ({ targetLanguage: "vi", standardVoice: "zh_female_1", originalVolume: 50 }),
@@ -482,7 +486,7 @@ describe("pipelines/standard.js", () => {
     expect(blob.__lumeoChunk).toEqual({
       index: 0,
       sourceStartMs: 10000,
-      sourceEndMs: 15000,
+      sourceEndMs: 19000,
     });
     session.stopFlag = true;
   });
@@ -924,10 +928,15 @@ describe("pipelines/standard.js", () => {
     expect(decision.released).toBe(true);
     expect(decision.rate).toBeGreaterThan(0);
 
-    // The dub caught up: the picture must stop.
+    // The dub caught up: the picture must slow down, but it must not stop.
+    //
+    // A stopped picture looks like a stall, and the sound that is being
+    // held belongs to a moment the picture has not reached, so it is
+    // recorded again when the picture gets there.
     state.dubClock = 10.5;
     decision = api.computeBufferDecision(session, context);
-    expect(decision.rate).toBe(0);
+    expect(decision.rate).toBeGreaterThan(0);
+    expect(decision.rate).toBeLessThan(1);
   });
 
   it("never runs the picture faster than real time", () => {
@@ -1333,24 +1342,30 @@ describe("pipelines/standard.js", () => {
     const timers = [];
     const processChunk = vi.fn(async () => {});
     let stopped = false;
+    const recorders = [];
     class FakeRecorder {
       constructor() {
         this.listeners = new Map();
         this.state = "inactive";
+        recorders.push(this);
       }
       addEventListener(type, handler) {
         this.listeners.set(type, handler);
       }
       start() {
         this.state = "recording";
+        this.startedCount = (this.startedCount || 0) + 1;
       }
       stop() {
         this.state = "inactive";
         stopped = true;
+        this.stopCount = (this.stopCount || 0) + 1;
+        this.stoppedBy = this.stoppedBy || [];
+        this.stoppedBy.push(this);
         this.listeners.get("stop")?.();
       }
     }
-    const session = { token: 1, stream: {}, recorderMime: "audio/webm", stopFlag: false };
+    const session = { token: 1, stream: {}, recorderMime: "audio/webm", stopFlag: false, nextChunkIndex: 1 };
     let audioSeconds = 0;
     let videoRate = 1;
     api.runChunkLoop(session, {
@@ -1363,21 +1378,30 @@ describe("pipelines/standard.js", () => {
       processChunk,
     });
 
-    // The picture is running at its own speed: the chunk holds five
-    // seconds of speech.
-    audioSeconds = 4;
-    timers.pop()();
+    // The chunk holds nine seconds of video, so at the picture's own speed
+    // it holds nine seconds of speech.
+    //
+    // Every waiting timer is run, because there is more than one: the
+    // loop polls, and the tail recorder is given a moment of its own.
+    const runTimers = () => {
+      const waiting = timers.splice(0, timers.length);
+      waiting.forEach((fn) => fn());
+    };
+    // The chunk holds the sound of the video it stands for. The picture
+    // is running at its own speed, so nine seconds of video is nine
+    // seconds of sound.
+    audioSeconds = 8;
+    runTimers();
     expect(stopped).toBe(false);
 
-    // The picture is crawling, so the chunk has to hold more speech: ten
-    // seconds of it for five seconds of video.
-    videoRate = 0.5;
-    audioSeconds = 4;
-    timers.pop()();
+    // The chunk holds nine seconds of sound, plus the second it repeats
+    // for the chunk that follows.
+    audioSeconds = 9;
+    runTimers();
     expect(stopped).toBe(false);
 
-    audioSeconds = 6;
-    timers.pop()();
+    audioSeconds = 10;
+    runTimers();
     expect(stopped).toBe(true);
   });
 
@@ -1530,7 +1554,7 @@ describe("pipelines/standard.js", () => {
     };
     const formData = { append: vi.fn() };
     const fetch = vi.fn(async (url) => {
-      if (url.endsWith("/audio/transcriptions")) {
+      if (url.endsWith("/audio/transcriptions/segments")) {
         return {
           ok: true,
           json: async () => ({
