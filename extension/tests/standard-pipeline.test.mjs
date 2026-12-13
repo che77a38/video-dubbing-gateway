@@ -76,13 +76,14 @@ describe("pipelines/standard.js", () => {
       processChunk,
     });
     // The loop polls for the audio to cover the chunk rather than waiting
-    // for a fixed number of milliseconds.
+    // for a fixed number of milliseconds. Every timer that is waiting is
+    // run, because there is more than one: the loop polls, and the tail
+    // recorder is given a moment of its own.
     audioSeconds = 10;
     let guard = 0;
-    while (!processChunk.mock.calls.length && guard < 5) {
-      const fn = timers[timers.length - 1];
-      timers.pop();
-      fn();
+    while (!processChunk.mock.calls.length && guard < 12) {
+      const waiting = timers.splice(0, timers.length);
+      waiting.forEach((fn) => fn());
       guard += 1;
     }
     session.stopFlag = true;

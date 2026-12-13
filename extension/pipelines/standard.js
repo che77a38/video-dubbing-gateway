@@ -614,12 +614,21 @@
       // The two recorders read the same stream, so the tail holds the
       // audio of the chunk's own end rather than what comes after it.
       let tailRecorder = null;
+      let tailStopped = false;
+      let tailStarted = false;
+      let mainStopped = false;
       const tailParts = [];
       if (overlapSeconds > 0) {
         try {
           tailRecorder = new Recorder(recordStream, recordOptions);
           tailRecorder.addEventListener("dataavailable", (event) => {
             if (event.data && event.data.size > 0) tailParts.push(event.data);
+          });
+          // The tail's own last piece arrives after it is stopped, so the
+          // chunk waits for it before it is put together.
+          tailRecorder.addEventListener("stop", () => {
+            tailStopped = true;
+            if (mainStopped) finishChunk();
           });
         } catch {
           tailRecorder = null;
@@ -640,6 +649,10 @@
       let chunkFinished = false;
       const finishChunk = () => {
         if (chunkFinished) return;
+        // The tail is still on its way, so the chunk is not put together
+        // yet: without it the next chunk has no context to repeat. A tail
+        // that never started is not waited for.
+        if (tailRecorder && tailStarted && !tailStopped) return;
         chunkFinished = true;
         wallNow = now();
         if (sessionRef !== getActiveSession() || sessionRef.stopFlag) return;
@@ -676,6 +689,7 @@
         cycle();
       };
       recorder.addEventListener("stop", () => {
+        mainStopped = true;
         // The last piece of the recording may still be on its way, so the
         // chunk is put together when the data arrives rather than here.
         setTimer(finishChunk, 120);
@@ -740,7 +754,6 @@
       let pollTimer = null;
       // The tail recorder is started a second before the chunk ends, so
       // it holds the last second of the chunk and nothing else.
-      let tailStarted = false;
       const startTailIfDue = () => {
         if (!tailRecorder || tailStarted) return;
         const seconds = counter ? counter.seconds() : null;
@@ -748,7 +761,14 @@
         const left = (targetSeconds - (seconds != null ? seconds : elapsed / 1000));
         if (left <= overlapSeconds && left > -0.5) {
           tailStarted = true;
-          try { tailRecorder.start(); } catch {}
+          try {
+            tailRecorder.start();
+          } catch {
+            // The browser would not let the tail recorder start, so there
+            // is no tail to wait for.
+            tailStopped = true;
+            tailStarted = false;
+          }
         }
       };
 
