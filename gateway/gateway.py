@@ -2472,10 +2472,50 @@ async def voices(request: Request) -> dict[str, Any]:
     }
 
 
+def _join_audio(first: bytes, second: bytes) -> bytes:
+    """Put two recordings one after the other.
+
+    The two are joined with ffmpeg, which reads either form and writes one
+    back. When ffmpeg is not there the second recording is used on its
+    own: a chunk that is missing its context is still better than no
+    chunk at all.
+    """
+    if not shutil.which("ffmpeg"):
+        return second
+    with tempfile.TemporaryDirectory() as tmp:
+        first_path = Path(tmp) / "first.bin"
+        second_path = Path(tmp) / "second.bin"
+        out_path = Path(tmp) / "joined.opus"
+        first_path.write_bytes(first)
+        second_path.write_bytes(second)
+        try:
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-i", str(first_path), "-i", str(second_path),
+                    "-filter_complex", "[0:a][1:a]concat=n=2:v=0:a=1",
+                    # The format has to be named: the file has no extension
+                    # that would tell ffmpeg what to write, and without it
+                    # the encoder refuses the output.
+                    "-f", "opus", "-c:a", "libopus", "-b:a", "32k", str(out_path),
+                ],
+                check=True,
+                capture_output=True,
+                timeout=60,
+            )
+        except (subprocess.SubprocessError, OSError) as exc:
+            LOG.warning("could not join the recordings: %s", exc)
+            return second
+        try:
+            return out_path.read_bytes()
+        except OSError:
+            return second
+
+
 @app.post("/audio/transcriptions")
 async def transcriptions(
     request: Request,
     file: UploadFile = File(...),
+    tail: UploadFile | None = File(None),
     model: str = Form("whisper-v3-turbo"),
     response_format: str = Form("json"),
     language: str = Form(""),
@@ -2484,6 +2524,21 @@ async def transcriptions(
     audio_bytes = await file.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Empty audio payload.")
+    # A chunk of audio may come with the tail of the one before it.
+    #
+    # The recogniser only sees what is in the chunk, so a sentence that
+    # falls on the boundary comes back in pieces, and a word may be cut in
+    # half. Putting the tail of the previous chunk in front gives the
+    # recogniser the context it was missing, and the pieces come back as a
+    # whole.
+    #
+    # The two are joined here rather than in the browser: the browser can
+    # only hand over what it recorded, and joining two recordings means
+    # putting a container back together, which is a thing to get wrong.
+    if tail is not None:
+        tail_bytes = await tail.read()
+        if tail_bytes:
+            audio_bytes = await asyncio.to_thread(_join_audio, tail_bytes, audio_bytes)
     # One transcription at a time. The recogniser's own lock would do this
     # too, but taking the slot here means the wait is visible and the
     # request that queues is one the caller can see being queued.

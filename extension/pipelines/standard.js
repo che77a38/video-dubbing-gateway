@@ -3,11 +3,31 @@
 
   if (window.LumeoStandardPipeline?.__loaded) return;
 
+  // The size of a chunk of video.
+  //
+  // A chunk has to be long enough that a sentence is not cut in half: the
+  // recogniser only sees what is in the chunk, so a sentence that falls on
+  // the boundary comes back in pieces. It also has to be short enough that
+  // the recogniser still reads it well: a chunk of twelve seconds of
+  // speech comes back as a jumble, and the line that was cut in half is
+  // only one of the problems.
   const DEFAULT_CHUNK_MS = 5000;
   // The first chunk of a session is shorter than the rest. The picture is
   // held back until the dub has spoken once, so a short first chunk is
   // what gets the first line on the screen.
   const FIRST_CHUNK_MS = 2000;
+
+  // How much of a chunk is recorded again in the next one.
+  //
+  // The recogniser only sees what is in the chunk, so a sentence that
+  // falls on the boundary comes back in pieces, and a word may be cut in
+  // half. Recording a second of the chunk again in the one that follows
+  // gives the recogniser the context it was missing.
+  //
+  // A second is enough: it covers the longest word in a language that is
+  // written without spaces, which is two or three characters and well
+  // under half a second at any normal speed.
+  const OVERLAP_SECONDS = 1;
   // Kyma serves exact model ids only; the Gemini model chosen for direct
   // Gemini translation is not a Kyma id.
   const KYMA_TRANSLATE_MODEL = "gemini-3.5-flash-lite";
@@ -557,6 +577,16 @@
       // The context is made once when the session starts, so the loop
       // stays synchronous. When the browser will not do it, the track is
       // recorded as it is.
+      // The picture moves at `rate`, so a chunk of video takes that many
+      // seconds of audio divided by the rate.
+      const rate = Math.max(0.0625, Number(getVideoRate()) || 1);
+      const thisChunkMs = Number(sessionRef.nextChunkIndex) === 0 ? firstChunkMs : chunkMs;
+      // The chunk is recorded a second longer than it is used for: the
+      // extra second is what the next chunk repeats, so the recogniser
+      // sees the whole sentence that falls on the boundary.
+      const overlapSeconds = Number(sessionRef.nextChunkIndex) === 0 ? 0 : OVERLAP_SECONDS;
+      const targetSeconds = (thisChunkMs / 1000) / rate + overlapSeconds;
+
       const compressed = getCompressedStream?.() || sessionRef.compressedStream || null;
       const recordStream = compressed?.stream || sessionRef.stream;
       const recordOptions = compressed
@@ -572,6 +602,27 @@
         } catch {
           setTimer(cycle, retryErrorMs);
           return;
+        }
+      }
+
+      // A second recorder that is started a second before the chunk ends,
+      // so it holds exactly the last second of the chunk. That second is
+      // what the next chunk repeats: it gives the recogniser the context
+      // it would otherwise be missing, and the words that fall on the
+      // boundary come back whole.
+      //
+      // The two recorders read the same stream, so the tail holds the
+      // audio of the chunk's own end rather than what comes after it.
+      let tailRecorder = null;
+      const tailParts = [];
+      if (overlapSeconds > 0) {
+        try {
+          tailRecorder = new Recorder(recordStream, recordOptions);
+          tailRecorder.addEventListener("dataavailable", (event) => {
+            if (event.data && event.data.size > 0) tailParts.push(event.data);
+          });
+        } catch {
+          tailRecorder = null;
         }
       }
 
@@ -614,6 +665,12 @@
             sourceStartMs,
             sourceEndMs,
           };
+          // The last second of the chunk travels with it, so the next
+          // chunk can repeat it and give the recogniser the words that
+          // fall on the boundary.
+          if (tailParts.length) {
+            blob.__lumeoTail = new BlobCtor(tailParts, { type: sessionRef.recorderMime });
+          }
           processChunk(sessionRef, blob).catch(() => {});
         }
         cycle();
@@ -675,27 +732,46 @@
       // speech the recording holds however slowly the picture is moving.
       // The audio in a chunk has to cover the video the chunk stands for.
       // The picture moves at `rate`, so a chunk of video takes that many
-      // seconds of audio divided by the rate.
-      const rate = Math.max(0.0625, Number(getVideoRate()) || 1);
       // The first chunks are short, so the first line reaches the viewer
       // sooner; after that a chunk covers a whole sentence.
-      const thisChunkMs = Number(sessionRef.nextChunkIndex) === 0 ? firstChunkMs : chunkMs;
-      const targetSeconds = (thisChunkMs / 1000) / rate;
       const counter = createSampleCounter?.(sessionRef.stream, sessionRef.audioCtx) || null;
       const maxWallMs = Math.max(thisChunkMs * 4, 30_000);
       const wallStart = now();
       let pollTimer = null;
+      // The tail recorder is started a second before the chunk ends, so
+      // it holds the last second of the chunk and nothing else.
+      let tailStarted = false;
+      const startTailIfDue = () => {
+        if (!tailRecorder || tailStarted) return;
+        const seconds = counter ? counter.seconds() : null;
+        const elapsed = now() - wallStart;
+        const left = (targetSeconds - (seconds != null ? seconds : elapsed / 1000));
+        if (left <= overlapSeconds && left > -0.5) {
+          tailStarted = true;
+          try { tailRecorder.start(); } catch {}
+        }
+      };
+
       const cutWhenTheAudioCoversTheSpan = () => {
         const seconds = counter ? counter.seconds() : null;
         const elapsed = now() - wallStart;
         const covered = seconds != null ? seconds >= targetSeconds : elapsed >= maxWallMs;
         if (covered || elapsed >= maxWallMs) {
+          startTailIfDue();
           try {
             if (recorder.state !== "inactive") recorder.stop();
           } catch {}
+          // The tail recorder needs a moment of its own to hand over the
+          // last second it heard.
+          if (tailRecorder && tailRecorder.state !== "inactive") {
+            setTimer(() => {
+              try { if (tailRecorder.state !== "inactive") tailRecorder.stop(); } catch {}
+            }, 250);
+          }
           counter?.close?.();
           return;
         }
+        startTailIfDue();
         pollTimer = setTimer(cutWhenTheAudioCoversTheSpan, 120);
       };
       pollTimer = setTimer(cutWhenTheAudioCoversTheSpan, 120);
@@ -834,6 +910,19 @@
     formData.append("model", sttModel);
     formData.append("response_format", "json");
 
+    // The tail of the previous chunk goes in front of this one.
+    //
+    // The recogniser only sees what it is given, so a sentence that falls
+    // on the boundary comes back in pieces and a word may be cut in half.
+    // The gateway joins the two before it listens, and the words that
+    // straddle the boundary come back whole.
+    const previousTail = sessionRef.pendingTail || null;
+    if (previousTail) {
+      try {
+        formData.append("tail", previousTail, "tail.webm");
+      } catch {}
+    }
+
     markStep(sessionRef, "识别开始", { 字节: wavBlob?.size });
     let transcriptionResponse;
     try {
@@ -860,6 +949,8 @@
 
     const transcription = await transcriptionResponse.json().catch(() => ({}));
     markStep(sessionRef, "识别返回");
+    // This chunk's tail is what the next chunk repeats.
+    if (blob?.__lumeoTail) sessionRef.pendingTail = blob.__lumeoTail;
     // The recogniser writes a note when it hears music in the background.
     // It is not a word, so it is not translated and it should not reach
     // the screen either.
