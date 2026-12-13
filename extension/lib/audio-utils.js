@@ -231,7 +231,26 @@
     wanted = Math.max(MIN_PLAYBACK_RATE, Math.min(16, wanted));
     try {
       video.playbackRate = wanted;
-      return video.playbackRate;
+      const applied = Number(video.playbackRate);
+      // The browser may take a rate and then hold a different one. A rate
+      // that was not applied is worth knowing about, so it is recorded for
+      // a test to look at: a picture running at full speed is not the same
+      // as a picture held back, and only the value the browser ended up
+      // with says which happened.
+      if (Number.isFinite(applied)) {
+        try {
+          if (typeof chrome !== "undefined" && chrome.storage?.local) {
+            chrome.storage.local.get(["lumeoPlaybackRates"], (found) => {
+              const seen = Array.isArray(found?.lumeoPlaybackRates)
+                ? found.lumeoPlaybackRates : [];
+              seen.push({ wanted, applied, at: Date.now() });
+              // Only the last hundred are of any use.
+              chrome.storage.local.set({ lumeoPlaybackRates: seen.slice(-100) });
+            });
+          }
+        } catch {}
+      }
+      return applied;
     } catch (err) {
       return null;
     }
