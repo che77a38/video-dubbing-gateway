@@ -598,7 +598,7 @@ def _strip_emojis(text: str) -> str:
     return text
 
 
-def _join_words(words: list, reference: str = "") -> str:
+def _join_words(words: list, reference: str = "", whole: bool = False) -> str:
     """Put a sentence back together from the words the model returned.
 
     The recogniser returns one entry per character for a language that is
@@ -635,9 +635,16 @@ def _join_words(words: list, reference: str = "") -> str:
         # words says nothing about how these words are written, and
         # guessing from it would put spaces into a language that has
         # none.
+        #
+        # "whole" says the words are the whole of the recording, or a part
+        # of it that was cut out of the middle. A cut can break a word in
+        # two, so the words that were kept do not appear in the text of
+        # the whole as one string, and this test cannot be used on them.
+        # The text of the whole has already decided, and the words that
+        # were kept are of the same language.
         flat = "".join(text)
         reference_flat = "".join(str(reference).split())
-        if flat and flat in reference_flat:
+        if whole or (flat and flat in reference_flat):
             spaced = " " in reference
     if not spaced:
         # A language written without spaces: nothing to put between the
@@ -1039,6 +1046,52 @@ class FunASREngine:
         except Exception:  # noqa: BLE001 - a missing field is not a failure
             LOG.warning("funasr word extraction failed")
         return out
+
+
+def _cut_words_at(
+    words: list[dict],
+    boundary_ms: int,
+    reference_text: str = "",
+) -> tuple[str, list[dict]]:
+    """Keep the words that belong after a boundary, and join them.
+
+    A chunk of dubbing is recorded with the tail of the one before it
+    put in front, so the same words are heard twice. The tail belongs to
+    the chunk before, and the part that follows the boundary belongs to
+    this one.
+
+    A word that reaches past the boundary is kept whole, because the
+    repeat holds all of it: the chunk before had only part of it, so it
+    comes back whole here.
+
+    The words are joined with the rule that says whether the language is
+    written with spaces, so a language written without them does not grow
+    a space between its characters.
+    """
+    kept = [w for w in words if int(w.get("end") or 0) > boundary_ms]
+    if not kept:
+        return "", []
+    # The text the words were joined into before the cut says whether the
+    # language is written with spaces. Without it a language written with
+    # them would lose the space between its words.
+    #
+    # The words that were kept are only part of the recording, so they do
+    # not appear in the text of the whole as one string and the rule that
+    # asks whether they do cannot be used here. The text of the whole has
+    # already decided that, and the words that were kept are of the same
+    # language, so they are joined the same way.
+    reference = reference_text
+    if not reference:
+        for entry in words:
+            if entry.get("text"):
+                reference = str(entry.get("text"))
+                break
+    text = _join_words(
+        [str(w.get("word") or "") for w in kept],
+        reference,
+        whole=True,
+    ).strip()
+    return text, kept
 
 
 class _StreamError:
@@ -2666,6 +2719,7 @@ async def transcribe_and_translate(
     system_prompt: str = Form(""),
     context: str = Form(""),
     granularity: str = Form("sentence"),
+    boundary: str = Form(""),
 ) -> JSONResponse:
     """Recognise the audio and translate it in one request.
 
@@ -2685,6 +2739,13 @@ async def transcribe_and_translate(
     The words are only there when the caller asked for them, and the
     translation is empty when the provider could not be reached, so a
     failure is visible rather than silent.
+
+    With "boundary" the text is cut at that many milliseconds before it
+    is translated. A chunk of dubbing carries the tail of the one before
+    it, and the tail belongs to the chunk before. The cut has to fall on
+    a word, or a word is left in two pieces, so the boundary needs the
+    words and the text is joined with the rule that says whether the
+    language is written with spaces.
     """
     await access_guard(request)
     audio_bytes = await file.read()
@@ -2696,6 +2757,12 @@ async def transcribe_and_translate(
             audio_bytes = await asyncio.to_thread(_join_audio, tail_bytes, audio_bytes)
 
     want_words = str(granularity).lower() in ("word", "words")
+    boundary_ms = 0
+    try:
+        boundary_ms = int(float(boundary)) if str(boundary).strip() else 0
+    except (TypeError, ValueError):
+        boundary_ms = 0
+
     source_text = ""
     words: list[dict] = []
     segments: list[dict] = []
@@ -2704,6 +2771,8 @@ async def transcribe_and_translate(
             words = await funasr_engine.transcribe_words(audio_bytes)
             if words:
                 source_text = str(words[0].get("text") or "")
+                if boundary_ms > 0:
+                    source_text, words = _cut_words_at(words, boundary_ms, source_text)
         elif str(granularity).lower() in ("segment", "segments"):
             segments = await funasr_engine.transcribe_segments(audio_bytes)
             source_text = " ".join(str(s.get("text") or "") for s in segments).strip()
@@ -2800,6 +2869,7 @@ async def transcriptions_segments(
     file: UploadFile = File(...),
     language: str = Form(""),
     granularity: str = Form("sentence"),
+    boundary: str = Form(""),
 ) -> JSONResponse:
     """Transcription with per-segment timing and speaker labels.
 
@@ -2821,15 +2891,28 @@ async def transcriptions_segments(
     A caller joining two recordings that overlap needs that, because a
     sentence does not always begin or end on a word boundary, and a cut
     that does not land on one splits a word in two.
+
+    With "boundary" the words after that many milliseconds are kept and
+    joined, and the text of the whole is returned as well:
+        {"text": "...", "words": [...]}
     """
     await access_guard(request)
     audio_bytes = await file.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Empty audio payload.")
+    boundary_ms = 0
+    try:
+        boundary_ms = int(float(boundary)) if str(boundary).strip() else 0
+    except (TypeError, ValueError):
+        boundary_ms = 0
     if str(granularity).lower() in ("word", "words"):
         async with work_slot("transcription"):
             words = await funasr_engine.transcribe_words(audio_bytes)
         LOG.info("worded %d bytes -> %d words", len(audio_bytes), len(words))
+        if boundary_ms > 0:
+            text, words = _cut_words_at(words, boundary_ms)
+            LOG.info("cut at %d ms -> %d words kept", boundary_ms, len(words))
+            return JSONResponse({"text": text, "words": words})
         return JSONResponse({"words": words})
     async with work_slot("transcription"):
         segments = await funasr_engine.transcribe_segments(audio_bytes)

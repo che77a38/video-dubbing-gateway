@@ -1945,6 +1945,63 @@ def test_the_words_can_be_asked_for_with_their_own_timings(client, monkeypatch):
     assert body["words"][0]["end"] == 930
 
 
+def test_the_text_can_be_cut_at_a_boundary_by_the_server(client, monkeypatch):
+    """A chunk of dubbing carries the tail of the one before it.
+
+    The tail belongs to the chunk before, and the part that follows the
+    boundary belongs to this one. The cut has to fall on a word, or a word
+    is left in two pieces, so the server does the cut with the words and
+    joins them with the rule that says whether the language is written
+    with spaces.
+    """
+
+    class FakeEngine:
+        async def transcribe_words(self, audio_bytes):
+            return [
+                {"word": "Because", "start": 100, "end": 400},
+                {"word": "the", "start": 400, "end": 700},
+                {"word": "way", "start": 800, "end": 1100},
+                {
+                    "word": "we're",
+                    "start": 1200,
+                    "end": 1600,
+                    "text": "Because the way we're going",
+                },
+            ]
+
+    monkeypatch.setattr(gateway, "funasr_engine", FakeEngine())
+
+    files = {"file": ("chunk.wav", b"RIFFfake", "audio/wav")}
+    reply = client.post(
+        "/audio/transcriptions/segments",
+        files=files,
+        data={"language": "", "granularity": "word", "boundary": "1000"},
+    )
+    assert reply.status_code == 200
+    body = reply.json()
+    # "way" reaches past the boundary, so it is kept whole.
+    assert body["words"] == [
+        {"word": "way", "start": 800, "end": 1100},
+        {
+            "word": "we're",
+            "start": 1200,
+            "end": 1600,
+            "text": "Because the way we're going",
+        },
+    ]
+    assert body["text"] == "way we're"
+
+    # Without a boundary nothing is cut.
+    plain = client.post(
+        "/audio/transcriptions/segments",
+        files=files,
+        data={"language": "", "granularity": "word"},
+    )
+    assert plain.status_code == 200
+    assert len(plain.json()["words"]) == 4
+    assert "text" not in plain.json()
+
+
 def test_the_recognition_and_the_translation_can_be_asked_for_together(
     client, monkeypatch
 ):
