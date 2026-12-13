@@ -266,15 +266,15 @@ curl -X POST http://127.0.0.1:8010/v1/audio/transcriptions/segments \
 ```ini
 DIALOGUE_URL=https://api.minimaxi.com/v1/chat/completions
 DIALOGUE_TOKEN=sk-...
-DIALOGUE_MODEL=MiniMax-M3
-DIALOGUE_SYSTEM=你是一个语音助手机器人。请用简洁口语化的中文回答，控制在两句话以内。
+DIALOGUE_MODEL=MiniMax-M3.1-Flash
+DIALOGUE_SYSTEM=你是一个语音助手机器人。请用一句不超过30个字的简体中文回答，不要用markdown、列表或表情符号，不要长篇解释。回答完可以加一句简短的追问。
 ```
 
 ```json
 {
   "text": "今天天气怎么样",
   "segments": [...],
-  "reply": "今天晴，26度。",
+  "reply": "你想查哪个城市的天气？告诉我城市名。",
   "elapsed_ms": 120
 }
 ```
@@ -292,6 +292,20 @@ DIALOGUE_SYSTEM=你是一个语音助手机器人。请用简洁口语化的中�
 }
 ```
 
+### 人格设定要写长度上限
+
+回复是要**念出来**的，所以字数直接决定用户要等多久。
+
+实测同一个问题（MiniMax-M3.1-Flash）：
+
+| system prompt | 输出 | 耗时 |
+|---|---|---|
+| 「简洁口语化，两句话以内」 | 63 字 | 3.7s |
+| 「一句不超过30字」 | 23–29 字 | 1.6–2.5s |
+
+30 字大约是 8 秒的语音，正好是机器人的回答节奏。
+「两句话以内」实测会到 82 字（≈20 秒），用户会等不下去。
+
 ### 对话的两个可选参数
 
 `/v1/dialogue` 接受两个额外的 form 字段：
@@ -308,7 +322,7 @@ curl -X POST http://127.0.0.1:8010/v1/dialogue \
   -F 'history=[{"role":"user","content":"你好"},{"role":"assistant","content="你好！"}]'
 ```
 
-### ⚠️ MiniMax-M3 会把思考过程放进 content
+### ⚠️ 模型会把思考过程放进 content
 
 `MiniMax-M3` 的回答把推理和答案都放在 `content` 里，推理部分用
 `<think>` 标签包着：
@@ -320,13 +334,11 @@ curl -X POST http://127.0.0.1:8010/v1/dialogue \
 ```
 
 **机器人的回复是被念出来的**，思考部分会被一起念出来。
-服务已经自动剥离 `<think>` 块，只返回答案。
+服务会自动剥离 `<think>` 块，只返回答案。
 
-如果你换了别的模型，或者遇到没被剥离的情况，检查返回的 `reply`
-里有没有 `<think>`。
-
-`MiniMax-M3.1-Flash` 的 `content` 是干净的，`reasoning_content`
-单独放在另一个字段，用它也可以。
+`MiniMax-M3.1-Flash` 没有这个问题：它的 `content` 是干净的，
+推理单独放在 `reasoning_content` 字段。当前配置用的就是它，
+但剥离逻辑保留着，换回 `MiniMax-M3` 也能直接用。
 
 ---
 
@@ -429,13 +441,21 @@ FunASR 自报 RTF 0.074–0.101（实时速度的 10 倍以上）。
 SenseVoice 文本完全正确、标点为全角（Whisper 用半角逗号），
 耗时约为 Whisper 的 1/2 ~ 1/15。
 
-### 对话端到端（识别 + MiniMax-M3）
+### 对话端到端（识别 + MiniMax-M3.1-Flash）
 
 | 环节 | 耗时 |
 |---|---|
 | 识别（CPU） | 0.35s |
-| MiniMax-M3 回复 | ~2.9s |
-| **端到端** | **3.3s** |
+| MiniMax 回复 | 1.6–4.0s |
+| **端到端** | **2.5–5.3s** |
+
+回复长度由 `DIALOGUE_SYSTEM` 里的字数上限决定：
+30 字上限实测 23–29 字（≈8 秒语音）。
+
+| 模型 | content 干净 | 回复延迟 |
+|---|---|---|
+| `MiniMax-M3.1-Flash` | 是（推理在 `reasoning_content`） | 1.6–4.0s |
+| `MiniMax-M3` | 否（推理混在 content 里，需剥离） | ~2.9s |
 
 ### 并发（ASR + TTS 同时）
 
