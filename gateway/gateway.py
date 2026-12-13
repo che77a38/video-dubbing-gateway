@@ -2817,7 +2817,7 @@ async def transcribe_and_translate(
     body: dict[str, Any] = {"text": source_text, "translation": translation}
     if want_words:
         body["words"] = words
-        body["duration_ms"] = _sound_length_ms(audio_bytes)
+        body["duration_ms"] = await asyncio.to_thread(_sound_length_ms, audio_bytes)
     if segments:
         body["segments"] = segments
     return JSONResponse(body)
@@ -2843,6 +2843,59 @@ def _sound_length_ms(audio_bytes: bytes) -> int:
                 return int(round((frames / rate) * 1000))
     except Exception:  # noqa: BLE001 - not a wave file
         pass
+    return _decoded_sound_length_ms(audio_bytes)
+
+
+def _decoded_sound_length_ms(audio_bytes: bytes) -> int:
+    """The length of the sound in an audio file, after it is decoded.
+
+    The browser records compressed audio, and the length of the recording
+    is not the length of the sound: a recording made at a slower rate
+    holds more sound than the wall clock it took. A caller that joins
+    recordings has to know the length of the sound, so the file is
+    decoded and measured.
+
+    Zero means the length is not known, which is better than a guess.
+    """
+    if not audio_bytes:
+        return 0
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return 0
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "in.audio"
+        dst = Path(tmp) / "out.wav"
+        try:
+            src.write_bytes(audio_bytes)
+            proc = subprocess.run(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-i",
+                    str(src),
+                    "-f",
+                    "wav",
+                    "-ac",
+                    "1",
+                    "-ar",
+                    "16000",
+                    str(dst),
+                ],
+                capture_output=True,
+                timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return 0
+        if proc.returncode != 0 or not dst.exists():
+            return 0
+        try:
+            with wave.open(str(dst), "rb") as handle:
+                rate = handle.getframerate() or 0
+                frames = handle.getnframes()
+                if rate > 0 and frames > 0:
+                    return int(round((frames / rate) * 1000))
+        except Exception:  # noqa: BLE001 - not a wave file after all
+            return 0
     return 0
 
 
@@ -2933,7 +2986,7 @@ async def transcriptions_segments(
         async with work_slot("transcription"):
             words = await funasr_engine.transcribe_words(audio_bytes)
         LOG.info("worded %d bytes -> %d words", len(audio_bytes), len(words))
-        sound_ms = _sound_length_ms(audio_bytes)
+        sound_ms = await asyncio.to_thread(_sound_length_ms, audio_bytes)
         if boundary_ms > 0:
             text, words = _cut_words_at(words, boundary_ms)
             LOG.info("cut at %d ms -> %d words kept", boundary_ms, len(words))
