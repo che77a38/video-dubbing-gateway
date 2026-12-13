@@ -1072,6 +1072,47 @@ describe("pipelines/standard.js", () => {
     expect(secondStt).toBeLessThan(events.indexOf("end:tts"));
   });
 
+  it("keeps the music notes out of the line that is spoken", async () => {
+    const session = { token: 34, kymaKey: "k", audioCtx: { currentTime: 0 }, abortController: new AbortController() };
+    let translated = "";
+    const fetch = vi.fn(async (url) => {
+      if (String(url).includes("transcriptions")) {
+        // The recogniser writes a note when it hears music.
+        return { ok: true, json: async () => ({ text: "\u{1F3BC} and then we went to the temple \u{1F3BC}" }) };
+      }
+      if (String(url).includes("chat/completions")) {
+        return { ok: true, json: async () => ({ choices: [{ message: { content: "\u{1F3BC}然后我们去了寺庙\u{1F3BC}" } }] }) };
+      }
+      return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+    });
+
+    const context = {
+      getActiveSession: () => session,
+      getPageToken: () => 34,
+      getVideo: () => ({ currentTime: 0, playbackRate: 1 }),
+      getSettings: () => ({}),
+      fetch,
+      FormData: class { append() {} },
+      audioUtils: { webmBlobToWav: async () => new Blob() },
+      onChunkDone: () => {},
+    };
+    const blob = Object.assign(new Blob([new Uint8Array(4096)]), {
+      __lumeoChunk: { index: 0, sourceStartMs: 0, sourceEndMs: 5000 },
+    });
+
+    await api.processChunk(session, blob, context);
+
+    // The note is out of the text that is spoken, and the words are still
+    // there.
+    for (const call of fetch.mock.calls) {
+      if (String(call[0]).includes("chat/completions")) {
+        translated = JSON.parse(call[1].body).messages[1].content;
+      }
+    }
+    expect(translated).not.toMatch(/\u{1F3BC}/u);
+    expect(translated).toContain("temple");
+  });
+
   it("tries a failed request again before giving up", async () => {
     const session = { token: 32, kymaKey: "k", audioCtx: { currentTime: 0 }, abortController: new AbortController() };
     let calls = 0;

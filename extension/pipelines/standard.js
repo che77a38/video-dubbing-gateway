@@ -622,7 +622,13 @@
     }
 
     const transcription = await transcriptionResponse.json().catch(() => ({}));
-    const sourceText = String(transcription.text || "").trim();
+    // The recogniser writes a note when it hears music in the background.
+    // It is not a word, so it is not translated and it should not reach
+    // the screen either.
+    const sourceText = String(transcription.text || "")
+      .replace(/[\u{1F3B5}-\u{1F3BC}\u{266A}-\u{266F}\u{1F1A6}-\u{1F1A9}]/gu, " ")
+      .replace(/\s+/g, " ")
+      .trim();
     if (!sourceText || sourceText.length < 2) return;
 
     const glossary = String(settings.translationContext || "").trim();
