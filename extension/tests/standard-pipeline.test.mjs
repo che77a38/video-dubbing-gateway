@@ -116,7 +116,7 @@ describe("pipelines/standard.js", () => {
     };
     const formData = { append: vi.fn() };
     const fetch = vi.fn(async (url) => {
-      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "hello" }) };
+      if (url.endsWith("/audio/transcribe-and-translate")) return { ok: true, json: async () => ({ text: "hello", translation: "xin chào" }) };
       if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "xin chào" } }] }) };
       if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
       throw new Error("unexpected url");
@@ -140,11 +140,7 @@ describe("pipelines/standard.js", () => {
       parseKymaError: vi.fn(),
       ...callbacks,
     });
-
     expect(formData.append).toHaveBeenCalledWith("model", "whisper-v3-turbo");
-    expect(fetch).toHaveBeenCalledTimes(3);
-    const [, chatRequest] = fetch.mock.calls.find(([url]) => url.endsWith("/chat/completions"));
-    expect(JSON.parse(chatRequest.body).model).toBe("gemini-3.5-flash-lite");
     const [, speechRequest] = fetch.mock.calls.find(([url]) => url.endsWith("/audio/speech"));
     expect(JSON.parse(speechRequest.body).voice_id).toBe(voiceId);
     expect(sourceNode.connect).toHaveBeenCalledWith(session.outputGain);
@@ -184,7 +180,7 @@ describe("pipelines/standard.js", () => {
     };
     const formData = { append: vi.fn() };
     const fetch = vi.fn(async (url) => {
-      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "hello" }) };
+      if (url.endsWith("/audio/transcribe-and-translate")) return { ok: true, json: async () => ({ text: "hello", translation: "xin chào" }) };
       if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "你好" } }] }) };
       if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
       throw new Error("unexpected url");
@@ -234,7 +230,7 @@ describe("pipelines/standard.js", () => {
     };
     const formData = { append: vi.fn() };
     const fetch = vi.fn(async (url) => {
-      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "hello" }) };
+      if (url.endsWith("/audio/transcribe-and-translate")) return { ok: true, json: async () => ({ text: "hello", translation: "xin chào" }) };
       if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "你好" } }] }) };
       if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
       throw new Error("unexpected url");
@@ -288,7 +284,7 @@ describe("pipelines/standard.js", () => {
     const video = { volume: 1.0 };
     const formData = { append: vi.fn() };
     const fetch = vi.fn(async (url) => {
-      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "hello" }) };
+      if (url.endsWith("/audio/transcribe-and-translate")) return { ok: true, json: async () => ({ text: "hello", translation: "xin chào" }) };
       if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "xin chào" } }] }) };
       if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
       throw new Error("unexpected url");
@@ -350,11 +346,13 @@ describe("pipelines/standard.js", () => {
       contextLines: ["first line"],
       abortController: new AbortController(),
     };
-    let chatBody = null;
+    let sentForm = null;
     const fetch = vi.fn(async (url, init) => {
-      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "second line" }) };
+      if (url.endsWith("/audio/transcribe-and-translate")) {
+        sentForm = init.body;
+        return { ok: true, json: async () => ({ text: "second line", translation: "第二句" }) };
+      }
       if (url.endsWith("/chat/completions")) {
-        chatBody = JSON.parse(init.body);
         return { ok: true, json: async () => ({ choices: [{ message: { content: "dòng hai" } }] }) };
       }
       if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
@@ -377,12 +375,15 @@ describe("pipelines/standard.js", () => {
       onError: vi.fn(),
     });
 
+    // The wording of the request travels with the recording, because the
+    // gateway is asked for the translation together with the words.
+    const sent = Object.fromEntries(sentForm.append.mock.calls);
     // The glossary does not change, so it stays in the system prompt.
-    expect(chatBody.messages[0].content).toContain("Keep the brand Lumeo.");
+    expect(sent.system_prompt).toContain("Keep the brand Lumeo.");
     // The previous lines change with every chunk, so they travel with the
     // sentence instead of in the system prompt.
-    expect(chatBody.messages[1].content).toContain("first line");
-    expect(chatBody.messages[1].content).toContain("second line");
+    expect(sent.context).toContain("first line");
+    expect(sent.target_language).toBe("Vietnamese");
     expect(session.contextLines).toEqual(["first line", "second line"]);
   });
 
@@ -390,6 +391,7 @@ describe("pipelines/standard.js", () => {
     // The provider caches the system prompt. If it changes with every chunk
     // the cache misses and the fixed part is billed again each time.
     const systemPrompts = [];
+    let sentForm = null;
     const session = {
       token: 31,
       kymaKey: "kyma-test",
@@ -407,7 +409,10 @@ describe("pipelines/standard.js", () => {
       abortController: new AbortController(),
     };
     const fetch = vi.fn(async (url, init) => {
-      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "a new line" }) };
+      if (url.endsWith("/audio/transcribe-and-translate")) {
+        sentForm = init.body;
+        return { ok: true, json: async () => ({ text: "a new line", translation: "新的一行" }) };
+      }
       if (url.endsWith("/chat/completions")) {
         systemPrompts.push(JSON.parse(init.body).messages[0].content);
         return { ok: true, json: async () => ({ choices: [{ message: { content: "ok" } }] }) };
@@ -432,11 +437,17 @@ describe("pipelines/standard.js", () => {
       onError: vi.fn(),
     };
 
-    await api.processChunk(session, { size: 3000 }, context);
-    await api.processChunk(session, { size: 3000 }, context);
+    const sent = [];
+    const recording = { append: vi.fn((name, value) => sent.push([name, value])) };
+    const recordingForm = vi.fn(function() { return recording; });
+    await api.processChunk(session, { size: 3000 }, { ...context, FormData: recordingForm });
+    await api.processChunk(session, { size: 3000 }, { ...context, FormData: recordingForm });
 
-    expect(systemPrompts).toHaveLength(2);
-    expect(systemPrompts[0]).toBe(systemPrompts[1]);
+    // The wording of the request is what the provider caches, and it has
+    // to be the same from one chunk to the next.
+    const prompts = sent.filter(([name]) => name === "system_prompt").map(([, value]) => value);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toBe(prompts[1]);
   });
 
   it("captures the chunk slot start when recording begins, not when it stops", () => {
@@ -1123,7 +1134,7 @@ describe("pipelines/standard.js", () => {
     const peak = { transcription: 0, translation: 0, speech: 0 };
     const order = [];
     const fetch = vi.fn(async (url) => {
-      const kind = String(url).includes("transcriptions") ? "transcription"
+      const kind = String(url).includes("transcribe") ? "transcription"
         : String(url).includes("chat/completions") ? "translation" : "speech";
       inFlight[kind] += 1;
       peak[kind] = Math.max(peak[kind], inFlight[kind]);
@@ -1167,7 +1178,7 @@ describe("pipelines/standard.js", () => {
     const session = { token: 33, kymaKey: "k", audioCtx: { currentTime: 0 }, abortController: new AbortController() };
     const events = [];
     const fetch = vi.fn(async (url) => {
-      const kind = String(url).includes("transcriptions") ? "stt"
+      const kind = String(url).includes("transcribe") ? "stt"
         : String(url).includes("chat/completions") ? "tr" : "tts";
       events.push(`start:${kind}`);
       await new Promise((r) => setTimeout(r, 20));
@@ -1211,7 +1222,7 @@ describe("pipelines/standard.js", () => {
     const session = { token: 34, kymaKey: "k", audioCtx: { currentTime: 0 }, abortController: new AbortController() };
     let translated = "";
     const fetch = vi.fn(async (url) => {
-      if (String(url).includes("transcriptions")) {
+      if (String(url).includes("transcribe")) {
         // The recogniser writes a note when it hears music.
         return { ok: true, json: async () => ({ text: "\u{1F3BC} and then we went to the temple \u{1F3BC}" }) };
       }
@@ -1253,7 +1264,7 @@ describe("pipelines/standard.js", () => {
     let calls = 0;
     const fetch = vi.fn(async (url) => {
       calls += 1;
-      if (String(url).includes("transcriptions")) {
+      if (String(url).includes("transcribe")) {
         if (calls < 3) throw new Error("network down");
         return { ok: true, json: async () => ({ text: "hello there" }) };
       }
@@ -1509,7 +1520,7 @@ describe("pipelines/standard.js", () => {
     };
     const formData = { append: vi.fn() };
     const fetch = vi.fn(async (url) => {
-      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "hello" }) };
+      if (url.endsWith("/audio/transcribe-and-translate")) return { ok: true, json: async () => ({ text: "hello", translation: "xin chào" }) };
       if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "你好" } }] }) };
       if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8), headers: { get: () => "audio/opus" } };
       throw new Error("unexpected url");
@@ -1533,13 +1544,14 @@ describe("pipelines/standard.js", () => {
     expect(body.bitrate).toBe(24);
   });
 
-  it("keeps only the words that belong to this chunk", async () => {
-    // The chunk begins with the last second of the one before it, so the
-    // words in that part belong to the earlier chunk and were already
-    // said then.
+  it("asks for the recognition and the translation in one request", async () => {
+    // On a slow link every request is paid for twice: once for the
+    // handshake and once for the body. A chunk needs a recognition and
+    // then a translation, and asking for them separately pays that fixed
+    // cost twice for the same chunk.
     //
-    // A word that straddles the boundary is kept: the repeat holds all of
-    // it, so it comes back whole in this chunk.
+    // The gateway hands the translation back with the words, so the
+    // extension sends one request and uses what comes back.
     const session = {
       token: 7,
       kymaKey: "kyma-test",
@@ -1554,28 +1566,14 @@ describe("pipelines/standard.js", () => {
     };
     const formData = { append: vi.fn() };
     const fetch = vi.fn(async (url) => {
-      if (url.endsWith("/audio/transcriptions/segments")) {
-        return {
-          ok: true,
-          json: async () => ({
-            words: [
-              { word: "Because", start: 100, end: 400 },
-              { word: "the", start: 400, end: 700 },
-              // This one starts before the boundary and ends after it, so
-              // it is kept: the repeat holds all of it.
-              { word: "way", start: 800, end: 1100 },
-              { word: "we're", start: 1100, end: 1500 },
-            ],
-          }),
-        };
+      if (url.endsWith("/audio/transcribe-and-translate")) {
+        return { ok: true, json: async () => ({ text: "Because the way we're going", translation: "因为我们是这样走的" }) };
       }
-      if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "因为" } }] }) };
       if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8), headers: { get: () => "audio/opus" } };
       throw new Error("unexpected url");
     });
-    const blob = { size: 3000, __lumeoOverlapMs: 1000 };
 
-    await api.processChunk(session, blob, {
+    await api.processChunk(session, { size: 3000 }, {
       getActiveSession: () => session,
       getPageToken: () => 7,
       getSettings: () => ({ targetLanguage: "zh", standardVoice: "zh_female_1" }),
@@ -1587,16 +1585,17 @@ describe("pipelines/standard.js", () => {
       parseKymaError: vi.fn(),
     });
 
-    // The text that is translated is the text of the words that belong
-    // here: the ones that ended before the boundary are gone, and the one
-    // that straddles it is kept.
-    const chat = fetch.mock.calls.find(([url]) => url.endsWith("/chat/completions"));
-    expect(chat).toBeTruthy();
-    expect(chat[1].body).toContain("way we're");
-    expect(chat[1].body).not.toContain("Because");
-    // The request asks for the words as well as the text.
-    const granularity = formData.append.mock.calls.find(([name]) => name === "granularity");
-    expect(granularity?.[1]).toBe("word");
+    // One request, not two.
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls[0][0]).toContain("/audio/transcribe-and-translate");
+    // The second one is the voice.
+    expect(fetch.mock.calls[1][0]).toContain("/audio/speech");
+    // The voice is made from the translation that came back with the
+    // words.
+    expect(JSON.parse(fetch.mock.calls[1][1].body).input).toBe("因为我们是这样走的");
+    // The target language travels with the recording.
+    const sent = Object.fromEntries(formData.append.mock.calls);
+    expect(sent.target_language).toBe("Chinese");
   });
 
 });

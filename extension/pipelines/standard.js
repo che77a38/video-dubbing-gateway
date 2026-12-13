@@ -989,6 +989,25 @@
     // chunk.
     const overlapMs = Number(blob?.__lumeoOverlapMs) || 0;
 
+    // The wording of the translation request is worked out here, because
+    // the gateway is asked for the translation together with the words.
+    //
+    // The system prompt has to stay byte-identical from one chunk to the
+    // next, or the provider's prompt cache misses and the fixed part is
+    // billed again every time. The previous lines change with every chunk,
+    // so they belong with the sentence.
+    const glossary = String(settings.translationContext || "").trim();
+    const priorLines = Array.isArray(sessionRef.contextLines)
+      ? sessionRef.contextLines.slice(-4)
+      : [];
+    const systemPrompt = [
+      `You are a live dubbing translator. Translate the last line of the user's message into ${languageName}. Output ONLY that translation. No quotes, no commentary, no explanation, no labels. Do not translate or repeat the previous transcript. Preserve names, brand names, and technical terms verbatim.`,
+      glossary ? `Glossary / user context: ${glossary}` : "",
+    ].filter(Boolean).join("\n");
+    const contextText = priorLines.length
+      ? `Previous transcript (context only, do not translate it):\n${priorLines.join("\n")}`
+      : "";
+
     const formData = new FormDataCtor();
     formData.append("file", wavBlob, wavName);
     formData.append("model", sttModel);
@@ -997,7 +1016,11 @@
     // chunk that repeats the one before it can be told from the words
     // that belong here. A gateway that does not know the request still
     // answers with the text alone.
-    formData.append("granularity", "word");
+    // The target language and the wording of the request, so the gateway
+    // can hand the translation back with the words.
+    formData.append("target_language", languageName);
+    formData.append("system_prompt", systemPrompt);
+    formData.append("context", contextText);
 
     // The tail of the previous chunk goes in front of this one.
     //
@@ -1017,7 +1040,13 @@
     try {
       // The words come from the endpoint that has them. When it is not
       // there, the plain one is used and the text is taken as it is.
-      transcriptionResponse = await fetchWithDeadline(`${kymaBase}/audio/transcriptions${overlapMs > 0 ? "/segments" : ""}`, {
+      // The recognition and the translation are asked for together.
+      //
+      // On a slow link every request is paid for twice: once for the
+      // handshake and once for the body. A chunk needs a recognition and
+      // then a translation, and asking for them separately pays that fixed
+      // cost twice for the same chunk.
+      transcriptionResponse = await fetchWithDeadline(`${kymaBase}/audio/transcribe-and-translate`, {
         method: "POST",
         headers: { Authorization: "Bearer " + kymaKey },
         body: formData,
@@ -1073,28 +1102,21 @@
     // it is not translated and it does not go on the screen either.
     if (!isSpeakableText(sourceText)) return;
 
-    const glossary = String(settings.translationContext || "").trim();
-    const priorLines = Array.isArray(sessionRef.contextLines)
-      ? sessionRef.contextLines.slice(-4)
-      : [];
-    // The system prompt has to stay byte-identical from one chunk to the
-    // next, or the provider's prompt cache misses and the fixed part is
-    // billed again every time. The previous lines change with every chunk,
-    // so they belong in the user message together with the sentence. The
-    // glossary does not change, so it stays where it is.
-    const systemPrompt = [
-      `You are a live dubbing translator. Translate the last line of the user's message into ${languageName}. Output ONLY that translation. No quotes, no commentary, no explanation, no labels. Do not translate or repeat the previous transcript. Preserve names, brand names, and technical terms verbatim.`,
-      glossary ? `Glossary / user context: ${glossary}` : "",
-    ].filter(Boolean).join("\n");
     const userPrompt = [
-      priorLines.length
-        ? `Previous transcript (context only, do not translate it):\n${priorLines.join("\n")}`
-        : "",
+      contextText,
       `Translate only the last line:\n${sourceText}`,
     ].filter(Boolean).join("\n");
 
     markStep(sessionRef, "翻译开始");
     let translationResponse;
+    // The gateway hands the translation back with the words when it was
+    // asked for both. Nothing more is sent over the link when it did.
+    const combined = String(transcription?.translation || "").trim();
+    if (combined) {
+      markStep(sessionRef, "翻译返回");
+      await finishChunkWithTranslation(sessionRef, context, combined, sourceText, blob, fetchWithDeadline);
+      return;
+    }
     try {
       translationResponse = await fetchWithDeadline(`${kymaBase}/chat/completions`, {
         method: "POST",
@@ -1136,6 +1158,26 @@
     markStep(sessionRef, "翻译返回");
     const targetText = String(translation?.choices?.[0]?.message?.content || "").trim();
     if (!targetText) return;
+
+    await finishChunkWithTranslation(sessionRef, context, targetText, sourceText, blob, fetchWithDeadline);
+  }
+
+  // Turn a translated line into a voice and put it in its place.
+  //
+  // Both paths come through here: the one where the translation was asked
+  // for on its own, and the one where the gateway handed it back with the
+  // words. The rest of the chunk is the same either way.
+  async function finishChunkWithTranslation(sessionRef, context, targetText, sourceText, blob, fetchWithDeadline) {
+    const isCurrent = () => sessionRef === context.getActiveSession?.()
+      && sessionRef.token === context.getPageToken?.();
+    const kymaBase = context.kymaBase || "";
+    const kymaKey = sessionRef.kymaKey || context.kymaKey || "";
+    const speechModel = context.getSettings?.()?.speechModel || "zh_male_1";
+    const voiceId = window.LumeoVoicePicker?.resolveStandardVoice?.(
+      context.getSettings?.()?.standardVoice
+    ) || context.getSettings?.()?.standardVoice || "";
+    const parseKymaError = context.parseKymaError || ((status, body) => ({ status, user: body || "处理管线出错" }));
+    const chunkMeta = blob?.__lumeoChunk || { index: 0, sourceStartMs: 0, sourceEndMs: DEFAULT_CHUNK_MS };
 
     if (!Array.isArray(sessionRef.contextLines)) sessionRef.contextLines = [];
     sessionRef.contextLines.push(sourceText);

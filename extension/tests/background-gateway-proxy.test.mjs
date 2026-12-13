@@ -115,4 +115,46 @@ describe("background gateway proxy — who may use it", () => {
     expect(reply.ok).toBe(false);
     expect(reply.error).toMatch(/拦截/);
   });
+
+  it.each([
+    "/audio/transcriptions",
+    "/audio/transcriptions/segments",
+    "/audio/transcribe-and-translate",
+    "/chat/completions",
+    "/audio/speech",
+    "/voices",
+  ])("lets the gateway's own path %s through", async (path) => {
+    // The paths the gateway serves are the ones the extension may reach.
+    // A path that is not one of them is refused, so a page cannot use the
+    // extension to reach anything else on the machine.
+    // The address comes from the extension's own settings, the way it
+    // does when the options page saves them.
+    await chrome.storage.local.set({ gatewayBaseUrl: "http://127.0.0.1:8000/v1" });
+    await startBackground();
+    const listener = listener_();
+
+    await new Promise((resolve) => {
+      listener(
+        { type: "START", settings: { tier: "standard" } },
+        { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+        resolve,
+      );
+    });
+
+    const reply = await new Promise((resolve) => {
+      listener(
+        {
+          action: "gatewayFetch",
+          url: `http://127.0.0.1:8000/v1${path}`,
+          method: "POST",
+        },
+        { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+        resolve,
+      );
+    });
+
+    // The address itself is allowed, so the request goes out and only
+    // fails because nothing is listening on the other end.
+    expect(reply.error || "").not.toMatch(/拦截/);
+  });
 });

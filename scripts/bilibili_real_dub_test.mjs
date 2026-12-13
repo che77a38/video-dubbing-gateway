@@ -22,6 +22,7 @@ import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { startWithFreshExtension } from "./reload_extension.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -85,17 +86,16 @@ async function main() {
   console.log("The gateway is up.");
 
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "lumeo-dub-"));
-  const context = await chromium.launchPersistentContext(userDataDir, {
-    headless: false,   // Chrome refuses to load an extension headless.
-    args: [
-      `--disable-extensions-except=${EXTENSION_DIR}`,
-      `--load-extension=${EXTENSION_DIR}`,
-      "--autoplay-policy=no-user-gesture-required",
-      "--no-sandbox",
-      "--no-first-run",
-    ],
-    viewport: { width: 1440, height: 900 },
-    locale: "zh-CN",
+  // Chrome does not watch the folder an unpacked extension lives in: it
+  // keeps serving the files it read when the extension was loaded. The
+  // extension is reloaded here, so the test runs against what is on disk
+  // now and not against what was there when Chrome last started.
+  const context = await startWithFreshExtension(userDataDir, EXTENSION_DIR, {
+    contextOptions: {
+      headless: false,   // Chrome refuses to load an extension headless.
+      viewport: { width: 1440, height: 900 },
+      locale: "zh-CN",
+    },
   });
 
   try {

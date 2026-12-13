@@ -346,7 +346,7 @@ describe("standard backlog guard", () => {
     };
     const formData = { append: vi.fn() };
     const fetch = vi.fn(async (url) => {
-      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "hello" }) };
+      if (url.endsWith("/audio/transcribe-and-translate")) return { ok: true, json: async () => ({ text: "hello" }) };
       if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "hi" } }] }) };
       if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
       throw new Error("unexpected");

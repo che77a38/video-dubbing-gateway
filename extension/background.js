@@ -311,8 +311,14 @@ function isAllowedGatewayUrl(url) {
     const path = parsed.pathname.startsWith(prefix)
       ? parsed.pathname.slice(prefix.length)
       : parsed.pathname;
-    return ["/audio/transcriptions", "/chat/completions", "/audio/speech", "/voices"]
-      .includes(path);
+    return [
+      "/audio/transcriptions",
+      "/audio/transcriptions/segments",
+      "/audio/transcribe-and-translate",
+      "/chat/completions",
+      "/audio/speech",
+      "/voices",
+    ].includes(path);
   } catch {
     return false;
   }
@@ -943,12 +949,14 @@ function handleLegacyCaptionMessage(message, sender, sendResponse) {
       // on the internet may talk to the background, so without this check a
       // page could borrow the extension to reach the gateway.
       if (!isTrustedPageSender(sender) || !ownsSession(sender)) {
-        sendResponse({ ok: false, error: "该标签页没有正在运行的 Lumeo 会话。" });
+            sendResponse({ ok: false, error: "该标签页没有正在运行的 Lumeo 会话。" });
         return false;
       }
       gatewayFetch(message)
         .then((result) => sendResponse({ ok: true, ...result }))
-        .catch((err) => sendResponse({ ok: false, error: err.message || String(err) }));
+        .catch((err) => {
+            sendResponse({ ok: false, error: err.message || String(err) });
+        });
       return true;
     case "startSonioxWs":
       // The background owns the stored Soniox key. A content script must not
