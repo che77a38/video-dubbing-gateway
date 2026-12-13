@@ -252,7 +252,16 @@
       }
       return applied;
     } catch (err) {
-      return null;
+      // The browser refused this rate outright. The slowest rate it does
+      // accept is tried instead, so the picture is still held back: a
+      // picture running at full speed is worse than a slow one, because the
+      // dub can never catch up with it.
+      try {
+        video.playbackRate = MIN_PLAYBACK_RATE;
+        return Number(video.playbackRate);
+      } catch (err2) {
+        return null;
+      }
     }
   }
 

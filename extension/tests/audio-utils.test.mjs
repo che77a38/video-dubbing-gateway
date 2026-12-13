@@ -20,6 +20,32 @@ describe("lib/audio-utils.js — pure helpers", () => {
     expect(typeof api.pickRecorderMime).toBe("function");
   });
 
+  it("holds the picture back even when the browser refuses the rate", () => {
+    // Chrome refuses a playback rate below 0.0625 and throws when one is
+    // asked for. The picture must still be held back: if the rate is
+    // dropped the dub can never catch up with the picture, the original
+    // audio keeps playing over the top, and nothing is heard at all.
+    let applied = 1;
+    const video = {
+      set playbackRate(value) {
+        if (value < 0.0625) throw new Error("not in the supported playback range");
+        applied = value;
+      },
+      get playbackRate() {
+        return applied;
+      },
+    };
+    const taken = api.setPlaybackRate(video, 0.03);
+    expect(taken).toBeGreaterThanOrEqual(0.0625);
+    expect(taken).toBeLessThan(1);
+  });
+
+  it("keeps a rate the browser accepts", () => {
+    const video = { playbackRate: 1 };
+    expect(api.setPlaybackRate(video, 0.8)).toBe(0.8);
+    expect(api.setPlaybackRate(video, 99)).toBeLessThanOrEqual(16);
+  });
+
   it("downmixAndResample halves the buffer when target rate is half the source rate", () => {
     const srcRate = 32000;
     const targetRate = 16000;

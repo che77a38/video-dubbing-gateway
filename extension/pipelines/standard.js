@@ -310,11 +310,16 @@
   // the picture runs on at full speed and the dub can never catch up.
   const MIN_PLAYBACK_RATE = 0.0625;
 
-  // Set a playback rate inside the range the browser accepts. A rate the
-  // browser refuses is brought up to the nearest one it allows rather than
-  // being dropped: a picture running at full speed is worse than a slow
-  // one.
+  // Set a playback rate inside the range the browser accepts.
+  //
+  // The shared helper does the work: it keeps the rate inside the range
+  // the browser accepts, falls back to the slowest rate it does accept
+  // when it refuses one outright, and writes down the rate that was
+  // actually in force. There is only one place that does this, so the two
+  // halves of the extension cannot drift apart.
   function setRate(video, rate) {
+    const helper = window.LumeoAudioUtils;
+    if (helper?.setPlaybackRate) return helper.setPlaybackRate(video, rate);
     if (!video) return null;
     let wanted = Number(rate);
     if (!Number.isFinite(wanted)) return null;
@@ -323,8 +328,6 @@
       video.playbackRate = wanted;
       return video.playbackRate;
     } catch (err) {
-      // The browser refused this rate outright. Try the slowest one it
-      // allows, so the picture is still held back.
       try {
         video.playbackRate = MIN_PLAYBACK_RATE;
         return video.playbackRate;
