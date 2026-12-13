@@ -1221,7 +1221,15 @@
     // holds all of it: the earlier chunk had only part of it, so it comes
     // back whole in this one.
     const words = Array.isArray(transcription.words) ? transcription.words : null;
-    if (overlapMs > 0 && words?.length) {
+    // The gateway was asked to cut the text at the boundary, so the text it
+    // handed back is already the part of the chunk that belongs here, and
+    // it is joined the way the words are joined in the recording.
+    //
+    // The words are not joined again here: a mark of punctuation belongs to
+    // the word before it, and a word that is written without spaces must
+    // not grow one between its characters. The gateway knows that, because
+    // it has the whole of the recording to look at.
+    if (overlapMs > 0 && words?.length && !transcription.text) {
       const mine = words.filter((w) => Number(w?.end) > overlapMs);
       const text = mine.map((w) => String(w?.word ?? "")).join(" ").replace(/\s+/g, " ").trim();
       if (text) transcription.text = text;
