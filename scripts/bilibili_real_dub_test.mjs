@@ -85,7 +85,14 @@ async function main() {
   }
   console.log("The gateway is up.");
 
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "lumeo-dub-"));
+  // The test normally runs on a profile of its own, so the settings it
+  // writes are the only ones in it. It can also run on the profile the
+  // owner uses, where the extension is already installed and the settings
+  // are already there; that is the way the extension is really used.
+  const userProfile = process.env.LUMEO_USE_USER_PROFILE === "1";
+  const userDataDir = userProfile
+    ? path.join(os.homedir(), "Library/Application Support/Google/Chrome/Default")
+    : fs.mkdtempSync(path.join(os.tmpdir(), "lumeo-dub-"));
   // Chrome does not watch the folder an unpacked extension lives in: it
   // keeps serving the files it read when the extension was loaded. The
   // extension is reloaded here, so the test runs against what is on disk
@@ -265,7 +272,7 @@ async function main() {
     }
   } finally {
     await context.close();
-    fs.rmSync(userDataDir, { recursive: true, force: true });
+    if (!userProfile) fs.rmSync(userDataDir, { recursive: true, force: true });
   }
 
   console.log();
