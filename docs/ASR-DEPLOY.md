@@ -33,7 +33,7 @@
                     ┌─────────────────────────────────────┐
   机器人 ────────▶ │  asr     :8010                      │
                     │   ASR  = FunASR SenseVoice (CPU)     │
-                    │   + /v1/dialogue 转给机器人自己的 LLM │
+                    │   回复 = MiniMax-M3      (云)         │
                     └─────────────────────────────────────┘
 ```
 
@@ -264,9 +264,10 @@ curl -X POST http://127.0.0.1:8010/v1/audio/transcriptions/segments \
 把返回内容放进 `reply` 字段：
 
 ```ini
-DIALOGUE_URL=https://api.example.com/v1/chat/completions
+DIALOGUE_URL=https://api.minimaxi.com/v1/chat/completions
 DIALOGUE_TOKEN=sk-...
-DIALOGUE_MODEL=your-model
+DIALOGUE_MODEL=MiniMax-M3
+DIALOGUE_SYSTEM=你是一个语音助手机器人。请用简洁口语化的中文回答，控制在两句话以内。
 ```
 
 ```json
@@ -290,6 +291,42 @@ DIALOGUE_MODEL=your-model
   "segments": [...]
 }
 ```
+
+### 对话的两个可选参数
+
+`/v1/dialogue` 接受两个额外的 form 字段：
+
+| 字段 | 说明 |
+|---|---|
+| `history` | JSON 数组，之前的对话轮次：`[{"role":"user","content":"..."}]` |
+| `system` | 覆盖 `DIALOGUE_SYSTEM` 里的人格设定，仅本次生效 |
+
+```bash
+curl -X POST http://127.0.0.1:8010/v1/dialogue \
+  -H "Authorization: Bearer $TOKEN" \
+  -F file=@speech.wav \
+  -F 'history=[{"role":"user","content":"你好"},{"role":"assistant","content="你好！"}]'
+```
+
+### ⚠️ MiniMax-M3 会把思考过程放进 content
+
+`MiniMax-M3` 的回答把推理和答案都放在 `content` 里，推理部分用
+`<think>` 标签包着：
+
+```
+<think>We need answer likely continue? User says ...</think>
+
+简单说，光纤组网是用光纤连接设备……
+```
+
+**机器人的回复是被念出来的**，思考部分会被一起念出来。
+服务已经自动剥离 `<think>` 块，只返回答案。
+
+如果你换了别的模型，或者遇到没被剥离的情况，检查返回的 `reply`
+里有没有 `<think>`。
+
+`MiniMax-M3.1-Flash` 的 `content` 是干净的，`reasoning_content`
+单独放在另一个字段，用它也可以。
 
 ---
 
@@ -329,6 +366,31 @@ CUDA DLL 在 torch 的 lib 目录里。`run-native.ps1` 会自动加到 PATH；
 $env:PATH = "D:\...\torch\lib;$env:PATH"
 ```
 
+### `InvalidURL: Invalid port: ':1]'`
+
+`NO_PROXY` 里有带方括号的 IPv6 地址（`[::1]`），httpx 解析不了，
+每个请求都在发出前就失败。Clash Verge 会往系统环境里写这种条目。
+
+服务启动时会自动清洗，日志里会看到：
+
+```
+Rewrote NO_PROXY: httpx cannot parse a bracketed IPv6 entry in it ...
+```
+
+如果仍然出现，手动改一下：
+
+```powershell
+[Environment]::SetEnvironmentVariable("NO_PROXY", "localhost,127.0.0.1,::1", "User")
+```
+
+### 对话接口返回 502
+
+`reply` 为空或报错时看 `asr-service.err.log`。常见原因：
+
+- `DIALOGUE_TOKEN` 过期或填错
+- `DIALOGUE_MODEL` 不存在（用 `/v1/models` 查可用模型）
+- 网络不通（Clash 代理没开）
+
 ### `python` 是 2.7
 
 这台机器默认 `python` 是 Miniconda 的 2.7.6。用完整路径或先激活 venv。
@@ -366,6 +428,14 @@ FunASR 自报 RTF 0.074–0.101（实时速度的 10 倍以上）。
 
 SenseVoice 文本完全正确、标点为全角（Whisper 用半角逗号），
 耗时约为 Whisper 的 1/2 ~ 1/15。
+
+### 对话端到端（识别 + MiniMax-M3）
+
+| 环节 | 耗时 |
+|---|---|
+| 识别（CPU） | 0.35s |
+| MiniMax-M3 回复 | ~2.9s |
+| **端到端** | **3.3s** |
 
 ### 并发（ASR + TTS 同时）
 

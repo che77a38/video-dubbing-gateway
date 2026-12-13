@@ -41,6 +41,52 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
 
+
+def _sanitise_no_proxy() -> str:
+    """Strip the brackets httpx cannot parse out of NO_PROXY.
+
+    httpx turns every NO_PROXY entry into a mount key. It does not accept a
+    bracketed IPv6 address, so an entry like "[::1]" falls through to the
+    wildcard branch and becomes "all://*[::1]". The URL parser then reads
+    "]1]" as a port and every request dies with
+
+        InvalidURL: Invalid port: ':1]'
+
+    before it ever leaves the process. Clash Verge writes such an entry
+    into the system environment, so this runs on every start.
+
+    Removing the brackets is enough: httpx puts them back when it builds
+    the mount key.
+    """
+    cleaned_any = ""
+    for name in ("NO_PROXY", "no_proxy"):
+        raw = os.environ.get(name)
+        if not raw:
+            continue
+        if "[" not in raw:
+            if not cleaned_any:
+                cleaned_any = raw
+            continue
+        cleaned = ",".join(
+            part.strip()[1:-1]
+            if part.strip().startswith("[") and part.strip().endswith("]")
+            else part.strip()
+            for part in raw.split(",")
+            if part.strip()
+        )
+        if cleaned != raw:
+            LOG.warning(
+                "Rewrote %s: httpx cannot parse a bracketed IPv6 entry in it, "
+                "and every request would fail with \"Invalid port\".",
+                name,
+            )
+            os.environ[name] = cleaned
+        cleaned_any = cleaned
+    return cleaned_any
+
+
+_sanitise_no_proxy()
+
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
@@ -86,6 +132,20 @@ DIALOGUE_URL = os.environ.get("DIALOGUE_URL", "").strip()
 DIALOGUE_TOKEN = os.environ.get("DIALOGUE_TOKEN", "").strip()
 DIALOGUE_MODEL = os.environ.get("DIALOGUE_MODEL", "").strip()
 DIALOGUE_TIMEOUT = float(os.environ.get("DIALOGUE_TIMEOUT", "60"))
+# The robot's persona. It is sent as the system message, so the model
+# answers as the robot rather than as a general assistant.
+DIALOGUE_SYSTEM = os.environ.get("DIALOGUE_SYSTEM", "").strip()
+# Optional generation settings. Empty means the provider's own defaults.
+DIALOGUE_TEMPERATURE = (
+    float(os.environ["DIALOGUE_TEMPERATURE"])
+    if os.environ.get("DIALOGUE_TEMPERATURE", "").strip()
+    else None
+)
+DIALOGUE_MAX_TOKENS = (
+    int(os.environ["DIALOGUE_MAX_TOKENS"])
+    if os.environ.get("DIALOGUE_MAX_TOKENS", "").strip()
+    else 0
+)
 
 app = FastAPI(title="FunASR service", version="1.0.0")
 
@@ -339,13 +399,21 @@ recogniser = Recogniser()
 # ---------------------------------------------------------------------------
 
 
-async def _ask_dialogue(text: str, segments: list[dict]) -> dict:
+async def _ask_dialogue(
+    text: str,
+    segments: list[dict],
+    turns: Optional[list[dict[str, Any]]] = None,
+    system: str = "",
+) -> dict:
     """Hand the transcript to the robot's own model and get the reply.
 
     The service does not run an LLM itself. It posts to DIALOGUE_URL, which
     the robot already owns, and returns whatever comes back. When no URL is
     configured the transcript is returned alone, which is what a robot that
     does its own reasoning needs.
+
+    ``turns`` carries the earlier turns of the conversation and ``system``
+    overrides the persona for this request.
     """
     if not DIALOGUE_URL:
         return {"text": text, "segments": segments, "reply": None}
@@ -355,24 +423,92 @@ async def _ask_dialogue(text: str, segments: list[dict]) -> dict:
     headers = {"Content-Type": "application/json"}
     if DIALOGUE_TOKEN:
         headers["Authorization"] = f"Bearer {DIALOGUE_TOKEN}"
+
+    # The robot's persona. A robot speaks with a character, so the prompt
+    # has to be part of the request; without it the model answers as a
+    # general assistant.
+    messages: list[dict[str, Any]] = []
+    persona = system or DIALOGUE_SYSTEM
+    if persona:
+        messages.append({"role": "system", "content": persona})
+    for turn in turns or []:
+        messages.append(
+            {"role": turn.get("role", "user"), "content": turn.get("content", "")}
+        )
+    messages.append({"role": "user", "content": text})
+
     body: dict[str, Any] = {
         "model": DIALOGUE_MODEL or "default",
-        "messages": [{"role": "user", "content": text}],
+        "messages": messages,
     }
     if segments:
         body["segments"] = segments
+    if DIALOGUE_TEMPERATURE is not None:
+        body["temperature"] = DIALOGUE_TEMPERATURE
+    if DIALOGUE_MAX_TOKENS:
+        body["max_tokens"] = DIALOGUE_MAX_TOKENS
 
     async with httpx.AsyncClient(timeout=DIALOGUE_TIMEOUT) as client:
         resp = await client.post(DIALOGUE_URL, json=body, headers=headers)
         resp.raise_for_status()
         data = resp.json()
-
     reply = data
     try:
         reply = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError):
         pass
+
+    # Some MiniMax models put their thinking inside the content, wrapped in
+    # <think> tags. That is fine for a chatbot but wrong for a robot,
+    # which speaks the reply aloud: the reasoning would be read out loud.
+    #
+    # The reasoning is dropped and only the answer is returned.
+    reply = _strip_thinking(reply) if isinstance(reply, str) else reply
+
+    # A model that returns only reasoning and no answer is not a useful
+    # answer. Say so rather than returning an empty string.
+    if isinstance(reply, str) and not reply.strip():
+        reply = None
+
     return {"text": text, "segments": segments, "reply": reply}
+
+
+def _strip_thinking(text: str) -> str:
+    """Remove the <think> blocks a reasoning model leaves in its content.
+
+    MiniMax-M3 answers with the reasoning first and the answer after it,
+    both inside the content field:
+
+        <think>We need answer likely...</think>
+
+        简单说，光纤组网是...
+
+    The robot speaks the reply aloud, so the reasoning has to go. The
+    blocks are removed and what is left is trimmed.
+
+    An unclosed <think> tag means the model ran out of room mid-thought;
+    everything from the tag onwards is dropped rather than read out.
+    """
+    if not text:
+        return text
+    if "<think>" not in text and "</think>" not in text:
+        return text
+
+    out: list[str] = []
+    pos = 0
+    while True:
+        start = text.find("<think>", pos)
+        if start == -1:
+            out.append(text[pos:])
+            break
+        out.append(text[pos:start])
+        end = text.find("</think>", start)
+        if end == -1:
+            # Unclosed: drop the rest.
+            break
+        pos = end + len("</think>")
+
+    return "".join(out).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -394,6 +530,8 @@ async def health() -> JSONResponse:
             "language": FUNASR_LANGUAGE,
             "require_auth": REQUIRE_AUTH,
             "dialogue_url": DIALOGUE_URL or None,
+            "dialogue_model": DIALOGUE_MODEL or None,
+            "dialogue_system": bool(DIALOGUE_SYSTEM),
         }
     )
 
@@ -450,20 +588,59 @@ async def dialogue(
     request: Request,
     file: UploadFile = File(...),
     language: str = Form(""),
+    history: str = Form(""),
+    system: str = Form(""),
 ) -> JSONResponse:
     """The robot's endpoint: transcript in, reply out.
 
     The reply comes from DIALOGUE_URL when one is configured. Without it
     the transcript is returned on its own, so the robot can do its own
     reasoning.
+
+    Two form fields are optional:
+
+    ``history``
+        Earlier turns, as a JSON array of {"role", "content"} objects.
+        The robot sends what was said so far, so the model has the
+        context of the conversation rather than only the last line.
+    ``system``
+        Overrides the persona set in DIALOGUE_SYSTEM for this request.
+        The robot can change how it speaks per interaction.
     """
     await access_guard(request)
     audio_bytes = await file.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Empty audio payload.")
+
+    turns: list[dict[str, Any]] = []
+    if history.strip():
+        try:
+            parsed = json.loads(history)
+            if isinstance(parsed, list):
+                turns = [t for t in parsed if isinstance(t, dict)]
+        except json.JSONDecodeError:
+            raise HTTPException(
+                status_code=400, detail="history is not valid JSON."
+            ) from None
+
     started = time.time()
     result = await recogniser.transcribe(audio_bytes)
-    payload = await _ask_dialogue(result["text"], result["segments"])
+    try:
+        payload = await _ask_dialogue(
+            result["text"], result["segments"], turns=turns, system=system.strip()
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 - name the failure, do not hide it
+        # The provider is the only part of this service that leaves the
+        # machine, so it is the only part that fails in ways the rest of
+        # the pipeline never does. Name the error instead of letting the
+        # framework answer "Internal Server Error".
+        LOG.exception("dialogue provider call failed")
+        raise HTTPException(
+            status_code=502,
+            detail=f"Dialogue provider failed: {type(exc).__name__}: {exc}",
+        ) from exc
     payload["elapsed_ms"] = int((time.time() - started) * 1000)
     LOG.info(
         "dialogue: %d chars in %dms", len(result["text"]), payload["elapsed_ms"]
