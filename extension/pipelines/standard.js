@@ -62,11 +62,38 @@
   // part that is not the browser's doing: it is the network and the
   // gateway. Keeping the steps apart says where the waiting is, so the
   // slow part can be found instead of guessed at.
+  // Record the rate that was asked for and the one the browser gave back.
+  //
+  // A browser that refuses a rate leaves the picture running at its own
+  // speed, and nothing else goes wrong: the dubbing still comes out, the
+  // subtitles still appear. So the rate is written down where a test can
+  // see it, and a rate that was not taken is a failure rather than a
+  // detail nobody notices.
+  function recordRate(sessionRef, wanted, applied) {
+    if (!sessionRef) return;
+    sessionRef.rates = sessionRef.rates || [];
+    sessionRef.rates.push({ wanted, applied, at: Date.now() });
+    if (sessionRef.rates.length > 120) sessionRef.rates.splice(0, sessionRef.rates.length - 120);
+    try {
+      if (typeof chrome !== "undefined" && chrome.storage?.local) {
+        chrome.storage.local.set({ lumeoRates: sessionRef.rates.slice(-60) });
+      }
+    } catch {}
+  }
+
   function markStep(sessionRef, step, extra) {
     if (!sessionRef) return;
     sessionRef.timings = sessionRef.timings || [];
     sessionRef.timings.push({ step, at: Date.now(), ...(extra || {}) });
     if (sessionRef.timings.length > 200) sessionRef.timings.splice(0, sessionRef.timings.length - 200);
+    // The timings are also written to the extension's storage, so a test
+    // running outside the browser can read them without reaching into the
+    // page.
+    try {
+      if (typeof chrome !== "undefined" && chrome.storage?.local) {
+        chrome.storage.local.set({ lumeoTimings: sessionRef.timings.slice(-120) });
+      }
+    } catch {}
   }
 
   function shouldProcessChunk(sessionRef, activeSession, pageToken, blob) {
@@ -311,12 +338,20 @@
     const video = typeof context.getVideo === "function" ? context.getVideo() : null;
     if (!video) return;
     const d = decision || computeBufferDecision(sessionRef, context);
+    // The rate that was asked for and the rate the browser gave back are
+    // both recorded. A browser that refuses the rate leaves the picture
+    // running at its own speed, which is the failure that hides: the
+    // dubbing still works, so nothing else goes wrong.
+    try {
+      const wanted = d.released ? d.rate : PICTURE_BUILD_RATE;
+      const applied = setRate(video, wanted);
+      recordRate(sessionRef, wanted, applied);
+    } catch {}
     try {
       if (!d.released) {
         // The picture is held back by crawling rather than by being
         // paused: a paused video hands the recorder silence, and the dub
         // could then never get ahead to release the picture.
-        setRate(video, PICTURE_BUILD_RATE);
         if (video.paused) video.play().catch(() => {});
         return;
       }
@@ -325,7 +360,6 @@
         // frame, and resuming later does not lose the buffered audio.
         setRate(video, PICTURE_HOLD_RATE);
       } else {
-        setRate(video, d.rate);
         if (video.paused) video.play().catch(() => {});
       }
     } catch {}
@@ -1417,6 +1451,7 @@
     shouldProcessChunk,
     isSpeakableText,
     markStep,
+    recordRate,
     MAX_READY_CHUNKS,
     MAX_WAIT_MS,
     DRAIN_TICK_MS,
