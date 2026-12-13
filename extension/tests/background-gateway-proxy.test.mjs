@@ -116,6 +116,69 @@ describe("background gateway proxy — who may use it", () => {
     expect(reply.error).toMatch(/拦截/);
   });
 
+  // The gateway writes down the paths it serves, so that a path which is
+  // new does not have to be told twice. The paths the extension reaches
+  // are read from that list.
+  //
+  // A path that the gateway serves and the extension does not reach is
+  // not a mistake: the list of the extension is what stops it from
+  // reaching anything else.
+  const gatewayPaths = fs
+    .readFileSync("../docs/GATEWAY-PATHS.md", "utf8")
+    .split("\n")
+    .map((line) => line.match(/^\|\s*`([^`]+)`\s*\|/))
+    .filter(Boolean)
+    .map((match) => match[1]);
+
+  it("reads the paths the gateway writes down", () => {
+    // The list is read from the document, so it cannot drift away from
+    // the gateway without a test saying so.
+    expect(gatewayPaths.length).toBeGreaterThan(0);
+    expect(gatewayPaths).toContain("/audio/transcriptions");
+    expect(gatewayPaths).toContain("/audio/speech");
+  });
+
+  it("reaches every path a dubbing caller needs", async () => {
+    // The paths under the first heading of the document are the ones a
+    // caller that dubs a video needs. Every one of them has to be one the
+    // extension reaches, or the caller is refused at the door.
+    const document = fs.readFileSync("../docs/GATEWAY-PATHS.md", "utf8");
+    const dubbing = document.split("## The paths a dubbing caller uses")[1]
+      ?.split("##")[0] || "";
+    const paths = dubbing
+      .split("\n")
+      .map((line) => line.match(/^\|\s*`([^`]+)`\s*\|/))
+      .filter(Boolean)
+      .map((match) => match[1]);
+    expect(paths.length).toBeGreaterThan(0);
+
+    await chrome.storage.local.set({ gatewayBaseUrl: "http://127.0.0.1:8000/v1" });
+    await startBackground();
+    const listener = listener_();
+    await new Promise((resolve) => {
+      listener(
+        { type: "START", settings: { tier: "standard" } },
+        { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+        resolve,
+      );
+    });
+
+    for (const path of paths) {
+      const reply = await new Promise((resolve) => {
+        listener(
+          {
+            type: "GATEWAY_FETCH",
+            url: `http://127.0.0.1:8000/v1${path}`,
+            method: "GET",
+          },
+          { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+          resolve,
+        );
+      });
+      expect(reply.error || "").not.toMatch(/拦截/);
+    }
+  });
+
   it.each([
     "/audio/transcriptions",
     "/audio/transcriptions/segments",
