@@ -1095,16 +1095,6 @@
     }
     if (!isCurrent()) return;
 
-    // How long the sound of this chunk is. The recogniser's timings are
-    // counted in the sound, so the boundary for the next chunk is worked
-    // out from this number.
-    //
-    // The sound is not as long as the recording took: the sound is
-    // stretched when the picture is held back, so a chunk of a picture
-    // that took thirteen seconds to record holds thirteen seconds of
-    // sound.
-    const soundMs = await audioUtils.soundLengthMs?.(blob, sessionRef.audioCtx) || 0;
-    if (soundMs > 0) blob.__lumeoAudioMs = soundMs;
 
     // How much of the chunk is the repeat of the one before it, in
     // milliseconds of audio. The words in that part belong to the earlier
@@ -1221,6 +1211,26 @@
     // holds all of it: the earlier chunk had only part of it, so it comes
     // back whole in this one.
     const words = Array.isArray(transcription.words) ? transcription.words : null;
+    // How long the sound of this chunk is. The recogniser's timings are
+    // counted in the sound, so the boundary for the next chunk is worked
+    // out from this number.
+    //
+    // The sound is not as long as the recording took: the sound is
+    // stretched when the picture is held back, so a chunk of a picture
+    // that took thirteen seconds to record holds thirteen seconds of
+    // sound.
+    //
+    // The gateway measures the sound it heard and says how long it was,
+    // which is the answer that counts: it is the same sound the timings
+    // are counted in.
+    let soundMs = Number(transcription.duration_ms) || 0;
+    if (!soundMs) {
+      // The gateway did not say how long the sound was, so it is measured
+      // here. The recording is decoded to find out, because the sound is
+      // not as long as the recording took.
+      soundMs = await audioUtils.soundLengthMs?.(blob, sessionRef.audioCtx) || 0;
+    }
+    if (soundMs > 0) blob.__lumeoAudioMs = soundMs;
     // The gateway was asked to cut the text at the boundary, so the text it
     // handed back is already the part of the chunk that belongs here, and
     // it is joined the way the words are joined in the recording.
