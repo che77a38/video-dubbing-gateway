@@ -17,10 +17,16 @@ lumeo/
 # Native Windows deployment artefacts
 gateway-native.log
 gateway-native.err.log
+asr-service.log
+asr-service.err.log
 logs/
 tools/
 gateway/checkpoints/
 gateway/tmpi*/
+
+# The matplotlib build directory that pip leaves behind. It is not readable
+# on every account, and git cannot scan it.
+gateway/matplotlib-*/
 
 # A filled-in .env and the copies people make of it.
 .env

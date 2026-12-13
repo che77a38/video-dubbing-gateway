@@ -5,7 +5,11 @@
 
 ```
 Mac Chrome 插件  ──LAN──▶  5070Ti Docker 网关  ──▶  MiniMax（仅翻译文本）
+机器人           ──LAN──▶  5070Ti ASR 服务（CPU，不抢显存）
 ```
+
+语音识别用的是阿里达摩院开源的 FunASR 工具包（SenseVoice + FSMN-VAD + CT-Punc），
+中文效果和速度都优于 Whisper，且可一键切回。详见 [docs/ASR-DEPLOY.md](docs/ASR-DEPLOY.md)。
 
 ## 快速开始
 
@@ -15,6 +19,14 @@ Mac Chrome 插件  ──LAN──▶  5070Ti Docker 网关  ──▶  MiniMax�
 git clone <repo-url> lumeo-selfhost
 cd lumeo-selfhost
 bash scripts/setup.sh        # 检查工具链、生成 token、下模型、起服务
+```
+
+新机器的 Windows 一键部署：
+
+```powershell
+git clone https://github.com/che77a38/video-dubbing-gateway.git
+cd video-dubbing-gateway
+powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1
 ```
 
 脚本会打印生成的 `GATEWAY_TOKEN`，把它填进 Mac 上的插件设置。
@@ -50,10 +62,25 @@ bash scripts/build-extension.sh     # 跑测试 + 构建 + 刷新 release/
 | 端点 | 说明 |
 |---|---|
 | `POST /v1/audio/transcriptions` | 语音识别（multipart，`file` + `model` + `response_format`） |
+| `POST /v1/audio/transcriptions/segments` | 语音识别 + 每句时间戳 |
 | `POST /v1/chat/completions` | 翻译代理（OpenAI 形状） |
 | `POST /v1/audio/speech` | 配音合成 |
 | `GET /v1/voices` | 列出可用音色 |
 | `GET /health` | 状态与配置 |
+
+`/v1/audio/transcriptions` 的响应形状与之前完全一致，插件无需改动。
+
+### 机器人对话服务（端口 8010）
+
+另有一个独立进程给机器人用，跑在 **CPU** 上，因此不会和网关的配音抢显存：
+
+| 端点 | 说明 |
+|---|---|
+| `POST /v1/audio/transcriptions` | 语音识别 |
+| `POST /v1/audio/transcriptions/segments` | 识别 + 时间戳 |
+| `POST /v1/dialogue` | 识别 → 转给机器人自己的 LLM → 返回回复 |
+
+详见 [docs/ASR-DEPLOY.md](docs/ASR-DEPLOY.md)。
 
 `/v1/audio/speech` 的请求字段：
 
@@ -88,17 +115,23 @@ bash scripts/build-extension.sh     # 跑测试 + 构建 + 刷新 release/
 
 ## 文档
 
-完整部署手册（Docker/GPU 配置、音色准备、插件配置、排错、卸载迁移、agent 部署）：
-**[docs/DEPLOY.md](docs/DEPLOY.md)**
+- 完整部署手册（Docker/GPU 配置、音色准备、插件配置、排错、卸载迁移、agent 部署）：
+  **[docs/DEPLOY.md](docs/DEPLOY.md)**
+- 语音识别部署（FunASR / SenseVoice、机器人对话服务、模型选型、性能实测）：
+  **[docs/ASR-DEPLOY.md](docs/ASR-DEPLOY.md)**
 
 ## 组成
 
 - `gateway/` — FastAPI 网关，暴露 OpenAI 形状的 `/audio/transcriptions`、`/chat/completions`、`/audio/speech`，支持流式合成与多格式输出
+- `gateway/asr_service.py` — 独立的机器人 ASR 服务（CPU，含 `/v1/dialogue`）
 - `lumeo/` — Lumeo v2.0.9 改造版源码（自建网关 provider、缓冲配音、流式合成、可配置音色列表）
 - `lumeo-patch/gateway-support.patch` — 相对上游 v2.0.9 的完整 diff
 - `release/lumeo-v2.0.9-chrome.zip` — 构建好的扩展（直接加载即可）
 - `scripts/build-extension.sh` — 从源码重建扩展并刷新 `release/`
-- `scripts/setup.sh` — 幂等的一键部署脚本
+- `scripts/setup.sh` — 幂等的一键部署脚本（Linux / Docker）
+- `scripts/setup-windows.ps1` — Windows 原生一键部署（新机器用这个）
+- `scripts/run-native.ps1` — 启动网关（原生 Windows）
+- `scripts/run-asr.ps1` — 启动机器人 ASR 服务（原生 Windows）
 - `docker-compose.yml` — GPU 直通 + 卷挂载（模型/音色/缓存），`down -v` 即干净卸载
 
 ## 测试

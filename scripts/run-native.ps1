@@ -21,10 +21,21 @@ $Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 Set-Location $Root
 
 # --- interpreter -------------------------------------------------------------
-$Python = "D:\project\FORai\IndexTTS\.venv\Scripts\python.exe"
-$IndexTTSDir = "D:\project\FORai\IndexTTS"
+# The virtualenv lives inside the repo, so a fresh clone needs no system-wide
+# Python changes. Fall back to the IndexTTS checkout for an existing install.
+$Python = Join-Path $Root ".venv\Scripts\python.exe"
 if (-not (Test-Path $Python)) {
-    throw "IndexTTS virtualenv not found at $Python"
+    $Python = "D:\project\FORai\IndexTTS\.venv\Scripts\python.exe"
+}
+if (-not (Test-Path $Python)) {
+    throw "No virtualenv found. Run scripts\setup-windows.ps1 first."
+}
+$IndexTTSDir = Join-Path $Root "IndexTTS"
+if (-not (Test-Path $IndexTTSDir)) {
+    $IndexTTSDir = "D:\project\FORai\IndexTTS"
+}
+if (-not (Test-Path $IndexTTSDir)) {
+    throw "IndexTTS not found. Run scripts\setup-windows.ps1 first."
 }
 
 # --- .env -> process environment ---------------------------------------------
@@ -59,7 +70,17 @@ Get-Content "$Root\.env" -Encoding UTF8 | ForEach-Object {
 # resolves the model cache relative to the process working directory
 # (gateway/checkpoints/hf_cache). Do NOT point HF_HOME somewhere else or the
 # loader will try to re-download the 2.9 GB checkpoint on every start.
+#
+# FunASR needs the same treatment: ModelScope writes its weights to a cache
+# directory, and the default profile location is not always writable on
+# Windows. Point it at the repo so a native run reuses the same weights.
 $env:PYTHONPATH = "$IndexTTSDir;$Root\gateway"
+
+if (-not $env:FUNASR_CACHE) {
+    $env:FUNASR_CACHE = "$Root\models\hf"
+}
+New-Item -ItemType Directory -Force $env:FUNASR_CACHE | Out-Null
+$env:MODELSCOPE_CACHE = $env:FUNASR_CACHE
 
 # faster-whisper uses CTranslate2, which loads the CUDA runtime itself rather
 # than through torch. On this box the CUDA DLLs only exist inside torch's
@@ -109,6 +130,7 @@ if (Test-Path "$Root\models\voices") {
 
 Write-Host "gateway:  http://0.0.0.0:$Port" -ForegroundColor Cyan
 Write-Host "token:    configured" -ForegroundColor DarkGray
+Write-Host "asr:      $($env:ASR_ENGINE) (funasr cache: $env:FUNASR_CACHE)" -ForegroundColor DarkGray
 Write-Host "voices:   $Root\models\voices ($voiceCount clip(s))" -ForegroundColor DarkGray
 Write-Host "emotions: $Root\models\emotions" -ForegroundColor DarkGray
 if ($voiceCount -eq 0) {
