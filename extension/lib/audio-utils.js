@@ -173,9 +173,39 @@
     return out;
   }
 
+  // Chrome refuses a playback rate outside the range the media element
+  // supports, and the lowest rate it accepts is 0.0625. Asking for
+  // anything slower throws, which used to be swallowed: the picture was
+  // never held back, the dub could never catch up with it, and the
+  // original audio kept playing over the top.
+  const MIN_PLAYBACK_RATE = 0.0625;
+
+  /**
+   * Set the playback rate of a media element, staying inside the range
+   * the browser accepts.
+   *
+   * Returns the rate that was actually applied. A request for a rate the
+   * browser refuses is brought up to the nearest one it allows rather
+   * than being dropped, so the picture is always held back by something.
+   */
+  function setPlaybackRate(video, rate) {
+    if (!video) return null;
+    let wanted = Number(rate);
+    if (!Number.isFinite(wanted)) return null;
+    wanted = Math.max(MIN_PLAYBACK_RATE, Math.min(16, wanted));
+    try {
+      video.playbackRate = wanted;
+      return video.playbackRate;
+    } catch (err) {
+      return null;
+    }
+  }
+
   window.LumeoAudioUtils = {
     __loaded: true,
     DEFAULT_RECORDER_MIMES,
+    MIN_PLAYBACK_RATE,
+    setPlaybackRate,
     findVideo,
     nudgePlay,
     captureWithRetry,

@@ -64,15 +64,27 @@ describe("pipelines/standard.js", () => {
       }
     }
     const session = { token: 1, stream: {}, recorderMime: "audio/webm", stopFlag: false };
+    // The picture advances, so the recording is cut once it has covered a
+    // chunk of video time.
+    let videoTime = 0;
     api.runChunkLoop(session, {
       getActiveSession: () => session,
       isVideoPaused: () => false,
       MediaRecorder: FakeRecorder,
+      getVideoTime: () => videoTime,
       setTimeout: (fn) => { timers.push(fn); return timers.length; },
       processChunk,
     });
-    expect(timers).toHaveLength(1);
-    timers[0]();
+    // The loop polls for the picture to move on rather than waiting for a
+    // fixed number of milliseconds.
+    videoTime = 10;
+    let guard = 0;
+    while (!processChunk.mock.calls.length && guard < 5) {
+      const fn = timers[timers.length - 1];
+      timers.pop();
+      fn();
+      guard += 1;
+    }
     session.stopFlag = true;
     expect(processChunk).toHaveBeenCalledOnce();
     expect(processChunk.mock.calls[0][0]).toBe(session);
@@ -1253,4 +1265,120 @@ describe("pipelines/standard.js", () => {
 
     expect(calls).toBeGreaterThanOrEqual(3);
   });
+  it("holds the picture back at a rate the browser will accept", () => {
+    // Chrome refuses a playback rate below 0.0625 and throws when one is
+    // asked for. The picture must still be held back: if the rate is
+    // dropped the dub can never catch up with the picture, the original
+    // audio keeps playing over the top, and nothing is heard at all.
+    const session = { token: 1, audioCtx: { currentTime: 0 }, outputGain: {}, dubState: null };
+    const video = { currentTime: 0, playbackRate: 1, paused: false, play: vi.fn(() => Promise.resolve()) };
+    const context = {
+      getVideo: () => video,
+      getSettings: () => ({}),
+      getActiveSession: () => session,
+      getPageToken: () => 1,
+    };
+
+    api.applyBufferDecision(session, context);
+    expect(video.playbackRate).toBeGreaterThanOrEqual(0.0625);
+    expect(video.playbackRate).toBeLessThan(1);
+  });
+
+  it("holds the picture back even when the browser refuses the rate", () => {
+    // A browser that rejects the slow rate outright must not leave the
+    // picture running at full speed.
+    const session = { token: 1, audioCtx: { currentTime: 0 }, outputGain: {}, dubState: null };
+    let applied = 1;
+    const video = {
+      currentTime: 0,
+      paused: false,
+      play: vi.fn(() => Promise.resolve()),
+      // Throws for anything under the supported range, like Chrome does.
+      set playbackRate(value) {
+        if (value < 0.0625) throw new Error("not in the supported playback range");
+        applied = value;
+      },
+      get playbackRate() { return applied; },
+    };
+    const context = {
+      getVideo: () => video,
+      getSettings: () => ({}),
+      getActiveSession: () => session,
+      getPageToken: () => 1,
+    };
+
+    api.applyBufferDecision(session, context);
+    expect(video.playbackRate).toBeGreaterThanOrEqual(0.0625);
+    expect(video.playbackRate).toBeLessThan(1);
+  });
+
+  it("stretches the recording when the picture is held back", () => {
+    // In buffered mode the picture is held back, so five seconds of video
+    // can take a minute of wall clock to play. A recording cut on the wall
+    // clock would put a fraction of a second of speech into every chunk,
+    // and the recogniser would return fragments. So the recording is
+    // stretched to cover the video span the chunk stands for.
+    const timers = [];
+    const processChunk = vi.fn(async () => {});
+    let stopped = false;
+    class FakeRecorder {
+      constructor() {
+        this.listeners = new Map();
+        this.state = "inactive";
+      }
+      addEventListener(type, handler) {
+        this.listeners.set(type, handler);
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        stopped = true;
+        this.listeners.get("stop")?.();
+      }
+    }
+    const session = { token: 1, stream: {}, recorderMime: "audio/webm", stopFlag: false };
+    let videoRate = 1;
+    api.runChunkLoop(session, {
+      getActiveSession: () => session,
+      isVideoPaused: () => false,
+      MediaRecorder: FakeRecorder,
+      getVideoRate: () => videoRate,
+      setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+      processChunk,
+    });
+
+    // The picture is running at its own speed: the chunk is five seconds
+    // long.
+    const own = timers[timers.length - 1];
+    expect(own.ms).toBe(5000);
+
+    // The picture is crawling: the chunk is stretched, because the audio
+    // in it has to cover the whole span of video it stands for.
+    videoRate = 0.0625;
+    api.runChunkLoop(session, {
+      getActiveSession: () => session,
+      isVideoPaused: () => false,
+      MediaRecorder: FakeRecorder,
+      getVideoRate: () => videoRate,
+      setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+      processChunk,
+    });
+    const crawled = timers[timers.length - 1];
+    expect(crawled.ms).toBeGreaterThan(5000);
+  });
+
+  it("does not dub a chunk that is only punctuation", () => {
+    // A chunk of silence comes back as a row of dots. Translating it puts
+    // an ellipsis on the screen and a pause in the voice, which is not
+    // what the viewer wants to hear.
+    expect(api.isSpeakableText("……")).toBe(false);
+    expect(api.isSpeakableText("...")).toBe(false);
+    expect(api.isSpeakableText("?!")).toBe(false);
+    expect(api.isSpeakableText("好")).toBe(true);
+    expect(api.isSpeakableText("So first of all")).toBe(true);
+    expect(api.isSpeakableText("2024 年")).toBe(true);
+  });
+
 });

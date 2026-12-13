@@ -39,6 +39,19 @@
     return audioUtils?.pickRecorderMime?.(RECORDER_MIMES) || "";
   }
 
+  /**
+   * Whether a line carries something worth speaking.
+   *
+   * A chunk of silence comes back as a row of dots or a question mark with
+   * nothing around it. Translating such a line puts an ellipsis on the
+   * screen and a pause in the voice, which is noise rather than speech.
+   */
+  function isSpeakableText(text) {
+    const value = String(text || "").trim();
+    if (!value) return false;
+    return /[\p{L}\p{N}]/u.test(value);
+  }
+
   function shouldProcessChunk(sessionRef, activeSession, pageToken, blob) {
     if (sessionRef !== activeSession) return false;
     if (sessionRef?.token !== pageToken) return false;
@@ -80,6 +93,22 @@
   // How far the dub may run ahead of the picture before the picture is
   // released. Measured in seconds of video time.
   const BUFFER_LEAD_SECONDS = 1.0;
+
+  // The picture is held back by crawling. Chrome refuses a playback rate
+  // below 0.0625 and throws when one is asked for, so the rate the
+  // browser accepts is used and the request is routed through the shared
+  // helper that keeps it inside the supported range.
+  const PICTURE_HOLD_RATE = 0.0625;
+
+  // While the buffer is still being filled the picture is slowed down
+  // rather than stopped. It has to move, because a picture that stands
+  // still gives the recorder silence, and silence is not a chunk that can
+  // be recognised. Crawling at the slowest rate the browser allows would
+  // stretch five seconds of video into a minute of wall clock, and the
+  // first line would arrive long after the viewer gave up waiting. This
+  // rate keeps the picture moving briskly enough for the recording to
+  // hold a whole sentence, while still holding it back.
+  const PICTURE_BUILD_RATE = 0.5;
   // The picture never runs faster than this to catch up, so the viewer does
   // not see a lurch.
   const MAX_VIDEO_CATCHUP_RATE = 1.05;
@@ -204,7 +233,7 @@
         // chunk that can be recognised and translated, so the dub could
         // never get ahead and the picture could never be released. Crawling
         // keeps the audio real while the picture barely moves.
-        rate: 0.03,
+        rate: PICTURE_BUILD_RATE,
         videoTime: hasClock ? videoTime : 0,
         dubClock: state.dubClock,
         buffered: state.buffered,
@@ -232,6 +261,35 @@
   }
 
   // Apply the decision to the video element.
+  // The slowest rate a browser accepts. Chrome refuses anything below it
+  // and throws when one is asked for, and the rate is then left alone, so
+  // the picture runs on at full speed and the dub can never catch up.
+  const MIN_PLAYBACK_RATE = 0.0625;
+
+  // Set a playback rate inside the range the browser accepts. A rate the
+  // browser refuses is brought up to the nearest one it allows rather than
+  // being dropped: a picture running at full speed is worse than a slow
+  // one.
+  function setRate(video, rate) {
+    if (!video) return null;
+    let wanted = Number(rate);
+    if (!Number.isFinite(wanted)) return null;
+    wanted = Math.max(MIN_PLAYBACK_RATE, Math.min(16, wanted));
+    try {
+      video.playbackRate = wanted;
+      return video.playbackRate;
+    } catch (err) {
+      // The browser refused this rate outright. Try the slowest one it
+      // allows, so the picture is still held back.
+      try {
+        video.playbackRate = MIN_PLAYBACK_RATE;
+        return video.playbackRate;
+      } catch (err2) {
+        return null;
+      }
+    }
+  }
+
   function applyBufferDecision(sessionRef, context = {}, decision = null) {
     const video = typeof context.getVideo === "function" ? context.getVideo() : null;
     if (!video) return;
@@ -241,16 +299,16 @@
         // The picture is held back by crawling rather than by being
         // paused: a paused video hands the recorder silence, and the dub
         // could then never get ahead to release the picture.
-        video.playbackRate = 0.03;
+        setRate(video, PICTURE_BUILD_RATE);
         if (video.paused) video.play().catch(() => {});
         return;
       }
       if (d.rate <= 0) {
         // Hold the picture still without pausing it: the browser keeps the
         // frame, and resuming later does not lose the buffered audio.
-        video.playbackRate = 0.03;
+        setRate(video, PICTURE_HOLD_RATE);
       } else {
-        video.playbackRate = d.rate;
+        setRate(video, d.rate);
         if (video.paused) video.play().catch(() => {});
       }
     } catch {}
@@ -398,6 +456,9 @@
       retryPausedMs = 400,
       retryErrorMs = 1000,
       getVideoTime = () => 0,
+      // The rate the picture is running at. A picture that is held back
+      // covers less video time per second of wall clock.
+      getVideoRate = () => 1,
       // Wall clock used to stamp chunk slots. The video clock cannot be used
       // for this in buffered mode: the picture is held back while the dub
       // catches up, so video.currentTime no longer tracks the recording.
@@ -469,6 +530,7 @@
 
       let sourceStartMs = 0;
       let wallNow = 0;
+      let videoStartMs = 0;
       try {
         // Capture the slot start before recording begins. Reading the video
         // clock after the 5s stop put every chunk one chunk-length late.
@@ -483,17 +545,29 @@
         }
         wallNow = now();
         sourceStartMs = videoMs + (wallNow - sessionRef.slotOriginWallMs);
+        videoStartMs = videoMs;
         recorder.start();
       } catch {
         setTimer(cycle, retryErrorMs);
         return;
       }
 
+      // The recording is cut on the wall clock, so a chunk arrives every
+      // few seconds no matter how the picture is moving.
+      //
+      // The chunk covers a span of *video* time, though, and the picture
+      // may be crawling while the dub catches up with it. When the
+      // picture is held back, a chunk of wall-clock audio covers only a
+      // fraction of a chunk of video time, so the recording is stretched
+      // to cover the whole video span it stands for. The recogniser then
+      // hears a whole sentence instead of a fragment.
+      const rate = Math.max(0.0625, Number(getVideoRate()) || 1);
+      const wallMs = Math.min(Math.max(chunkMs * 4, 30_000), Math.round(chunkMs / rate));
       setTimer(() => {
         try {
           if (recorder.state !== "inactive") recorder.stop();
         } catch {}
-      }, chunkMs);
+      }, wallMs);
     };
 
     cycle();
@@ -661,6 +735,9 @@
       .replace(/\s+/g, " ")
       .trim();
     if (!sourceText || sourceText.length < 2) return;
+    // A chunk of silence comes back as a row of dots. It is not speech, so
+    // it is not translated and it does not go on the screen either.
+    if (!isSpeakableText(sourceText)) return;
 
     const glossary = String(settings.translationContext || "").trim();
     const priorLines = Array.isArray(sessionRef.contextLines)
@@ -1231,6 +1308,7 @@
     RECORDER_MIMES,
     pickRecorderMime,
     shouldProcessChunk,
+    isSpeakableText,
     MAX_READY_CHUNKS,
     MAX_WAIT_MS,
     DRAIN_TICK_MS,

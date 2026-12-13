@@ -393,6 +393,9 @@
       getActiveSession: () => session,
       isVideoPaused: () => !!videoEl?.paused,
       getVideoTime: () => videoEl?.currentTime || 0,
+      // The picture may be held back, so the recording has to be stretched
+      // to cover the whole span of video a chunk stands for.
+      getVideoRate: () => videoEl?.playbackRate || 1,
       processChunk: (sessionRef, blob) => window.LumeoStandardPipeline.processChunk(sessionRef, blob, standardPipelineContext()),
       chunkMs: window.LumeoStandardPipeline.DEFAULT_CHUNK_MS || 5000,
     });
@@ -404,7 +407,7 @@
       // paused video hands the recorder silence, and the dub could then
       // never get ahead of the picture to release it.
       try {
-        videoEl.playbackRate = 0.03;
+        window.LumeoAudioUtils?.setPlaybackRate?.(videoEl, 0.0625);
         if (videoEl.paused) videoEl.play().catch(() => {});
       } catch {}
       // The controller owns the picture from here on: it releases it once the
@@ -445,12 +448,10 @@
       getVideo: () => videoEl,
       FormData,
       onSourceText: (text) => {
-        console.log("[trace] onSourceText:", String(text).slice(0, 50));
         callbacks.setCurrentTexts?.(text, callbacks.getCurrentTexts?.().target || "");
         callbacks.onSourceText?.(text);
       },
       onTargetText: (text) => {
-        console.log("[trace] onTargetText:", String(text).slice(0, 50), "setTargetText?", typeof callbacks.setTargetText);
         callbacks.setCurrentTexts?.(callbacks.getCurrentTexts?.().source || "", text);
         callbacks.setTargetText?.(text);
         callbacks.setOverlayState?.("live");
