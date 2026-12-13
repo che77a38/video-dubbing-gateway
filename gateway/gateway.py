@@ -2091,6 +2091,19 @@ async def health() -> dict[str, Any]:
             },
         },
         "indextts": {"enabled": INDEXTTS_ENABLED, "version": INDEXTTS_VERSION, "checkpoints": INDEXTTS_CHECKPOINTS},
+        # The concurrency this process is running with.
+        #
+        # It is here so that the answer to "is the new code running on the
+        # server?" does not have to be a guess: a process started before the
+        # limits existed does not report them, and one that reports them is
+        # running the code that has them.
+        "concurrency": {
+            "transcription": TRANSCRIBE_CONCURRENCY,
+            "speech": SPEECH_CONCURRENCY,
+            "translation": TRANSLATE_CONCURRENCY,
+            "rate_limit_rpm": RATE_LIMIT_RPM,
+        },
+        "warmup": {"enabled": WARMUP_ON_STARTUP},
         "translate": {
             "base_url": TRANSLATE_BASE_URL,
             "model": TRANSLATE_MODEL,
