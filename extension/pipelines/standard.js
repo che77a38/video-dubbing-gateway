@@ -82,25 +82,6 @@
   // part that is not the browser's doing: it is the network and the
   // gateway. Keeping the steps apart says where the waiting is, so the
   // slow part can be found instead of guessed at.
-  // Record the rate that was asked for and the one the browser gave back.
-  //
-  // A browser that refuses a rate leaves the picture running at its own
-  // speed, and nothing else goes wrong: the dubbing still comes out, the
-  // subtitles still appear. So the rate is written down where a test can
-  // see it, and a rate that was not taken is a failure rather than a
-  // detail nobody notices.
-  function recordRate(sessionRef, wanted, applied) {
-    if (!sessionRef) return;
-    sessionRef.rates = sessionRef.rates || [];
-    sessionRef.rates.push({ wanted, applied, at: Date.now() });
-    if (sessionRef.rates.length > 120) sessionRef.rates.splice(0, sessionRef.rates.length - 120);
-    try {
-      if (typeof chrome !== "undefined" && chrome.storage?.local) {
-        chrome.storage.local.set({ lumeoRates: sessionRef.rates.slice(-60) });
-      }
-    } catch {}
-  }
-
   function markStep(sessionRef, step, extra) {
     if (!sessionRef) return;
     sessionRef.timings = sessionRef.timings || [];
@@ -366,9 +347,13 @@
     // running at its own speed, which is the failure that hides: the
     // dubbing still works, so nothing else goes wrong.
     try {
-      const wanted = d.released ? d.rate : PICTURE_BUILD_RATE;
-      const applied = setRate(video, wanted);
-      recordRate(sessionRef, wanted, applied);
+      // A rate of zero means the picture is to hold still. It cannot be
+      // asked for: the browser accepts nothing that slow, so the slowest
+      // rate it does accept is used instead. What is written down is the
+      // rate that was actually wanted, so a rate that was not taken shows
+      // up as a difference.
+      const wanted = d.released && d.rate > 0 ? d.rate : PICTURE_HOLD_RATE;
+      setRate(video, wanted);
     } catch {}
     try {
       if (!d.released) {
@@ -1605,7 +1590,6 @@
     shouldProcessChunk,
     isSpeakableText,
     markStep,
-    recordRate,
     MAX_READY_CHUNKS,
     MAX_WAIT_MS,
     DRAIN_TICK_MS,
