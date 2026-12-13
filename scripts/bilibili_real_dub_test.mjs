@@ -150,6 +150,19 @@ async function main() {
           last = text;
         }
       }, 150);
+      // The picture is watched as well: how fast it moves and how fast it
+      // is playing are what a viewer sees, and a picture that crawls is
+      // the thing that was complained about.
+      window.__picture = [];
+      window.__picWatch = setInterval(() => {
+        const video = document.querySelector("video");
+        if (!video) return;
+        window.__picture.push({
+          at: Date.now(),
+          time: Number(video.currentTime) || 0,
+          rate: Number(video.playbackRate) || 0,
+        });
+      }, 500);
     });
 
     await page.click(".ec-floating-launch");
@@ -165,6 +178,7 @@ async function main() {
     await page.waitForTimeout(waitMs);
 
     const lines = await page.evaluate(() => window.__lines || []);
+    const picture = await page.evaluate(() => window.__picture || []);
     const toasts = await page.evaluate(() =>
       Array.from(document.querySelectorAll(".ec-toast")).map((el) => el.innerText.trim()));
 
@@ -178,6 +192,31 @@ async function main() {
     }
     console.log();
 
+    // How fast the picture moved, and how fast it was playing. A picture
+    // that crawls is the thing that was complained about, so it is
+    // measured rather than assumed.
+    const pictureSpan = (() => {
+      if (picture.length < 2) return null;
+      const first = picture[0];
+      const last = picture[picture.length - 1];
+      const seconds = (last.at - first.at) / 1000;
+      if (seconds <= 0) return null;
+      const moved = last.time - first.time;
+      const rates = picture.map((p) => p.rate).filter((r) => r > 0);
+      return {
+        seconds: Math.round(seconds),
+        moved: Math.round(moved * 10) / 10,
+        speed: Math.round((moved / seconds) * 100) / 100,
+        slowest: rates.length ? Math.min(...rates) : 0,
+        fastest: rates.length ? Math.max(...rates) : 0,
+      };
+    })();
+    if (pictureSpan) {
+      console.log();
+      console.log(`   the picture: ${pictureSpan.moved}s of video in ${pictureSpan.seconds}s of wall clock`
+        + ` (${pictureSpan.speed}x), rate between ${pictureSpan.slowest} and ${pictureSpan.fastest}`);
+    }
+
     record("the dubbing produced lines", lines.length > 0, `${lines.length} lines`);
     record("the lines are Chinese", lines.every((l) => /[一-鿿]/.test(l.text)),
       lines.length ? lines[0].text.slice(0, 30) : "");
@@ -185,6 +224,11 @@ async function main() {
       lines.length > 1
         ? `${Math.round((lines[1].at - lines[0].at) / 1000)}s between the first two`
         : "only one line");
+    // The picture has to keep moving. A rate of one sixteenth is the
+    // slowest a browser accepts, and a picture that stays at it looks
+    // broken to a viewer.
+    record("the picture kept moving", !!pictureSpan && pictureSpan.speed >= 0.25,
+      pictureSpan ? `${pictureSpan.speed}x, slowest rate ${pictureSpan.slowest}` : "not measured");
     if (toasts.length) {
       record("nothing went wrong", false, toasts.join(" | "));
     } else {
