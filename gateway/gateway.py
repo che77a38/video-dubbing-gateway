@@ -418,7 +418,13 @@ WARMUP_ON_STARTUP = os.environ.get("WARMUP_ON_STARTUP", "1").strip().lower() not
 
 TRANSCRIBE_CONCURRENCY = _limit_from_env("TRANSCRIBE_CONCURRENCY", 1)
 SPEECH_CONCURRENCY = _limit_from_env("SPEECH_CONCURRENCY", 1)
-TRANSLATE_CONCURRENCY = _limit_from_env("TRANSLATE_CONCURRENCY", 2)
+# The translation is a call to a provider outside this machine, so it does not
+# take any of the machine's own work. Measured at the provider: six
+# translations sent at once all came back in one to two seconds, side by
+# side, with no queue. The limit of two was therefore not protecting the
+# provider, it was making the caller wait: six chunks took two and a half,
+# three and a half and eleven seconds, in three rounds of two.
+TRANSLATE_CONCURRENCY = _limit_from_env("TRANSLATE_CONCURRENCY", 8)
 
 # One semaphore per kind. A request of one kind never waits for another kind.
 _work_semaphores = {
