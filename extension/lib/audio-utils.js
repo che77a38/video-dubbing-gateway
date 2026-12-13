@@ -86,7 +86,12 @@
   // Decode any MediaRecorder blob and re-encode as 16-bit PCM WAV @ 16 kHz
   // mono. Caller may pass a shared AudioContext to avoid allocation churn
   // across chunks; otherwise we create a short-lived one and close it.
-  async function webmBlobToWav(blob, sharedCtx) {
+  //
+  // When the caller asks for a compressed format and the browser can
+  // produce one, the audio is encoded instead of written as WAV. The
+  // difference is large: five seconds of speech is 160 KB as WAV and
+  // about 15 KB as Opus, and a slow link charges for every byte.
+  async function webmBlobToWav(blob, sharedCtx, options = {}) {
     const arrayBuf = await blob.arrayBuffer();
     let ownCtx;
     let ctx = sharedCtx;
@@ -100,7 +105,10 @@
     } finally {
       if (ownCtx) ownCtx.close().catch(() => {});
     }
-    return audioBufferToWavBlob(audioBuf);
+    const targetRate = options.sampleRate || 16000;
+    const compressed = await encodeCompressed(audioBuf, options, targetRate);
+    if (compressed) return compressed;
+    return audioBufferToWavBlob(audioBuf, targetRate);
   }
 
   function audioBufferToWavBlob(audioBuf, targetRate = 16000) {

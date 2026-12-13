@@ -150,6 +150,112 @@ describe("pipelines/standard.js", () => {
     });
   });
 
+  it("sends the recorded audio as it is, instead of decoding it into a WAV", async () => {
+    // The recorder makes Opus in a WebM container: about 15 KB for five
+    // seconds, where the decoded WAV is 160 KB. A slow link charges for
+    // every byte, so the small form is what decides whether the dubbing
+    // keeps up. The gateway reads both and gives the same answer.
+    const sourceNode = { connect: vi.fn(), start: vi.fn(), playbackRate: { value: 1.0 } };
+    const audioCtx = {
+      currentTime: 0,
+      decodeAudioData: vi.fn(async () => ({ duration: 5.0 })),
+      createBufferSource: vi.fn(() => sourceNode),
+    };
+    const session = {
+      token: 21,
+      kymaKey: "kyma-test",
+      audioCtx,
+      outputGain: {},
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+    };
+    const formData = { append: vi.fn() };
+    const fetch = vi.fn(async (url) => {
+      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "hello" }) };
+      if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "你好" } }] }) };
+      if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+      throw new Error("unexpected url");
+    });
+    // A chunk has to be big enough to be worth sending.
+    const recorded = new Blob([new Uint8Array(4000)], { type: "audio/webm;codecs=opus" });
+    const webmBlobToWav = vi.fn(async () => new Blob(["wav"]));
+
+    await api.processChunk(session, recorded, {
+      getActiveSession: () => session,
+      getPageToken: () => 21,
+      getSettings: () => ({ targetLanguage: "zh", standardVoice: "zh_female_1", geminiModel: "gemini-2.5-flash-lite" }),
+      langNameByCode: { zh: "Chinese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav },
+      fetch,
+      FormData: vi.fn(function() { return formData; }),
+      parseKymaError: vi.fn(),
+      onSourceText: vi.fn(),
+      onTargetText: vi.fn(),
+      onChunkDone: vi.fn(),
+      onError: vi.fn(),
+    });
+
+    // The audio was not decoded, so it did not have to be re-encoded either.
+    expect(webmBlobToWav).not.toHaveBeenCalled();
+    const file = formData.append.mock.calls.find(([name]) => name === "file");
+    expect(file).toBeTruthy();
+    expect(file[1]).toBe(recorded);
+    expect(file[2]).toBe("chunk.webm");
+  });
+
+  it("decodes the audio into a WAV when compression is turned off", async () => {
+    const sourceNode = { connect: vi.fn(), start: vi.fn(), playbackRate: { value: 1.0 } };
+    const audioCtx = {
+      currentTime: 0,
+      decodeAudioData: vi.fn(async () => ({ duration: 5.0 })),
+      createBufferSource: vi.fn(() => sourceNode),
+    };
+    const session = {
+      token: 22,
+      kymaKey: "kyma-test",
+      audioCtx,
+      outputGain: {},
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+    };
+    const formData = { append: vi.fn() };
+    const fetch = vi.fn(async (url) => {
+      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "hello" }) };
+      if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "你好" } }] }) };
+      if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8) };
+      throw new Error("unexpected url");
+    });
+    // A chunk has to be big enough to be worth sending.
+    const recorded = new Blob([new Uint8Array(4000)], { type: "audio/webm;codecs=opus" });
+    const webmBlobToWav = vi.fn(async () => new Blob(["wav"]));
+
+    await api.processChunk(session, recorded, {
+      getActiveSession: () => session,
+      getPageToken: () => 22,
+      getSettings: () => ({
+        targetLanguage: "zh",
+        standardVoice: "zh_female_1",
+        geminiModel: "gemini-2.5-flash-lite",
+        compressAudio: false,
+      }),
+      langNameByCode: { zh: "Chinese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav },
+      fetch,
+      FormData: vi.fn(function() { return formData; }),
+      parseKymaError: vi.fn(),
+      onSourceText: vi.fn(),
+      onTargetText: vi.fn(),
+      onChunkDone: vi.fn(),
+      onError: vi.fn(),
+    });
+
+    expect(webmBlobToWav).toHaveBeenCalled();
+    const file = formData.append.mock.calls.find(([name]) => name === "file");
+    expect(file[2]).toBe("chunk.wav");
+  });
+
   it("applies speed-stretching and auto-ducking when duration is long and video is available", async () => {
     const sourceNode = { connect: vi.fn(), start: vi.fn(), playbackRate: { value: 1.0 } };
     const audioBuffer = { duration: 6.0 };

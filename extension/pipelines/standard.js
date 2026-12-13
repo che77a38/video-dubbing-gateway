@@ -21,6 +21,20 @@
     "audio/mp4",
   ]);
 
+  // Should the audio be encoded before it is sent?
+  //
+  // The recogniser reads Opus and WAV the same way and gives the same
+  // answer, but Opus is about ten times smaller, and a link that is not
+  // fast - a tunnel - charges for every byte. So it is on by default, and
+  // a setting turns it off for the times when something on the way
+  // refuses to read it.
+  function prefersCompressedAudio(context = {}) {
+    const settings = context.getSettings?.() || context.settings || {};
+    const value = settings.compressAudio;
+    if (value === false || value === "0" || value === "off") return false;
+    return true;
+  }
+
   function pickRecorderMime(audioUtils = window.LumeoAudioUtils) {
     return audioUtils?.pickRecorderMime?.(RECORDER_MIMES) || "";
   }
@@ -586,15 +600,32 @@
       && (Number(sessionRef.dubGeneration) || 0) === generation;
 
     let wavBlob;
+    let wavName = "chunk.wav";
     try {
-      wavBlob = await audioUtils.webmBlobToWav(blob, sessionRef.audioCtx);
+      // The audio is sent as it was recorded when the recorder already made
+      // something the recogniser can read.
+      //
+      // MediaRecorder produces Opus in a WebM container: about 15 KB for five
+      // seconds, where the same audio as a WAV is 160 KB. A link that is not
+      // fast - a tunnel, for instance - charges for every byte, so the small
+      // form is what decides whether the dubbing keeps up.
+      //
+      // The gateway reads Opus, MP3 and WAV the same way and gives the same
+      // answer, so nothing is lost by sending the small one.
+      const recorded = blob && blob.type && /opus|webm|ogg|mp3|m4a/i.test(blob.type);
+      if (recorded && prefersCompressedAudio(context)) {
+        wavBlob = blob;
+        wavName = "chunk.webm";
+      } else {
+        wavBlob = await audioUtils.webmBlobToWav(blob, sessionRef.audioCtx);
+      }
     } catch {
       return;
     }
     if (!isCurrent()) return;
 
     const formData = new FormDataCtor();
-    formData.append("file", wavBlob, "chunk.wav");
+    formData.append("file", wavBlob, wavName);
     formData.append("model", sttModel);
     formData.append("response_format", "json");
 
