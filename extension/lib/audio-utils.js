@@ -82,6 +82,40 @@
   //
   // Returns null when the browser cannot give a count, and the caller
   // falls back to the wall clock then.
+  /**
+   * How many milliseconds of sound a recording holds.
+   *
+   * The recording is decoded to find out, because the length of the sound
+   * is not the length of the recording: the sound is stretched when the
+   * picture is held back, so a chunk of a picture that took thirteen
+   * seconds to record holds thirteen seconds of sound.
+   *
+   * Zero means the length is not known, and the caller falls back to
+   * another way of working it out then.
+   */
+  async function soundLengthMs(blob, sharedCtx) {
+    try {
+      if (!blob || !blob.size) return 0;
+      const arrayBuf = await blob.arrayBuffer();
+      let ownCtx;
+      let ctx = sharedCtx;
+      if (!ctx) {
+        ownCtx = new (window.AudioContext || window.webkitAudioContext)();
+        ctx = ownCtx;
+      }
+      let audioBuf;
+      try {
+        audioBuf = await ctx.decodeAudioData(arrayBuf);
+      } finally {
+        if (ownCtx) ownCtx.close().catch(() => {});
+      }
+      const duration = Number(audioBuf?.duration) || 0;
+      return duration > 0 ? Math.round(duration * 1000) : 0;
+    } catch {
+      return 0;
+    }
+  }
+
   function createSampleCounter(stream, ctx) {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -309,6 +343,7 @@
     captureWithRetry,
     pickRecorderMime,
     webmBlobToWav,
+    soundLengthMs,
     audioBufferToWavBlob,
     downmixAndResample,
   };

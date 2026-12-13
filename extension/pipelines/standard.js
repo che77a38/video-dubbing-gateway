@@ -775,6 +775,10 @@
 
       const chunkGeneration = Number(sessionRef.chunkGeneration) || 0;
       sessionRef.activeRecorder = recorder;
+      // The counter watches the stream as it is recorded, so it knows how
+      // much sound there is. It is made here, before the chunk is put
+      // together, because the length of the sound is wanted then.
+      const counter = createSampleCounter?.(sessionRef.stream, sessionRef.audioCtx) || null;
       const parts = [];
       recorder.addEventListener("dataavailable", (event) => {
         if (event.data && event.data.size > 0) parts.push(event.data);
@@ -805,6 +809,12 @@
           const blob = new BlobCtor(parts, { type: sessionRef.recorderMime });
           const index = Number(sessionRef.nextChunkIndex) || 0;
           sessionRef.nextChunkIndex = index + 1;
+          // How long the sound of this chunk is. The counter watched the
+          // stream as it was recorded, so it knows how much sound there
+          // is, which is not the same as how long the recording took: the
+          // sound is stretched when the picture is held back.
+          const heard = counter ? counter.seconds() : null;
+          if (heard != null && heard > 0) blob.__lumeoAudioMs = Math.round(heard * 1000);
           // The slot is measured on the wall clock, from the moment the
           // recording started, so a held-back picture cannot shift it.
           const sourceEndMs = Math.max(
@@ -909,7 +919,6 @@
       // The picture moves at `rate`, so a chunk of video takes that many
       // The first chunks are short, so the first line reaches the viewer
       // sooner; after that a chunk covers a whole sentence.
-      const counter = createSampleCounter?.(sessionRef.stream, sessionRef.audioCtx) || null;
       const maxWallMs = Math.max(thisChunkMs * 4, 30_000);
       const wallStart = now();
       let pollTimer = null;
@@ -1086,6 +1095,17 @@
     }
     if (!isCurrent()) return;
 
+    // How long the sound of this chunk is. The recogniser's timings are
+    // counted in the sound, so the boundary for the next chunk is worked
+    // out from this number.
+    //
+    // The sound is not as long as the recording took: the sound is
+    // stretched when the picture is held back, so a chunk of a picture
+    // that took thirteen seconds to record holds thirteen seconds of
+    // sound.
+    const soundMs = await audioUtils.soundLengthMs?.(blob, sessionRef.audioCtx) || 0;
+    if (soundMs > 0) blob.__lumeoAudioMs = soundMs;
+
     // How much of the chunk is the repeat of the one before it, in
     // milliseconds of audio. The words in that part belong to the earlier
     // chunk.
@@ -1224,9 +1244,31 @@
       const audioMs = Number(blob?.__lumeoAudioMs) || 0;
       const tailMs = Number(blob?.__lumeoTailMs) || 0;
       const lastEnd = Number(last?.end) || 0;
-      if (audioMs > 0 && tailMs > 0 && lastEnd > 0 && lastEnd <= audioMs) {
-        const boundary = tailMs - (audioMs - lastEnd);
-        if (boundary > 0 && boundary < tailMs) {
+      const lastStart = Number(last?.start) || 0;
+      // The last word of this chunk is where the next chunk begins: it is
+      // the word the cut fell in, so the part of it that is left over is
+      // read as a word of its own at the front of the next chunk.
+      //
+      // The next chunk begins with the tail of this one, so the word is at
+      // the front of it, and the place it ends there is the place the cut
+      // belongs.
+      // The last word of this chunk is the one the cut fell in: it reaches
+      // past the end of the recording, so the part of it that is left
+      // over is read as a word of its own at the front of the next chunk.
+      //
+      // The word before it is whole, and it is the last word that was
+      // said in this chunk. The next chunk begins with the tail of this
+      // one, so that word is at the front of the next chunk too, and the
+      // boundary is put where it ended.
+      //
+      // Everything after it is thrown away: the part of the cut word that
+      // is left over, and the word itself, which the next chunk holds
+      // whole.
+      const whole = [...words].reverse().find((w) => Number(w?.end) || 0 <= audioMs);
+      const wholeEnd = Number(whole?.end) || 0;
+      if (wholeEnd > 0) {
+        const boundary = wholeEnd - audioMs + tailMs;
+        if (boundary > 0) {
           sessionRef.nextBoundaryMs = Math.round(boundary);
         }
       }
@@ -1282,9 +1324,6 @@
     // The chunk before this one ended with this text, so the next chunk
     // can find the part it repeats.
     sessionRef.lastChunkText = sourceText;
-    sessionRef.chunkTexts = sessionRef.chunkTexts || [];
-    sessionRef.chunkTexts.push({ 原文: sourceText, 切分前: String(transcription.text || "") });
-    if (sessionRef.chunkTexts.length > 20) sessionRef.chunkTexts.splice(0, sessionRef.chunkTexts.length - 20);
 
 
     const userPrompt = [

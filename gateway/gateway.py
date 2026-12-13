@@ -2817,9 +2817,33 @@ async def transcribe_and_translate(
     body: dict[str, Any] = {"text": source_text, "translation": translation}
     if want_words:
         body["words"] = words
+        body["duration_ms"] = _sound_length_ms(audio_bytes)
     if segments:
         body["segments"] = segments
     return JSONResponse(body)
+
+
+def _sound_length_ms(audio_bytes: bytes) -> int:
+    """How many milliseconds of sound the audio holds.
+
+    The recogniser's timings are counted in the sound, so a caller that
+    joins two recordings has to know how long the sound of each of them
+    is. A wave file says its own length in its header; other formats are
+    measured by the sound they hold after they are decoded.
+
+    Zero means the length is not known, which is better than a guess.
+    """
+    if not audio_bytes:
+        return 0
+    try:
+        with wave.open(io.BytesIO(audio_bytes), "rb") as handle:
+            rate = handle.getframerate() or 0
+            frames = handle.getnframes()
+            if rate > 0 and frames > 0:
+                return int(round((frames / rate) * 1000))
+    except Exception:  # noqa: BLE001 - not a wave file
+        pass
+    return 0
 
 
 def _first_message_text(result: Any) -> str:
@@ -2909,11 +2933,12 @@ async def transcriptions_segments(
         async with work_slot("transcription"):
             words = await funasr_engine.transcribe_words(audio_bytes)
         LOG.info("worded %d bytes -> %d words", len(audio_bytes), len(words))
+        sound_ms = _sound_length_ms(audio_bytes)
         if boundary_ms > 0:
             text, words = _cut_words_at(words, boundary_ms)
             LOG.info("cut at %d ms -> %d words kept", boundary_ms, len(words))
-            return JSONResponse({"text": text, "words": words})
-        return JSONResponse({"words": words})
+            return JSONResponse({"text": text, "words": words, "duration_ms": sound_ms})
+        return JSONResponse({"words": words, "duration_ms": sound_ms})
     async with work_slot("transcription"):
         segments = await funasr_engine.transcribe_segments(audio_bytes)
     LOG.info("segmented %d bytes -> %d segments", len(audio_bytes), len(segments))
