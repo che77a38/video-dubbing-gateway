@@ -1459,4 +1459,47 @@ describe("pipelines/standard.js", () => {
     expect(plain[0].options.audioBitsPerSecond).toBeUndefined();
   });
 
+  it("asks for the voice in a form that is small enough to come back", async () => {
+    // The voice comes back as audio, and on a slow link the reply is paid
+    // for twice: once going out and once coming back. Opus carries speech
+    // at a fraction of the size of mp3, and the words sound the same.
+    const sourceNode = { connect: vi.fn(), start: vi.fn(), stop: vi.fn(), playbackRate: { value: 1 }, addEventListener() {} };
+    const session = {
+      token: 7,
+      kymaKey: "kyma-test",
+      audioCtx: {
+        currentTime: 0,
+        createBufferSource: () => sourceNode,
+        decodeAudioData: async () => ({ duration: 1, getChannelData: () => new Float32Array(1), numberOfChannels: 1 }),
+      },
+      outputGain: { connect: vi.fn(), gain: { value: 1 } },
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+    };
+    const formData = { append: vi.fn() };
+    const fetch = vi.fn(async (url) => {
+      if (url.endsWith("/audio/transcriptions")) return { ok: true, json: async () => ({ text: "hello" }) };
+      if (url.endsWith("/chat/completions")) return { ok: true, json: async () => ({ choices: [{ message: { content: "你好" } }] }) };
+      if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8), headers: { get: () => "audio/opus" } };
+      throw new Error("unexpected url");
+    });
+
+    await api.processChunk(session, { size: 3000 }, {
+      getActiveSession: () => session,
+      getPageToken: () => 7,
+      getSettings: () => ({ targetLanguage: "zh", standardVoice: "zh_female_1", compressAudio: true }),
+      langNameByCode: { zh: "Chinese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
+      fetch,
+      FormData: vi.fn(function () { return formData; }),
+      parseKymaError: vi.fn(),
+    });
+
+    const [, speechRequest] = fetch.mock.calls.find(([url]) => url.endsWith("/audio/speech"));
+    const body = JSON.parse(speechRequest.body);
+    expect(body.response_format).toBe("opus");
+    expect(body.bitrate).toBe(24);
+  });
+
 });

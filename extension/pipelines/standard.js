@@ -943,12 +943,20 @@
     // the rest is still being computed. The player does not need that yet --
     // it needs the whole line to know how long it is -- but asking for it
     // keeps the gateway warm and lets a future player start sooner.
+    // The voice comes back as audio, and on a slow link the reply is paid
+    // for twice: once going out and once coming back. Opus carries speech
+    // at a quarter of the size of mp3, and the words sound the same.
     const speechBody = {
       model: speechModel,
       input: targetText,
       voice_id: voiceId,
-      response_format: "mp3",
+      response_format: prefersCompressedAudio(context) ? "opus" : "mp3",
     };
+    if (speechBody.response_format === "opus") {
+      // Speech does not need much: the words come out the same at a
+      // quarter of the usual rate.
+      speechBody.bitrate = 24;
+    }
     // Only a manual speed reaches the gateway. In "auto" mode the speed is
     // decided per line when it is played, and baking it into the synthesis
     // would throw the cache away for every line.
@@ -963,7 +971,7 @@
       speechBody.stream = true;
     }
 
-    markStep(sessionRef, "合成开始");
+    markStep(sessionRef, "合成开始", { 格式: speechBody.response_format, 码率: speechBody.bitrate });
     let speechResponse;
     try {
       speechResponse = await fetchWithDeadline(`${kymaBase}/audio/speech`, {
@@ -1022,11 +1030,19 @@
     }
     if (!isCurrent()) return;
 
+    // The size is read before the decode, because decoding takes the
+    // buffer apart and the size is gone afterwards.
+    const audioBytes = arrayBuffer?.byteLength || 0;
+    let contentType = "";
+    try {
+      contentType = speechResponse?.headers?.get?.("content-type") || "";
+    } catch {}
+    markStep(sessionRef, "合成返回", { 字节: audioBytes, 类型: contentType });
     let audioBuffer;
     try {
       audioBuffer = await sessionRef.audioCtx.decodeAudioData(arrayBuffer);
-      markStep(sessionRef, "合成返回", { 字节: arrayBuffer?.byteLength });
-    } catch {
+    } catch (err) {
+      markStep(sessionRef, "解码失败", { 错误: err?.name, 字节: audioBytes });
       return;
     }
     if (!isCurrent()) return;

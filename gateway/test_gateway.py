@@ -1866,3 +1866,24 @@ def test_sentences_are_put_back_together_with_their_spaces():
     # No space after punctuation, in either language.
     assert gateway._join_words(["你好", "，", "今天", "好"]) == "你好，今天好"
     assert gateway._join_words(["Hi", ",", "there"]) == "Hi,there"
+
+
+def test_speech_honours_a_bit_rate_that_is_asked_for():
+    """The voice comes back as audio, and on a slow link the reply is paid
+    for twice: once going out and once coming back. Speech does not need
+    much, so a bit rate may be asked for and the reply is made smaller.
+    """
+    wav = _make_wav(b"fake-tts")
+    plain, _ = gateway.encode_audio(wav, "opus")
+    small, _ = gateway.encode_audio(wav, "opus", bitrate_kbps=24)
+    assert len(small) < len(plain)
+
+    # A rate below the floor is brought up to it rather than refused, so a
+    # caller that asks for too little still gets an answer.
+    floored, _ = gateway.encode_audio(wav, "opus", bitrate_kbps=2)
+    assert floored
+
+    # A rate above the ceiling is brought down to it, so the reply never
+    # grows past what the gateway would send on its own.
+    capped, _ = gateway.encode_audio(wav, "opus", bitrate_kbps=999)
+    assert len(capped) <= len(plain)

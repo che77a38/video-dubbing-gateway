@@ -1532,8 +1532,14 @@ def audio_media_type(audio: bytes) -> str:
     return "audio/mpeg"
 
 
-def _ffmpeg_encode(wav_bytes: bytes, fmt: str) -> Optional[bytes]:
-    """Encode a WAV payload into one of the compressed formats via ffmpeg."""
+def _ffmpeg_encode(wav_bytes: bytes, fmt: str, bitrate_kbps: int = 0) -> Optional[bytes]:
+    """Encode a WAV payload into one of the compressed formats via ffmpeg.
+
+    A bit rate may be asked for. Speech does not need much: the words come
+    out the same at a quarter of the usual rate, and on a slow link every
+    byte of the reply is paid for twice, once going out and once coming
+    back.
+    """
     if not shutil.which("ffmpeg"):
         return None
     codec_args = {
@@ -1541,6 +1547,16 @@ def _ffmpeg_encode(wav_bytes: bytes, fmt: str) -> Optional[bytes]:
         "opus": ["-codec:a", "libopus", "-b:a", "64k"],
         "flac": ["-codec:a", "flac"],
     }.get(fmt)
+    if codec_args and bitrate_kbps > 0 and fmt in ("mp3", "opus"):
+        # Opus is only asked for a rate the encoder will take: below the
+        # floor the encoder either refuses or produces something that
+        # cannot be read.
+        # Opus does not do well below about twenty-four kilobits a second:
+        # the encoder reaches for a bigger frame and the file grows.
+        floor = 24 if fmt == "opus" else 32
+        ceiling = 64 if fmt == "opus" else 320
+        wanted = max(floor, min(ceiling, bitrate_kbps))
+        codec_args = ["-codec:a", "libopus" if fmt == "opus" else "libmp3lame", "-b:a", f"{wanted}k"]
     if not codec_args:
         return None
     suffix = f".{fmt}"
@@ -1567,6 +1583,7 @@ def encode_audio(
     fmt: str = "mp3",
     speed: float = 1.0,
     sample_rate: int = AUDIO_SAMPLE_RATE,
+    bitrate_kbps: int = 0,
 ) -> tuple[bytes, str]:
     """Turn a synthesised WAV into the requested format.
 
@@ -1596,7 +1613,7 @@ def encode_audio(
         # payload, and the browser can feed it straight into an AudioBuffer.
         return frames, "audio/L16"
     if fmt == "opus":
-        encoded = _ffmpeg_encode(normalised, "opus")
+        encoded = _ffmpeg_encode(normalised, "opus", bitrate_kbps)
         if encoded is not None:
             return encoded, "audio/opus"
         LOG.warning("opus encoding unavailable; falling back to WAV")
@@ -1608,7 +1625,7 @@ def encode_audio(
         LOG.warning("flac encoding unavailable; falling back to WAV")
         return normalised, "audio/wav"
     # mp3
-    encoded = _ffmpeg_encode(normalised, "mp3")
+    encoded = _ffmpeg_encode(normalised, "mp3", bitrate_kbps)
     if encoded is not None:
         return encoded, "audio/mpeg"
     # No ffmpeg, but the pure-Python encoder may still be installed.
@@ -2520,6 +2537,15 @@ async def speech(request: Request) -> Response:
         raise HTTPException(status_code=503, detail="IndexTTS is disabled on this gateway.")
 
     voice_id, fmt, speed, stream, pitch, emotion_id, emotion_alpha = _speech_options(payload)
+    # A bit rate may be asked for. Speech does not need much, and on a slow
+    # link the reply is paid for twice: once going out and once coming back.
+    bitrate_kbps = 0
+    raw_bitrate = payload.get("bitrate") or payload.get("audio_bitrate")
+    if raw_bitrate is not None:
+        try:
+            bitrate_kbps = int(float(raw_bitrate))
+        except (TypeError, ValueError):
+            bitrate_kbps = 0
     voice_path = voice_path_for(voice_id)
     emotion_path = emotion_path_for(emotion_id)
 
@@ -2565,7 +2591,7 @@ async def speech(request: Request) -> Response:
         LOG.exception("IndexTTS synthesis failed")
         raise HTTPException(status_code=500, detail=f"IndexTTS failed: {exc}")
 
-    audio, content_type = await asyncio.to_thread(encode_audio, wav_bytes, fmt, speed)
+    audio, content_type = await asyncio.to_thread(encode_audio, wav_bytes, fmt, speed, AUDIO_SAMPLE_RATE, bitrate_kbps)
     if abs(speed - 1.0) < 1e-3 and abs(pitch) < 1e-3:
         # Cache the default rendering under the extension it really has, so a
         # machine without ffmpeg does not store a WAV under a .mp3 name.
