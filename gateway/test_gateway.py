@@ -1905,6 +1905,107 @@ def test_words_that_carry_no_spaces_are_joined_by_the_text_alongside_them():
     )
 
 
+def test_the_words_can_be_asked_for_with_their_own_timings(client, monkeypatch):
+    """A caller joining two overlapping recordings needs the word timings.
+
+    The sentences of the segments endpoint are put together from the words,
+    and a sentence does not always begin or end on a word boundary. A cut
+    that does not land on one splits a word in two, so the words and their
+    own timings are returned as well.
+    """
+    from fastapi.testclient import TestClient
+
+    class FakeEngine:
+        async def transcribe_segments(self, audio_bytes):
+            return [{"start": 0, "end": 900, "text": "Because the way", "speaker": None}]
+
+        async def transcribe_words(self, audio_bytes):
+            return [
+                {"word": "Because", "start": 750, "end": 930},
+                {"word": "the", "start": 930, "end": 1050},
+            ]
+
+    monkeypatch.setattr(gateway, "funasr_engine", FakeEngine())
+
+    files = {"file": ("chunk.wav", b"RIFFfake", "audio/wav")}
+    plain = client.post("/audio/transcriptions/segments", files=files, data={"language": ""})
+    assert plain.status_code == 200
+    assert "segments" in plain.json()
+
+    wordly = client.post(
+        "/audio/transcriptions/segments",
+        files=files,
+        data={"language": "", "granularity": "word"},
+    )
+    assert wordly.status_code == 200
+    body = wordly.json()
+    assert "segments" not in body
+    assert body["words"][0]["word"] == "Because"
+    assert body["words"][0]["start"] == 750
+    assert body["words"][0]["end"] == 930
+
+
+def test_the_recognition_and_the_translation_can_be_asked_for_together(
+    client, monkeypatch
+):
+    """On a slow link every request is paid for twice.
+
+    A chunk of dubbing needs a recognition and then a translation. Asking
+    for them separately pays the fixed cost of the link twice for the
+    same chunk, so the two can be asked for in one request.
+    """
+    import httpx
+
+    class FakeEngine:
+        async def transcribe(self, audio_bytes):
+            return "Because the way we are going."
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [
+                    {"message": {"role": "assistant", "content": "因为我们现在的做法。"}}
+                ],
+                "usage": {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 5,
+                    "total_tokens": 15,
+                },
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(gateway, "funasr_engine", FakeEngine())
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    files = {"file": ("chunk.wav", b"RIFFfake", "audio/wav")}
+    reply = client.post(
+        "/audio/transcribe-and-translate",
+        files=files,
+        data={"language": "auto", "target_language": "Chinese"},
+    )
+    assert reply.status_code == 200
+    body = reply.json()
+    assert body["text"] == "Because the way we are going."
+    assert body["translation"] == "因为我们现在的做法。"
+
+    # Without a target language there is nothing to translate, and the
+    # recognised text is still returned.
+    plain = client.post(
+        "/audio/transcribe-and-translate",
+        files=files,
+        data={"language": "auto"},
+    )
+    assert plain.status_code == 200
+    assert plain.json()["translation"] == ""
+    assert plain.json()["text"] == "Because the way we are going."
+
+
 def test_speech_honours_a_bit_rate_that_is_asked_for():
     """The voice comes back as audio, and on a slow link the reply is paid
     for twice: once going out and once coming back. Speech does not need
