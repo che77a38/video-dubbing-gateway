@@ -144,9 +144,38 @@ FUNASR_LANGUAGE = os.environ.get("FUNASR_LANGUAGE", "auto").strip() or "auto"
 # Where the model weights are cached. Kept off the default ModelScope path so
 # a native Windows run can point it at a directory it can actually write to.
 FUNASR_CACHE = os.environ.get("FUNASR_CACHE", "").strip()
+# Point ModelScope at that place right away.
+#
+# ModelScope reads the cache path when it is imported, and a test imports
+# the module before anything else runs. Setting it here rather than inside
+# the load function is what stops the tests from trying to download into
+# the default cache, which is not writable on this machine.
+if FUNASR_CACHE:
+    os.environ["MODELSCOPE_CACHE"] = FUNASR_CACHE
 # Seconds of audio per batch. Larger batches use more VRAM but keep the GPU
 # busy; 60 is the value the upstream examples use.
 FUNASR_BATCH_SIZE_S = int(os.environ.get("FUNASR_BATCH_SIZE_S", "60"))
+# SenseVoice already restores punctuation through its own ITN pass. Adding
+# CT-Punc on top of it makes every mark appear twice ("你好，，，世界"), so the
+# punctuation model is only used when the ASR model needs one. Paraformer
+# has no ITN and does need it.
+#
+# Set to 1 to force CT-Punc on even with SenseVoice, or to 0 to force it off.
+FUNASR_FORCE_PUNC = os.environ.get("FUNASR_FORCE_PUNC", "").strip()
+
+
+def _funasr_needs_punc() -> bool:
+    """Decide whether the CT-Punc model joins the pipeline.
+
+    SenseVoice does its own inverse text normalisation, punctuation
+    included, so a second punctuation pass duplicates every mark.
+    Paraformer emits bare text and needs the extra model.
+    """
+    if FUNASR_FORCE_PUNC in ("1", "true", "yes", "on"):
+        return True
+    if FUNASR_FORCE_PUNC in ("0", "false", "no", "off"):
+        return False
+    return "sensevoice" not in FUNASR_MODEL.lower()
 
 # MiniMax (or any OpenAI-compatible provider) used for translation.
 TRANSLATE_BASE_URL = os.environ.get(
@@ -520,6 +549,70 @@ class WhisperEngine:
         return " ".join(t for t in texts if t).strip()
 
 
+# One lock for every model that moves weights onto the GPU.
+#
+# The recogniser and the synthesiser each place their weights on the device
+# when they load. Doing that at the same time corrupts the move: PyTorch
+# raises "Cannot copy out of meta tensor" when two models are placed on the
+# device concurrently, and the request that lost the race answers with a
+# 500. A single lock around both loads makes the two placements happen one
+# after the other.
+_gpu_placement_lock = asyncio.Lock()
+
+
+def _strip_emojis(text: str) -> str:
+    """Remove the emotion and event emoji that SenseVoice's postprocessor adds.
+
+    FunASR's rich_transcription_postprocess turns emotion tags into emoji
+    ("<|ANGRY|>" becomes "😡"). For a dubbing pipeline that is noise: the
+    emoji ends up in the subtitle text and in the translated script.
+
+    The tags themselves carry more information than the emoji does, so they
+    are stripped rather than converted. The emoji set is small and fixed
+    (six emotions, eight events), so an explicit list is used instead of a
+    range scan that would also catch emoji in the transcribed words.
+    """
+    if not text:
+        return text
+    for ch in (
+        "\U0001F630",  # 😰 anxious
+        "\U0001F621",  # 😡 angry
+        "\U0001F614",  # 😔 sad
+        "\U0001F60A",  # 😊 happy
+        "\U0001F922",  # 🤢 disgusted
+        "\U0001F62E",  # 😮 surprised
+        "\U0001F62D",  # 😢 crying
+        "\U0001F3B8",  # 🎼 bgm
+        "\U0001F927",  # 🤧 sneeze
+        "\U0001F637",  # 😷 mask
+        "\U0001F600",  # 😀 speech
+        "\U0001F44F",  # 👏 applause
+    ):
+        text = text.replace(ch, "")
+    return text
+
+
+def _collapse_punctuation(text: str) -> str:
+    """Collapse runs of the same punctuation mark into one.
+
+    A punctuation model running on top of a model that already punctuates
+    turns "你好，世界" into "你好，，，世界". Collapsing runs of the same
+    mark fixes that without touching the text between them.
+
+    A run of different marks is left alone: "！？" is two marks and stays
+    two marks.
+    """
+    if not text:
+        return text
+    marks = "，。！？；：、,.!?;:"
+    out: list[str] = []
+    for ch in text:
+        if out and ch in marks and out[-1] == ch:
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
 class FunASREngine:
     """Alibaba DAMO FunASR wrapper (SenseVoiceSmall + FSMN-VAD + CT-Punc).
 
@@ -548,26 +641,32 @@ class FunASREngine:
 
             if FUNASR_CACHE:
                 os.environ.setdefault("MODELSCOPE_CACHE", FUNASR_CACHE)
+            use_punc = _funasr_needs_punc()
             LOG.info(
                 "loading funasr %s (vad=%s punc=%s) on %s",
                 FUNASR_MODEL,
                 FUNASR_VAD_MODEL,
-                FUNASR_PUNC_MODEL,
+                FUNASR_PUNC_MODEL if use_punc else "off",
                 FUNASR_DEVICE,
             )
             kwargs: dict[str, Any] = {
                 "model": FUNASR_MODEL,
                 "vad_model": FUNASR_VAD_MODEL,
-                "punc_model": FUNASR_PUNC_MODEL,
                 "device": FUNASR_DEVICE,
                 "disable_update": True,
             }
+            # Only add the punctuation model when the ASR model needs one.
+            # SenseVoice does its own ITN; Paraformer does not.
+            if use_punc:
+                kwargs["punc_model"] = FUNASR_PUNC_MODEL
             if FUNASR_SPK_MODEL:
                 kwargs["spk_model"] = FUNASR_SPK_MODEL
-            # The model download blocks; keep it off the event loop.
-            self._model = await asyncio.to_thread(
-                AutoModel, **kwargs
-            )
+            # The model download blocks; keep it off the event loop. The lock
+            # keeps this placement apart from the synthesiser's.
+            async with _gpu_placement_lock:
+                self._model = await asyncio.to_thread(
+                    AutoModel, **kwargs
+                )
             LOG.info("funasr ready")
             return self._model
 
@@ -604,18 +703,32 @@ class FunASREngine:
                 rich_transcription_postprocess,
             )
 
-            return rich_transcription_postprocess(result[0]["text"]).strip()
+            return _collapse_punctuation(
+                _strip_emojis(rich_transcription_postprocess(result[0]["text"]))
+            ).strip()
         except Exception:  # noqa: BLE001 - fall back to the raw string
             LOG.warning("funasr postprocess failed, returning raw text")
             return str(result[0].get("text", "")).strip()
 
     async def transcribe_segments(self, audio_bytes: bytes) -> list[dict]:
-        """Return the segment list, when the caller wants timestamps.
+        """Return the segment list, when the caller wants timings.
 
-        Each entry carries start/end in milliseconds and the speaker label
-        when a speaker model is configured. The plain /audio/transcriptions
-        endpoint does not use this; it exists for callers that need the
-        timing.
+        Each entry carries start/end in milliseconds and the text of that
+        stretch. The plain /audio/transcriptions endpoint does not use
+        this; it exists for callers that need to know when a sentence
+        ended, which is what a robot needs before it answers.
+
+        Two shapes are available from the model and this uses whichever
+        the run produced:
+
+        * ``sentence_info`` - one entry per sentence, with a speaker
+          label. It needs a punctuation model in the pipeline.
+        * ``words`` + ``timestamp`` - one entry per character with its
+          timing. SenseVoice returns these without a punctuation model,
+          and the sentences are rebuilt here by splitting on punctuation.
+
+        A robot dialogue client wants the second shape by default: it is
+        available with SenseVoice alone and does not cost another model.
         """
         model = await self.load()
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fh:
@@ -648,17 +761,69 @@ class FunASREngine:
                 rich_transcription_postprocess,
             )
 
-            for sent in result[0].get("sentence_info", []) or []:
+            payload = result[0]
+
+            # Preferred shape: per-sentence entries with speaker labels.
+            for sent in payload.get("sentence_info") or []:
                 segments.append(
                     {
                         "start": sent.get("start", 0),
                         "end": sent.get("end", 0),
-                        "text": rich_transcription_postprocess(
-                            sent.get("sentence", sent.get("text", ""))
+                        "text": _collapse_punctuation(
+                            _strip_emojis(
+                                rich_transcription_postprocess(
+                                    sent.get("sentence", sent.get("text", ""))
+                                )
+                            )
                         ).strip(),
                         "speaker": sent.get("spk"),
                     }
                 )
+            if segments:
+                return segments
+
+            # Fallback shape: rebuild sentences from the per-character
+            # timing. The words carry the tags, so the text is rebuilt
+            # from the words themselves rather than from the tagged
+            # string, which would not line up with the timings.
+            words = payload.get("words") or []
+            stamps = payload.get("timestamp") or []
+            if not words or not stamps:
+                return segments
+
+            current: list[str] = []
+            start_ms: Optional[int] = None
+            end_ms: Optional[int] = None
+
+            def _flush() -> None:
+                nonlocal current, start_ms, end_ms
+                text = "".join(current).strip()
+                if text and start_ms is not None:
+                    segments.append(
+                        {
+                            "start": start_ms,
+                            "end": end_ms if end_ms is not None else start_ms,
+                            "text": text,
+                            "speaker": None,
+                        }
+                    )
+                current = []
+                start_ms = None
+                end_ms = None
+
+            for word, stamp in zip(words, stamps):
+                if isinstance(stamp, (list, tuple)) and len(stamp) >= 2:
+                    w_start, w_end = int(stamp[0]), int(stamp[1])
+                else:
+                    w_start = w_end = int(stamp)
+                if start_ms is None:
+                    start_ms = w_start
+                end_ms = w_end
+                current.append(str(word))
+                # A punctuation mark ends the sentence.
+                if str(word) in "。！？!?，,；;：:":
+                    _flush()
+            _flush()
         except Exception:  # noqa: BLE001 - a missing field is not a failure
             LOG.warning("funasr segment extraction failed")
         return segments
@@ -734,7 +899,9 @@ class IndexTTSEngine:
             if str(INDEXTTS_DIR) not in sys.path:
                 sys.path.insert(0, str(INDEXTTS_DIR))
             LOG.info("loading IndexTTS %s from %s", INDEXTTS_VERSION, INDEXTTS_CHECKPOINTS)
-            await asyncio.to_thread(self._load_blocking)
+            # Same lock as the recogniser: see _gpu_placement_lock.
+            async with _gpu_placement_lock:
+                await asyncio.to_thread(self._load_blocking)
             LOG.info("IndexTTS ready")
             return self._tts
 
@@ -2554,6 +2721,7 @@ def _float_to_pcm16(samples: list[float]) -> bytes:
 # --------------------------------------------------------------------------
 
 app.add_api_route("/v1/audio/transcriptions", transcriptions, methods=["POST"], include_in_schema=False)
+app.add_api_route("/v1/audio/transcriptions/segments", transcriptions_segments, methods=["POST"], include_in_schema=False)
 app.add_api_route("/v1/chat/completions", chat_completions, methods=["POST"], include_in_schema=False)
 app.add_api_route("/v1/audio/speech", speech, methods=["POST"], include_in_schema=False)
 app.add_api_route("/voices", voices, methods=["GET"], include_in_schema=False)
@@ -2570,6 +2738,41 @@ async def on_shutdown() -> None:
 async def on_startup() -> None:
     LOG.info("gateway starting: asr=%s whisper=%s/%s indextts=%s translate=%s",
              ASR_ENGINE, WHISPER_MODEL, WHISPER_DEVICE, INDEXTTS_ENABLED, TRANSLATE_BASE_URL)
+
+    # Load the ASR model now, while nothing else is competing for the GPU.
+    #
+    # Both the recogniser and IndexTTS move their weights onto the device,
+    # and doing that at the same time corrupts the move: PyTorch raises
+    # "Cannot copy out of meta tensor" when two models are placed on the
+    # device concurrently. Loading the recogniser here, before the first
+    # request and before IndexTTS is asked for anything, keeps the two
+    # placements apart.
+    #
+    # A failure here is not fatal: the engine retries the load lazily on the
+    # first request, and the health endpoint still reports which engine is
+    # configured.
+    if ASR_ENGINE == "funasr":
+        try:
+            await funasr_engine.load()
+        except Exception as exc:  # noqa: BLE001 - a lazy retry may still work
+            LOG.warning(
+                "funasr preload failed (%s: %s); will retry on first request",
+                type(exc).__name__,
+                exc,
+            )
+
+    # Same reasoning for the synthesiser. Preloading it here means the first
+    # dub does not pay the load cost, and the two placements stay apart
+    # because the lock serialises them.
+    if INDEXTTS_ENABLED:
+        try:
+            await indextts_engine.load()
+        except Exception as exc:  # noqa: BLE001 - the dub will retry
+            LOG.warning(
+                "IndexTTS preload failed (%s: %s); will retry on first request",
+                type(exc).__name__,
+                exc,
+            )
     _load_usage()
     LOG.info("usage carried over: %s requests, %s billed tokens",
              _usage["requests"], _usage["prompt"] + _usage["completion"])
