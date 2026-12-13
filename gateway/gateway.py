@@ -946,6 +946,65 @@ class FunASREngine:
             LOG.warning("funasr segment extraction failed")
         return segments
 
+    async def transcribe_words(self, audio_bytes: bytes) -> list[dict]:
+        """Return the words with their own timings, when the caller wants them.
+
+        The sentences of the segments endpoint are put together from the
+        words, and a sentence does not always begin or end on a word
+        boundary. A caller that is joining two recordings that overlap has
+        to cut at a word, or it cuts a word in half.
+
+        Each entry carries the word and the start and end of it in
+        milliseconds, measured from the beginning of the audio that was
+        sent:
+            [{"word": "Because", "start": 750, "end": 930}, ...]
+        """
+        model = await self.load()
+        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fh:
+            fh.write(audio_bytes)
+            path = fh.name
+        try:
+            def _run():
+                return model.generate(
+                    input=path,
+                    language=FUNASR_LANGUAGE,
+                    batch_size_s=FUNASR_BATCH_SIZE_S,
+                    merge_vad=True,
+                    merge_length_s=15,
+                    use_itn=True,
+                    output_timestamp=True,
+                )
+
+            result = await asyncio.to_thread(_run)
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
+        out: list[dict] = []
+        if not result:
+            return out
+        try:
+            payload = result[0]
+            words = payload.get("words") or []
+            stamps = payload.get("timestamp") or []
+            for word, stamp in zip(words, stamps):
+                if isinstance(stamp, (list, tuple)) and len(stamp) >= 2:
+                    w_start, w_end = int(stamp[0]), int(stamp[1])
+                else:
+                    w_start = w_end = int(stamp)
+                out.append(
+                    {
+                        "word": str(word),
+                        "start": w_start,
+                        "end": w_end,
+                    }
+                )
+        except Exception:  # noqa: BLE001 - a missing field is not a failure
+            LOG.warning("funasr word extraction failed")
+        return out
+
 
 class _StreamError:
     """Carries an exception from the streaming thread back to the event loop."""
@@ -2565,6 +2624,7 @@ async def transcriptions_segments(
     request: Request,
     file: UploadFile = File(...),
     language: str = Form(""),
+    granularity: str = Form("sentence"),
 ) -> JSONResponse:
     """Transcription with per-segment timing and speaker labels.
 
@@ -2578,11 +2638,24 @@ async def transcriptions_segments(
     Speaker labels are anonymous cluster indices local to one recording,
     not enrolled identities. They are only present when a speaker model
     is configured.
+
+    With "granularity=word" the words are returned with their own timings
+    instead:
+        {"words": [{"word": "Because", "start": ms, "end": ms}, ...]}
+
+    A caller joining two recordings that overlap needs that, because a
+    sentence does not always begin or end on a word boundary, and a cut
+    that does not land on one splits a word in two.
     """
     await access_guard(request)
     audio_bytes = await file.read()
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="Empty audio payload.")
+    if str(granularity).lower() in ("word", "words"):
+        async with work_slot("transcription"):
+            words = await funasr_engine.transcribe_words(audio_bytes)
+        LOG.info("worded %d bytes -> %d words", len(audio_bytes), len(words))
+        return JSONResponse({"words": words})
     async with work_slot("transcription"):
         segments = await funasr_engine.transcribe_segments(audio_bytes)
     LOG.info("segmented %d bytes -> %d segments", len(audio_bytes), len(segments))

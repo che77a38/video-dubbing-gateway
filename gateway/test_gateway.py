@@ -1905,6 +1905,46 @@ def test_words_that_carry_no_spaces_are_joined_by_the_text_alongside_them():
     )
 
 
+def test_the_words_can_be_asked_for_with_their_own_timings(client, monkeypatch):
+    """A caller joining two overlapping recordings needs the word timings.
+
+    The sentences of the segments endpoint are put together from the words,
+    and a sentence does not always begin or end on a word boundary. A cut
+    that does not land on one splits a word in two, so the words and their
+    own timings are returned as well.
+    """
+    from fastapi.testclient import TestClient
+
+    class FakeEngine:
+        async def transcribe_segments(self, audio_bytes):
+            return [{"start": 0, "end": 900, "text": "Because the way", "speaker": None}]
+
+        async def transcribe_words(self, audio_bytes):
+            return [
+                {"word": "Because", "start": 750, "end": 930},
+                {"word": "the", "start": 930, "end": 1050},
+            ]
+
+    monkeypatch.setattr(gateway, "funasr_engine", FakeEngine())
+
+    files = {"file": ("chunk.wav", b"RIFFfake", "audio/wav")}
+    plain = client.post("/audio/transcriptions/segments", files=files, data={"language": ""})
+    assert plain.status_code == 200
+    assert "segments" in plain.json()
+
+    wordly = client.post(
+        "/audio/transcriptions/segments",
+        files=files,
+        data={"language": "", "granularity": "word"},
+    )
+    assert wordly.status_code == 200
+    body = wordly.json()
+    assert "segments" not in body
+    assert body["words"][0]["word"] == "Because"
+    assert body["words"][0]["start"] == 750
+    assert body["words"][0]["end"] == 930
+
+
 def test_speech_honours_a_bit_rate_that_is_asked_for():
     """The voice comes back as audio, and on a slow link the reply is paid
     for twice: once going out and once coming back. Speech does not need
