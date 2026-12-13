@@ -77,7 +77,30 @@ wholeEnd = 10000 + 1250 = 11250
 
 ---
 
-## 三、尾巴长不是 1 秒
+## 三、实测:边界落在哪里,词就在哪里断
+
+**同一段音频(11 秒),不同的 boundary:**
+
+```
+boundary=0    -> 保留 23 词  'Complex business problems through data analysis and reasoning. They can generate creative content...'
+boundary=500  -> 保留 22 词  'business problems through data analysis and reasoning. They can generate...'
+boundary=1000 -> 保留 20 词  'through data analysis and reasoning. They can generate creative content...'
+boundary=3000 -> 保留 17 词  'and reasoning. They can generate creative content,but some say...'
+```
+
+**对照词的 end:**
+```
+'Complex'   [30, 330]
+'business'  [450, 510]
+'problems'  [810, 870]
+```
+
+**boundary=500 丢掉了 Complex(end 330 < 500),留住了 business(end 510 > 500)。**
+**规则就是「end > 边界 的留下」。**
+
+---
+
+## 四、尾巴长不是 1 秒
 
 **尾巴是 1 秒「视频」,但录下来是 1 秒「声音」的长度 —— 除非画面被拖慢。**
 
@@ -102,7 +125,7 @@ if (left <= overlapSeconds && left > -0.5) tailRecorder.start();
 
 ---
 
-## 四、声音的长度不是录制的时长
+## 五、声音的长度不是录制的时长
 
 **这一条跟尾巴无关,但同样要命。**
 
@@ -118,7 +141,7 @@ if (left <= overlapSeconds && left > -0.5) tailRecorder.start();
 
 ---
 
-## 五、让服务端切,还是扩展自己切
+## 六、让服务端切,还是扩展自己切
 
 **服务端切更好,因为它有整块文本。**
 
@@ -139,7 +162,7 @@ mine.map((w) => w.word).join(' ')
 
 ---
 
-## 六、碎片的根源在音频
+## 七、碎片的根源在音频
 
 **切分能把「重复」和「丢内容」都解决掉,但解决不了「碎片」。**
 
@@ -162,7 +185,7 @@ mine.map((w) => w.word).join(' ')
 
 ---
 
-## 七、代码在哪
+## 八、代码在哪
 
 | 地方 | 干什么 |
 |---|---|
