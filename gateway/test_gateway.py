@@ -25,6 +25,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import sys
 import types
 import wave
@@ -1943,6 +1944,45 @@ def test_the_words_can_be_asked_for_with_their_own_timings(client, monkeypatch):
     assert body["words"][0]["word"] == "Because"
     assert body["words"][0]["start"] == 750
     assert body["words"][0]["end"] == 930
+
+
+def test_the_list_of_the_gateway_paths_is_kept_up_to_date():
+    """The list a caller reads has to say what the gateway serves.
+
+    A caller that may only reach a known set of paths reads the list and
+    builds its own from it, so a path that is added and not listed is a
+    path the caller does not reach.
+    """
+    from pathlib import Path
+
+    doc = Path(__file__).resolve().parent.parent / "docs" / "GATEWAY-PATHS.md"
+    assert doc.exists(), "the list of the gateway's paths is missing"
+    listed: set[str] = set()
+    for line in doc.read_text(encoding="utf-8").splitlines():
+        # A row of the table starts with a bar, and the path is the first
+        # thing in it, written between backticks.
+        if not line.strip().startswith("|"):
+            continue
+        for match in re.finditer(r"`(/[^`]+)`", line):
+            listed.add(match.group(1))
+    listed = {p for p in listed if not p.startswith("/v1")}
+
+    served = {
+        route.path
+        for route in gateway.app.routes
+        if getattr(route, "path", "").startswith("/")
+    }
+    # The names under /v1 are the same paths, and the pages that describe
+    # the gateway are not paths of the gateway itself.
+    served = {
+        p
+        for p in served
+        if not p.startswith("/v1")
+        and p not in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect")
+    }
+
+    missing = served - listed
+    assert not missing, f"these paths are served but not listed: {sorted(missing)}"
 
 
 def test_the_text_can_be_cut_at_a_boundary_by_the_server(client, monkeypatch):
