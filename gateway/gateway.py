@@ -1963,18 +1963,32 @@ def _usage_summary() -> dict[str, Any]:
         # The plan's allowance is in tokens, but the provider bills the
         # cached ones at a tenth, so what is left is worked out from the
         # amount actually charged rather than the raw token count.
+        billed = summary["billed_tokens_estimate"]
         summary["plan_limit_tokens"] = PLAN_TOKEN_LIMIT
-        summary["plan_used_fraction"] = (
-            round(summary["billed_tokens_estimate"] / PLAN_TOKEN_LIMIT, 4)
-        )
-        summary["plan_remaining_tokens"] = max(
-            0, PLAN_TOKEN_LIMIT - summary["billed_tokens_estimate"]
-        )
+        summary["plan_used_fraction"] = round(billed / PLAN_TOKEN_LIMIT, 4)
+        summary["plan_remaining_tokens"] = max(0, PLAN_TOKEN_LIMIT - billed)
+        # How many more requests the balance actually pays for.
+        #
+        # This used to divide the allowance by the average cost of a
+        # request, which always produced the same number no matter how
+        # much had already been spent: the allowance was the numerator
+        # rather than what was left of it. The number it printed said
+        # thirty requests were available while the balance was already
+        # eighteen times over the allowance, which made it worse than
+        # useless to look at.
+        #
+        # The remaining balance is what matters, so that is what is
+        # divided now. When the allowance is already gone this reports
+        # zero, and the fraction above says how far over it is.
         summary["plan_estimated_translations_left"] = (
-            max(0, int(PLAN_TOKEN_LIMIT / summary["avg_tokens_per_request"]))
+            max(0, int(summary["plan_remaining_tokens"] / summary["avg_tokens_per_request"]))
             if summary["avg_tokens_per_request"]
             else None
         )
+        # Whether the allowance is gone. The provider does not cut the
+        # requests off, so this says plainly that the number is a
+        # measure of cost and not a limit being enforced.
+        summary["plan_exceeded"] = billed > PLAN_TOKEN_LIMIT
     return summary
 
 

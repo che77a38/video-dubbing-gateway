@@ -1628,8 +1628,64 @@ def test_the_plan_allowance_is_reported_when_it_is_known(client, monkeypatch):
     assert usage["plan_limit_tokens"] == 15000
     assert usage["plan_remaining_tokens"] == 15000 - usage["billed_tokens_estimate"]
     assert 0 < usage["plan_used_fraction"] < 1
-    # About 15000 tokens at 185 a line is a bit over eighty lines.
+    # The remaining balance divided by the average cost of a request.
     assert 70 < usage["plan_estimated_translations_left"] < 90
+    assert usage["plan_exceeded"] is False
+
+
+def test_the_allowance_left_does_not_ignore_what_was_already_spent(
+    client, monkeypatch
+):
+    """The number of requests the balance still pays for has to shrink.
+
+    It used to divide the allowance by the average cost, so the numerator
+    was the allowance itself and the answer stayed the same however much
+    had been spent. The number said thirty requests were left while the
+    balance was already eighteen times over the allowance.
+    """
+    import httpx
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+                "usage": {
+                    "prompt_tokens": 269,
+                    "completion_tokens": 23,
+                    "total_tokens": 292,
+                    "prompt_tokens_details": {"cached_tokens": 128},
+                    "completion_tokens_details": {"reasoning_tokens": 21},
+                },
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    monkeypatch.setattr(gateway, "PLAN_TOKEN_LIMIT", 15000)
+
+    # Two hundred requests of the same cost: about ninety thousand billed
+    # tokens, six times the allowance.
+    spent = {
+        "requests": 200,
+        "prompt": 200 * 269,
+        "completion": 200 * 23,
+        "reasoning": 200 * 21,
+        "cached": 200 * 128,
+    }
+    monkeypatch.setattr(gateway, "_usage", dict(spent))
+    usage = client.get("/health").json()["usage"]
+
+    assert usage["billed_tokens_estimate"] > 15000
+    assert usage["plan_remaining_tokens"] == 0
+    assert usage["plan_used_fraction"] > 1
+    # Nothing is left, so nothing is reported as left.
+    assert usage["plan_estimated_translations_left"] == 0
+    assert usage["plan_exceeded"] is True
 
 
 def test_no_allowance_means_no_claim_about_what_is_left(client, monkeypatch):
