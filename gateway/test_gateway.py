@@ -2556,3 +2556,39 @@ def test_a_plan_that_has_run_out_is_told_apart_from_a_busy_provider():
     assert exhausted is True
     assert busy is False
     assert throttled is False
+def test_the_gateway_says_where_it_can_be_reached_from(client):
+    """A caller that wants to skip a tunnel has to type an address.
+
+    It cannot know the address of the machine it is talking to, so the
+    gateway says it. The address it says has to be one another machine on
+    the same network could actually use.
+    """
+    answer = client.get("/health").json()
+
+    assert "reachable_at" in answer
+    assert isinstance(answer["reachable_at"], list)
+    for url in answer["reachable_at"]:
+        assert url.startswith("http://")
+        assert url.endswith("/v1")
+        host = url[len("http://"):-len("/v1")]
+        # Nothing another machine could not reach.
+        assert not host.startswith("127.")
+        assert not host.startswith("169.254.")
+        assert not host.startswith("198.1")
+
+
+def test_an_address_only_this_machine_can_use_is_not_offered(client):
+    """The address of a virtual adapter answers here and nowhere else.
+
+    Offering it would send a caller to an address that cannot be reached
+    from another machine, which is worse than saying nothing.
+    """
+    import gateway as gateway_module
+
+    original = gateway_module.LAN_ADDRESSES
+    try:
+        gateway_module.LAN_ADDRESSES = ["192.168.31.188"]
+        answer = client.get("/health").json()
+        assert answer["reachable_at"] == ["http://192.168.31.188:8000/v1"]
+    finally:
+        gateway_module.LAN_ADDRESSES = original

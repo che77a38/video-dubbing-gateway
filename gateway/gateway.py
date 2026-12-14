@@ -282,6 +282,66 @@ MAX_CACHE_MB = int(os.environ.get("MAX_CACHE_MB", "2048"))
 TTS_MAX_WAIT_SECONDS = float(os.environ.get("TTS_MAX_WAIT_SECONDS", "60"))
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8000"))
+
+
+def _lan_addresses() -> list[str]:
+    """The addresses of this machine that a machine on the same network can use.
+
+    A caller that wants to reach the gateway without going through a
+    tunnel has to type an address, and the only one that works is the
+    one this machine has on that network. The gateway knows which those
+    are, and saying them saves the caller from having to find them.
+
+    The address that carries the traffic for a tunnel is not one of
+    these, and neither is an address that only this machine can use.
+    """
+    try:
+        import socket
+
+        found: set[str] = set()
+
+        def keep(address: str) -> None:
+            # 127.x is this machine alone, and 169.254.x is what a machine
+            # gives itself when it has no address of its own. Neither can
+            # be reached from another machine.
+            if address.startswith("127.") or address.startswith("169.254."):
+                return
+            # 198.18.x is reserved for the testing of networks, and on
+            # this machine it belongs to a virtual adapter. It answers
+            # here but nothing else on the network can reach it.
+            if address.startswith("198.18.") or address.startswith("198.19."):
+                return
+            found.add(address)
+
+        # The name of the machine resolves to one address on the network
+        # it is on, which is the one that matters.
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                keep(info[4][0])
+        except OSError:
+            pass
+        # And whatever the machine was given on its interfaces.
+        try:
+            import subprocess
+
+            result = subprocess.run(
+                ["ip", "-4", "-o", "addr", "show"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            for line in (result.stdout or "").splitlines():
+                parts = line.split()
+                if "inet" in parts:
+                    keep(parts[parts.index("inet") + 1].split("/")[0])
+        except Exception:
+            pass
+        return sorted(found)
+    except Exception:
+        return []
+
+
+LAN_ADDRESSES = _lan_addresses()
 REQUIRE_AUTH = os.environ.get("REQUIRE_AUTH", "0") not in ("0", "false", "False")
 GATEWAY_TOKEN = os.environ.get("GATEWAY_TOKEN", "").strip()
 
@@ -2749,6 +2809,10 @@ async def health() -> dict[str, Any]:
         # running?" should be read, not guessed.
         "commit": _GIT_COMMIT,
         "started_at": _PROCESS_STARTED_AT,
+        # Where this machine can be reached from a machine on the same
+        # network. A caller that wants to skip a tunnel has to type one
+        # of these, and the caller cannot know them without being told.
+        "reachable_at": [f"http://{a}:{PORT}/v1" for a in LAN_ADDRESSES],
         # What this copy of the gateway can do.
         #
         # The commit says which code it is; this says what that code can
