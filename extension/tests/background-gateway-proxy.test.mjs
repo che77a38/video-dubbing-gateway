@@ -354,27 +354,6 @@ describe("background gateway proxy — who may use it", () => {
     expect(speech[0]).toContain("8000");
   });
 
-  it("says what this copy of the extension can do", async () => {
-    // Chrome keeps serving the files it read when the extension was
-    // loaded, so the browser may be running a copy that is older than
-    // the one on the disk. When a change seems to have no effect, this
-    // says whether the running copy has the thing that was changed.
-    await chrome.storage.local.set({
-      gatewayBaseUrl: "http://127.0.0.1:8000/v1",
-      gatewayFallbackBaseUrl: "http://127.0.0.1:8001/v1",
-    });
-    await startBackground();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    const found = await chrome.storage.local.get(["lumeoWhatThisCopyCanDo"]);
-    const report = found.lumeoWhatThisCopyCanDo;
-    expect(report).toBeTruthy();
-    // The two addresses are asked, and the quicker one is used.
-    expect(report.twoGatewayAddresses).toBe(true);
-    // The second address is kept in the settings.
-    expect(report.keepsSecondAddress).toBe(true);
-  });
-
   it("takes the other road when the one it picked is not answering", async () => {
     await chrome.storage.local.set({
       gatewayBaseUrl: "http://127.0.0.1:8000/v1",
@@ -457,7 +436,28 @@ describe("background gateway proxy — who may use it", () => {
     expect(requests[0]).not.toBe(requests[1]);
   });
 
-  it("refuses an address that is not the gateway's", async () => {
+  it("says what this copy of the extension can do", async () => {
+    // The gateway says which addresses can reach it, and the user does
+    // not know which machine it is on. This is what the extension
+    // writes down, so that a change that seems to have no effect can be
+    // told apart from one that does.
+    await chrome.storage.local.set({
+      gatewayBaseUrl: "http://127.0.0.1:8000/v1",
+      gatewayFallbackBaseUrl: "http://127.0.0.1:8001/v1",
+    });
+    await startBackground();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const found = await chrome.storage.local.get(["lumeoWhatThisCopyCanDo"]);
+    const report = found.lumeoWhatThisCopyCanDo;
+    expect(report).toBeTruthy();
+    // The two addresses are asked, and the quicker one is used.
+    expect(report.twoGatewayAddresses).toBe(true);
+    // The second address is kept in the settings.
+    expect(report.keepsSecondAddress).toBe(true);
+  });
+
+  it("takes the other road when the one that was picked is not answering", async () => {
     await chrome.storage.local.set({
       gatewayBaseUrl: "http://127.0.0.1:8000/v1",
       gatewayFallbackBaseUrl: "http://127.0.0.1:8001/v1",

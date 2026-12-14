@@ -832,6 +832,33 @@
               ? `网关已连通，共 ${voices.length} 个音色：${voiceNames.join("、")}`
               : "网关已连通，但服务器上还没有语音片段。";
           }
+        } else if (provider === "gateway-ask") {
+          // The gateway says which addresses can reach it.
+          //
+          // The user does not know which machine the gateway is on, and
+          // asking a person about it is a bad way to find out. The
+          // gateway knows, and it says so.
+          const base = gatewayBaseUrlInput.value.trim().replace(/\/+$/, "");
+          if (!base) throw new Error("请先填写主网关地址");
+          const token = gatewayTokenInput.value.trim();
+          const headers = token ? { Authorization: `Bearer ${token}` } : {};
+          const health = base.endsWith("/health") ? base : `${base.replace(/\/v1$/, "")}/health`;
+          const res = await fetch(health, { headers, cache: "no-store" });
+          if (!res.ok) throw new Error(`网关返回 ${res.status}`);
+          const body = await res.json().catch(() => ({}));
+          const addresses = Array.isArray(body?.reachable_at) ? body.reachable_at : [];
+          if (!addresses.length) {
+            throw new Error("网关没有说哪些地址能走到它");
+          }
+          // The one that is already in the box is not news.
+          const fresh = addresses.filter((a) => a && a !== base);
+          if (fresh.length) {
+            gatewayFallbackBaseUrlInput.value = fresh[0];
+            msg = `网关说能走到它的地址是：${fresh.join("、")}，已经填进备用地址。`
+              + "点「测速」看看在你这里哪条更快。";
+          } else {
+            msg = `网关说能走到它的地址是：${addresses.join("、")}（跟主地址一样）`;
+          }
         } else if (provider === "gateway-fallback") {
           // The two addresses of the gateway are asked at the same time,
           // and the quicker one is the one that will be used.

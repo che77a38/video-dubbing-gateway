@@ -334,10 +334,15 @@
               <label for="gatewayFallbackBaseUrl">备用地址：</label>
               <input type="text" id="gatewayFallbackBaseUrl" class="form-input mono" placeholder="http://192.168.1.20:8000/v1" autocomplete="off" />
               <button type="button" class="btn-test" data-test="gateway-fallback">测速</button>
+              <button type="button" class="btn-test" data-test="gateway-ask">从网关问</button>
             </div>
             <p class="form-hint">
               同一个网关的第二个地址。公网隧道和局域网直连谁快取决于你在哪里，
               填上两个地址后扩展会各问一次，用快的那条路。
+            </p>
+            <p class="form-hint">
+              「从网关问」是让网关自己说有哪些地址能走到它。
+              网关知道自己的局域网地址，你不用问人。
             </p>
             <p class="form-hint">
               填写后，标准配音档将使用你自己的网关而非 Kyma：
