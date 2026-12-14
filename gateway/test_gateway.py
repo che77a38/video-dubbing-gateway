@@ -914,6 +914,23 @@ def secured_gateway(monkeypatch):
     gateway._client_hits.clear()
 
 
+def test_health_says_what_this_copy_can_do(client):
+    """What the server supports should be read, not remembered.
+
+    The commit says which code this is. The list of what it can do
+    answers "does the server support this?" without anyone having to
+    read the documentation or remember which version added it.
+    """
+    body = client.get("/health").json()
+    can = body.get("can")
+    assert isinstance(can, dict), body
+    # The things that were added one at a time are all in there.
+    assert can.get("duration_ms") is True
+    assert can.get("words_by_reference") is True
+    assert can.get("numbers_copied") is True
+    assert can.get("simplified_characters") is True
+
+
 def test_request_without_token_is_rejected(client, secured_gateway):
     wav = _make_wav(b"chunk")
     response = client.post(

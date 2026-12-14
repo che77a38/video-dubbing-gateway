@@ -1465,6 +1465,41 @@ function handleRuntimeMessage(message, sender, sendResponse) {
   return true;  // async sendResponse
 }
 
+/**
+ * What this copy of the extension can do.
+ *
+ * Chrome keeps serving the files it read when the extension was loaded,
+ * so the browser may be running a copy that is older than the one on the
+ * disk. When a change seems to have no effect, this says whether the
+ * running copy has the thing that was changed.
+ *
+ * The service worker of an extension is stopped and started again when
+ * it has been idle, so the time it was started says nothing about which
+ * copy is running. What it has in it does.
+ */
+function reportWhatThisCopyCanDo() {
+  try {
+    chrome.storage.local.set({
+      lumeoWhatThisCopyCanDo: {
+        // The two addresses of the gateway are both asked, and the
+        // quicker one is used.
+        twoGatewayAddresses: typeof probeGatewayBases === "function"
+          && typeof preferredGatewayBaseUrl === "function"
+          && typeof resolveGatewayUrl === "function",
+        // The settings the background keeps include the second address.
+        keepsSecondAddress: Object.hasOwn(DEFAULT_SETTINGS, "gatewayFallbackBaseUrl"),
+        // How long the quicker address is remembered.
+        remembersForMinutes: Math.round(GATEWAY_PREFERENCE_MS / 60000),
+        at: Date.now(),
+      },
+    });
+  } catch {}
+}
+
+chrome.runtime.onInstalled?.addListener(() => reportWhatThisCopyCanDo());
+chrome.runtime.onStartup?.addListener(() => reportWhatThisCopyCanDo());
+reportWhatThisCopyCanDo();
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!sessionRestore) return handleRuntimeMessage(message, sender, sendResponse);
   void sessionRestore.then(() => handleRuntimeMessage(message, sender, sendResponse));

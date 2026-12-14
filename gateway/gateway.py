@@ -2575,6 +2575,30 @@ async def _provider_health() -> tuple[str, Optional[int]]:
     return status, code
 
 
+# What this copy of the gateway can do.
+#
+# The prompt is put together in a function, so what is looked for is in
+# the source of this file. A rule that is in the prompt of the running
+# code is in the source of the running code.
+def _source_has(phrase: str) -> bool:
+    try:
+        import inspect
+
+        return phrase in inspect.getsource(sys.modules[__name__])
+    except Exception:  # noqa: BLE001 - the answer is a convenience, not a necessity
+        return False
+
+
+_SOURCE_HAS_NUMBERS_RULE = _source_has("Copy every number exactly as written")
+_SOURCE_HAS_SIMPLIFIED_RULE = _source_has("simplified characters")
+try:
+    import inspect
+
+    _SOURCE_TEXT = inspect.getsource(sys.modules[__name__])
+except Exception:  # noqa: BLE001 - the answer is a convenience, not a necessity
+    _SOURCE_TEXT = ""
+
+
 @app.get("/health")
 async def health() -> dict[str, Any]:
     """Report what the gateway can do right now.
@@ -2594,6 +2618,24 @@ async def health() -> dict[str, Any]:
         # running?" should be read, not guessed.
         "commit": _GIT_COMMIT,
         "started_at": _PROCESS_STARTED_AT,
+        # What this copy of the gateway can do.
+        #
+        # The commit says which code it is; this says what that code can
+        # do. The second is what answers "does the server support this?"
+        # without anyone having to read the documentation or remember
+        # which version added it.
+        "can": {
+            # The chunk is cut at a boundary, on the words.
+            "boundary": "boundary: str = Form" in _SOURCE_TEXT,
+            # The length of the sound is measured and given back.
+            "duration_ms": "_sound_length_ms" in globals(),
+            # The words are put together the way the recording wrote them.
+            "words_by_reference": "_join_words_by_reference" in globals(),
+            # A number keeps its size when it is translated.
+            "numbers_copied": _SOURCE_HAS_NUMBERS_RULE,
+            # The translation is written in simplified characters.
+            "simplified_characters": _SOURCE_HAS_SIMPLIFIED_RULE,
+        },
         # ASR and TTS are local and keep working; the pipeline is only fully
         # usable when the provider answers too.
         "ok": provider_status is None or provider_status < 400,

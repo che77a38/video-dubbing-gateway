@@ -174,6 +174,22 @@ if ($Background) {
     $probe = & curl.exe -s -o NUL -w "%{http_code}" -m 5 "http://127.0.0.1:$Port/health" 2>$null
     if ($probe -eq "200") {
         Write-Host "gateway is answering on http://0.0.0.0:$Port" -ForegroundColor Green
+        # Which code is running, and which code is on the disk. When they
+        # are not the same, the change that was made is not in the server,
+        # and it looks like the change did not work.
+        $running = & curl.exe -s -m 5 "http://127.0.0.1:$Port/health" 2>$null |
+            Select-String -Pattern '"commit"\s*:\s*"([^"]+)"' |
+            ForEach-Object { $_.Matches[0].Groups[1].Value }
+        $onDisk = $null
+        try {
+            $head = & git -C $Root rev-parse --short HEAD 2>$null
+            if ($LASTEXITCODE -eq 0 -and $head) { $onDisk = $head.Trim() }
+        } catch {}
+        if ($running -and $onDisk -and $running -ne $onDisk) {
+            Write-Warning "the server is running $running but the disk has $onDisk - the change is not in the server" -ForegroundColor Yellow
+        } elseif ($running) {
+            Write-Host "running $running" -ForegroundColor DarkGray
+        }
     } else {
         Write-Warning "gateway did not answer yet (health=$probe). Check $err"
         if (Test-Path $err) { Get-Content $err -Tail 15 | Write-Host }
