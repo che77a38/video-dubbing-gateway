@@ -149,6 +149,48 @@ def main() -> int:
     if not ok:
         findings.append("boundary")
 
+    # The request the extension actually makes.
+    #
+    # What matters is not that every format works, but that the one
+    # that is used works. The extension asks for Opus, at a bitrate of
+    # 24, and it may ask for a stream.
+    #
+    # This is checked exactly as the extension makes it, so that a
+    # change that the extension would run into is a change this finds.
+    extension_request = json.dumps({
+        "model": "zh_female_1",
+        "input": "这是一句测试用的中文语音。",
+        "voice_id": "zh_female_1",
+        "response_format": "opus",
+        "bitrate": 24,
+    }).encode()
+    status, body, headers = _request(
+        "/audio/speech", extension_request, {"Content-Type": "application/json"}
+    )
+    served = str(headers.get("Content-Type") or headers.get("content-type") or "")
+    ok = status == 200 and len(body) > 0 and body[:4] == b"OggS" and "ogg" in served.lower()
+    print(f"  {'OK  ' if ok else 'MISS'}  the request the extension makes is answered ({served}, {len(body)} bytes)")
+    if not ok:
+        findings.append("the extension's own request")
+
+    # And the same request as a stream.
+    stream_request = json.dumps({
+        "model": "zh_female_1",
+        "input": "这是一句测试用的中文语音。",
+        "voice_id": "zh_female_1",
+        "response_format": "opus",
+        "bitrate": 24,
+        "stream": True,
+    }).encode()
+    status, body, headers = _request(
+        "/audio/speech", stream_request, {"Content-Type": "application/json"}
+    )
+    served = str(headers.get("Content-Type") or headers.get("content-type") or "")
+    ok = status == 200 and len(body) > 0 and body[:4] == b"OggS" and "ogg" in served.lower()
+    print(f"  {'OK  ' if ok else 'MISS'}  the same request as a stream is answered ({served}, {len(body)} bytes)")
+    if not ok:
+        findings.append("the extension's own request as a stream")
+
     # The sound is served, and says what it is.
     speech = json.dumps({
         "model": "zh_female_1",
