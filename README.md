@@ -128,6 +128,7 @@ bash scripts/build-extension.sh     # 跑测试 + 构建 + 刷新 release/
 
 - `gateway/` — FastAPI 网关，暴露 OpenAI 形状的 `/audio/transcriptions`、`/chat/completions`、`/audio/speech`，支持流式合成与多格式输出
 - `gateway/asr_service.py` — 独立的机器人 ASR 服务（CPU，含 `/v1/dialogue`）
+- `remotion-pipeline/` — Remotion 视频配音流水线（用你自己的声音配音，含安装脚本）
 - `docs/INTEGRATION.md` — 对接参考：每个端点的参数、响应和调用示例
 - `lumeo/` — Lumeo v2.0.9 改造版源码（自建网关 provider、缓冲配音、流式合成、可配置音色列表）
 - `lumeo-patch/gateway-support.patch` — 相对上游 v2.0.9 的完整 diff
