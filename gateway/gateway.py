@@ -1178,6 +1178,12 @@ class FunASREngine:
         to know whether the language is written with spaces: a language
         written without them must not grow a space between its
         characters.
+
+        That text is the same for every word, so a list of twenty-eight
+        words carries it twenty-eight times. A caller that is told the
+        text of the whole already, and only wants the words and their
+        timings, asks for it not to be repeated and the answer is a
+        seventh of its size.
         """
         model = await self.load()
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fh:
@@ -3198,6 +3204,7 @@ async def transcribe_and_translate(
     context: str = Form(""),
     granularity: str = Form("sentence"),
     boundary: str = Form(""),
+    word_text: str = Form("yes"),
 ) -> JSONResponse:
     """Recognise the audio and translate it in one request.
 
@@ -3239,6 +3246,13 @@ async def transcribe_and_translate(
             )
 
     want_words = str(granularity).lower() in ("word", "words")
+    # Whether each word carries the text of the whole joined together.
+    #
+    # The text is the same for every word, so a list of twenty-eight
+    # words carries it twenty-eight times. A caller that is told the
+    # text of the whole already does not need it repeated, and the
+    # answer is a seventh of its size without it.
+    want_word_text = str(word_text).strip().lower() not in ("0", "no", "false", "off")
     boundary_ms = 0
     try:
         boundary_ms = int(float(boundary)) if str(boundary).strip() else 0
@@ -3298,11 +3312,35 @@ async def transcribe_and_translate(
 
     body: dict[str, Any] = {"text": source_text, "translation": translation}
     if want_words:
-        body["words"] = words
+        body["words"] = _words_for_the_answer(words, want_word_text)
         body["duration_ms"] = await asyncio.to_thread(_sound_length_ms, audio_bytes)
     if segments:
         body["segments"] = segments
     return JSONResponse(body)
+
+
+def _words_for_the_answer(words: list[dict], want_text: bool) -> list[dict]:
+    """The word list as it goes back to the caller.
+
+    The text of the whole joined together is the same for every word, so
+    a list of twenty-eight words carries it twenty-eight times. A caller
+    that is told the text of the whole already does not need it repeated,
+    and the answer is a seventh of its size without it.
+
+    The text is still needed to cut the list, so one entry keeps it and
+    the rest do not. That one entry is the first, because the cut reads
+    the text of the first entry.
+    """
+    if want_text or not words:
+        return words
+    out: list[dict] = []
+    for index, entry in enumerate(words):
+        if index == 0:
+            out.append(entry)
+            continue
+        trimmed = {k: v for k, v in entry.items() if k != "text"}
+        out.append(trimmed)
+    return out
 
 
 def _sound_length_ms(audio_bytes: bytes) -> int:
@@ -3440,6 +3478,7 @@ async def transcriptions_segments(
     language: str = Form(""),
     granularity: str = Form("sentence"),
     boundary: str = Form(""),
+    word_text: str = Form("yes"),
 ) -> JSONResponse:
     """Transcription with per-segment timing and speaker labels.
 
@@ -3474,6 +3513,7 @@ async def transcriptions_segments(
     except (TypeError, ValueError):
         boundary_ms = 0
     if str(granularity).lower() in ("word", "words"):
+        want_word_text = str(word_text).strip().lower() not in ("0", "no", "false", "off")
         async with work_slot("transcription"):
             words = await funasr_engine.transcribe_words(audio_bytes)
         LOG.info("worded %d bytes -> %d words", len(audio_bytes), len(words))
@@ -3485,8 +3525,19 @@ async def transcriptions_segments(
             reference = str((words[0].get("text") if words else "") or "")
             text, words = _cut_words_at(words, boundary_ms, reference)
             LOG.info("cut at %d ms -> %d words kept", boundary_ms, len(words))
-            return JSONResponse({"text": text, "words": words, "duration_ms": sound_ms})
-        return JSONResponse({"words": words, "duration_ms": sound_ms})
+            return JSONResponse(
+                {
+                    "text": text,
+                    "words": _words_for_the_answer(words, want_word_text),
+                    "duration_ms": sound_ms,
+                }
+            )
+        return JSONResponse(
+            {
+                "words": _words_for_the_answer(words, want_word_text),
+                "duration_ms": sound_ms,
+            }
+        )
     async with work_slot("transcription"):
         segments = await funasr_engine.transcribe_segments(audio_bytes)
     LOG.info("segmented %d bytes -> %d segments", len(audio_bytes), len(segments))

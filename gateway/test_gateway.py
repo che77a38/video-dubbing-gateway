@@ -2639,3 +2639,56 @@ def test_the_translation_asks_for_the_least_thinking(client, monkeypatch):
         )
     )
     assert seen["body"]["reasoning_effort"] == "high"
+def test_the_text_is_not_repeated_on_every_word(client):
+    """The text of the whole joined together is the same for every word.
+
+    A list of twenty-eight words carried it twenty-eight times, which
+    was seven parts in ten of the answer, and the answer travels over a
+    link where every byte is paid for. A caller that is told the text of
+    the whole already can ask for it not to be repeated.
+    """
+    words = [
+        {"word": "Because", "start": 0, "end": 100, "text": "Because the way"},
+        {"word": "the", "start": 100, "end": 200, "text": "Because the way"},
+        {"word": "way", "start": 200, "end": 300, "text": "Because the way"},
+    ]
+
+    class FakeEngine:
+        async def transcribe_words(self, audio_bytes):
+            return [dict(w) for w in words]
+
+        async def transcribe_segments(self, audio_bytes):
+            return []
+
+    original = gateway.funasr_engine
+    try:
+        gateway.funasr_engine = FakeEngine()
+        answer = client.post(
+            "/v1/audio/transcriptions/segments",
+            files={"file": ("a.wav", b"RIFF1234", "audio/wav")},
+            data={"granularity": "word", "word_text": "no"},
+        ).json()
+    finally:
+        gateway.funasr_engine = original
+
+    # The first entry keeps it, because the cut reads it from there.
+    assert answer["words"][0]["text"] == "Because the way"
+    # The rest do not carry it.
+    assert "text" not in answer["words"][1]
+    assert "text" not in answer["words"][2]
+
+    # A caller that wants it repeated still gets it.
+    class FakeEngine2(FakeEngine):
+        pass
+
+    try:
+        gateway.funasr_engine = FakeEngine2()
+        answer = client.post(
+            "/v1/audio/transcriptions/segments",
+            files={"file": ("a.wav", b"RIFF1234", "audio/wav")},
+            data={"granularity": "word"},
+        ).json()
+    finally:
+        gateway.funasr_engine = original
+
+    assert answer["words"][1]["text"] == "Because the way"
