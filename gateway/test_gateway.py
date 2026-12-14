@@ -2458,3 +2458,14 @@ def test_the_translation_prompt_keeps_its_fixed_part_the_same():
     first = gateway._dub_translation_prompt("one line", "Chinese")[0]["content"]
     second = gateway._dub_translation_prompt("a different line", "Chinese")[0]["content"]
     assert first == second
+def test_the_content_type_matches_the_container_that_was_sent():
+    """The content type has to say what the bytes actually are.
+
+    Opus travels inside an Ogg container. Saying "audio/mpeg" for that
+    makes a client look for a frame header that is not there, so a caller
+    that trusts the header has to work the container out for itself.
+    """
+    assert gateway.audio_media_type(b"RIFFxxxxWAVEfmt ") == "audio/wav"
+    assert gateway.audio_media_type(b"OggS\x00\x02....") == "audio/ogg"
+    assert gateway.audio_media_type(b"ID3\x04\x00\x00") == "audio/mpeg"
+    assert gateway.audio_media_type(b"\xff\xfb\x90\x00") == "audio/mpeg"

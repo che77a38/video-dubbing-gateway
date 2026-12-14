@@ -1882,9 +1882,18 @@ def audio_media_type(audio: bytes) -> str:
     The MP3 encoder is best-effort: without ffmpeg the gateway still serves
     the raw WAV. Declaring "audio/mpeg" for a WAV payload makes clients pick
     the wrong decoder, so sniff the container instead of assuming.
+
+    Opus travels inside an Ogg container, and its first four bytes are the
+    word "OggS". Saying "audio/mpeg" for that makes a client look for a
+    frame header that is not there, which is why the payload has to be
+    looked at rather than guessed from the format that was asked for.
     """
     if audio[:4] == b"RIFF" and audio[8:12] == b"WAVE":
         return "audio/wav"
+    if audio[:4] == b"OggS":
+        return "audio/ogg"
+    if audio[:3] == b"ID3" or (len(audio) > 1 and audio[0] == 0xFF and audio[1] & 0xE0 == 0xE0):
+        return "audio/mpeg"
     return "audio/mpeg"
 
 
