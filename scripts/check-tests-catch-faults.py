@@ -146,6 +146,18 @@ FAULTS = [
         "expect": 'body["reasoning_effort"] = TRANSLATE_REASONING_EFFORT',
         "count": 1,
     },
+    {
+        "name": "the manual names the fields the health really has",
+        "file": "../docs/INTEGRATION.md",
+        # A field that is in the manual and not in the answer is a field
+        # a caller will wait for and never get. A field that is in the
+        # answer and not in the manual is one the caller will not know
+        # about.
+        "find": '"same_network": true,',
+        "with": '"same_network": true, "a_field_that_is_not_there": 1,',
+        "expect": '"same_network": true,',
+        "count": 1,
+    },
 ]
 
 

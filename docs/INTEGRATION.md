@@ -223,13 +223,18 @@ OpenAI 形状，透传给 MiniMax。
     "boundary": true, "duration_ms": true, "words_by_reference": true,
     "numbers_copied": true, "simplified_characters": true
   },
+  "whisper": {"model": "...", "device": "cuda:0", "compute_type": "float16"},
   "asr": {
     "engine": "funasr",
     "funasr": {"model": "iic/SenseVoiceSmall", "vad_model": "fsmn-vad",
                "punc_model": "ct-punc", "device": "cuda:0"}
   },
   "indextts": {"enabled": true, "version": "2.5"},
+  "concurrency": {"translation": 8},
+  "warmup": {"ready": true},
   "translate": {"status": "ok", "provider_status": 200},
+  "voices": ["zh_female_1", "..."],
+  "cache_mb": 101.7,
   "usage": {"plan_exhausted": false, "billed_tokens_estimate": 1432494}
 }
 ```
