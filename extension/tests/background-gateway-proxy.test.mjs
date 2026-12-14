@@ -375,6 +375,88 @@ describe("background gateway proxy — who may use it", () => {
     expect(report.keepsSecondAddress).toBe(true);
   });
 
+  it("takes the other road when the one it picked is not answering", async () => {
+    await chrome.storage.local.set({
+      gatewayBaseUrl: "http://127.0.0.1:8000/v1",
+      gatewayFallbackBaseUrl: "http://127.0.0.1:8001/v1",
+    });
+    await startBackground();
+    const listener = listener_();
+
+    // A session has to be running, or the request is turned away before
+    // it reaches the gateway.
+    await new Promise((resolve) => {
+      listener(
+        {
+          type: "START",
+          settings: {
+            tier: "standard",
+            gatewayBaseUrl: "http://127.0.0.1:8000/v1",
+            gatewayFallbackBaseUrl: "http://127.0.0.1:8001/v1",
+          },
+        },
+        { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+        resolve,
+      );
+    });
+
+    const asked = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url) => {
+      const where = String(url);
+      asked.push(where);
+      // The health check of both addresses answers.
+      if (where.endsWith("/health")) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "application/json" },
+          arrayBuffer: async () => new ArrayBuffer(2),
+        };
+      }
+      // The address that was picked is not answering: the link in front
+      // of it gave up.
+      if (where.includes(":8000")) {
+        return {
+          ok: false,
+          status: 502,
+          headers: { get: () => "text/plain" },
+          arrayBuffer: async () => new ArrayBuffer(5),
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "audio/ogg" },
+        arrayBuffer: async () => new ArrayBuffer(8),
+      };
+    });
+
+    const reply = await new Promise((resolve) => {
+      listener(
+        {
+          action: "gatewayFetch",
+          url: "http://127.0.0.1:8000/v1/audio/speech",
+          method: "POST",
+          body: [],
+        },
+        { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+        resolve,
+      );
+    });
+
+    globalThis.fetch = realFetch;
+
+    // The answer came from the other address.
+    expect(reply.ok).toBe(true);
+    expect(reply.status).toBe(200);
+    // Both addresses were used for the request: the one that was picked,
+    // and then the other one when it did not answer.
+    const requests = asked.filter((where) => where.includes("/audio/speech"));
+    expect(requests.length).toBe(2);
+    expect(requests[0]).not.toBe(requests[1]);
+  });
+
   it("refuses an address that is not the gateway's", async () => {
     await chrome.storage.local.set({
       gatewayBaseUrl: "http://127.0.0.1:8000/v1",

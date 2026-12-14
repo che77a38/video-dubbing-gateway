@@ -75,6 +75,13 @@ const FAULTS = [
     expect: "await probeGatewayBases();",
   },
   {
+    name: "the other address is tried when the one that was picked does not answer",
+    file: "background.js",
+    find: "if (!response.ok && isAddressNotAnswering(response.status)) {",
+    with: "if (false && !response.ok && isAddressNotAnswering(response.status)) {",
+    expect: "if (!response.ok && isAddressNotAnswering(response.status)) {",
+  },
+  {
     name: "the playback rate is never above the fastest a browser accepts",
     file: "lib/audio-utils.js",
     find: "wanted = Math.max(MIN_PLAYBACK_RATE, Math.min(16, wanted));",

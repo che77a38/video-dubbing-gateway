@@ -415,6 +415,46 @@ async function probeGatewayBases() {
 }
 
 /**
+ * Whether the address is not answering, rather than refusing.
+ *
+ * A refusal says the request was wrong, and asking the other address
+ * would be refused the same way. An address that is not answering says
+ * something about the road, and the other one may be a different road.
+ */
+function isAddressNotAnswering(status) {
+  const code = Number(status);
+  return code === 502 || code === 503 || code === 504;
+}
+
+/**
+ * The other address, whichever it is.
+ *
+ * The one that was picked is not answering, so the other one is tried
+ * whatever the probe said before: asking the probe again would pick
+ * the same one.
+ */
+function theOtherAddress(url) {
+  const bases = [
+    String(state.gatewayBaseUrl || "").trim().replace(/\/+$/, ""),
+    String(state.gatewayFallbackBaseUrl || "").trim().replace(/\/+$/, ""),
+  ].filter(Boolean);
+  if (bases.length < 2) return "";
+  const wanted = String(url || "");
+  const other = bases.find((base) => base && !wanted.startsWith(base));
+  if (!other) return "";
+  // The same path, on the other address.
+  try {
+    const wantedUrl = new URL(wanted);
+    const otherUrl = new URL(other);
+    otherUrl.pathname = wantedUrl.pathname;
+    otherUrl.search = wantedUrl.search;
+    return otherUrl.toString();
+  } catch {
+    return "";
+  }
+}
+
+/**
  * The address of the gateway to use.
  *
  * The one that answered first is used when it is known, and the one in
@@ -502,6 +542,21 @@ async function gatewayFetch(message) {
   let response;
   try {
     response = await fetch(url, { ...init, signal: controller.signal });
+    // The address that was picked is not answering now.
+    //
+    // A gateway that gives up on the link in front of it is not the
+    // gateway's fault: the request never reached it. Waiting and asking
+    // again would be asking the same wall again, so the other address is
+    // tried instead — it is another road, not the same one later.
+    if (!response.ok && isAddressNotAnswering(response.status)) {
+      // The other address, whatever the probe said: the one that was
+      // picked is not answering now, and asking the probe again would
+      // pick it again.
+      const other = theOtherAddress(url);
+      if (other) {
+        response = await fetch(other, { ...init, signal: controller.signal });
+      }
+    }
   } finally {
     if (requestId) inFlightRequests.delete(requestId);
   }
