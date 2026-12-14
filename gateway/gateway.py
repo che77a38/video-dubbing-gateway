@@ -2479,6 +2479,14 @@ def _usage_summary() -> dict[str, Any]:
     summary = _usage_counts(total)
     session_counts = _usage_counts(session)
     summary["since_restart"] = session_counts
+    # What the provider itself has said about the plan.
+    #
+    # The provider does not say how much of the plan is left, so the
+    # gateway cannot report a number that is true. What it can report is
+    # what the provider said, and when it said it.
+    summary["plan_exhausted"] = bool(_PLAN_STATE.get("exhausted"))
+    if _PLAN_STATE.get("since"):
+        summary["plan_exhausted_since"] = _PLAN_STATE["since"]
     if PLAN_TOKEN_LIMIT:
         # The plan's allowance is in tokens, but the provider bills the
         # cached ones at a tenth, so what is left is worked out from the
@@ -2541,10 +2549,6 @@ def _is_plan_exhausted(text: str) -> bool:
         return False
     return False
 
-
-def _is_plan_exhausted_placeholder() -> None:
-    """Kept so the helper is defined before it is used."""
-    return None
 
 
 async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
@@ -2631,6 +2635,16 @@ _models_probe_cache: dict[str, Any] = {"at": None, "data": {}}
 # honest value for that.
 _provider_health_cache: dict[str, Any] = {"at": None, "status": "", "code": None}
 
+# Whether the provider has said that the plan has run out, and when.
+#
+# The provider does not say how much of the plan is left, so the gateway
+# cannot report a number that is true. What it can report is what the
+# provider itself said, and that is worth keeping: it is the difference
+# between "the plan is gone" and "the provider was busy at that moment".
+# The provider is asked once a minute at most, so the answer here is as
+# fresh as the last check.
+_PLAN_STATE: dict[str, Any] = {"exhausted": False, "since": None}
+
 
 async def _provider_health() -> tuple[str, Optional[int]]:
     """Ask the provider how it is, at most once a minute.
@@ -2666,14 +2680,25 @@ async def _provider_health() -> tuple[str, Optional[int]]:
                     timeout=15.0,
                 )
             code = response.status_code
+            body = response.text or ""
             if code < 400:
                 status = "ok"
+            elif code == 429 and _is_plan_exhausted(body):
+                # The provider says the plan has run out. That is not the
+                # same as being busy, and it does not clear by itself.
+                status = "quota exhausted (the plan has run out)"
+                _PLAN_STATE["exhausted"] = True
+                _PLAN_STATE["since"] = _PLAN_STATE.get("since") or time.time()
             elif code == 429:
                 status = "quota exhausted (429)"
             elif code in (401, 403):
                 status = "the provider rejected the key"
             else:
                 status = f"the provider answered {code}"
+            if code < 400:
+                # The provider is answering, so the plan is not gone.
+                _PLAN_STATE["exhausted"] = False
+                _PLAN_STATE["since"] = None
         except Exception as exc:  # noqa: BLE001 - the health check must never raise
             status = f"unreachable: {type(exc).__name__}"
 
