@@ -2469,3 +2469,15 @@ def test_the_content_type_matches_the_container_that_was_sent():
     assert gateway.audio_media_type(b"OggS\x00\x02....") == "audio/ogg;codecs=opus"
     assert gateway.audio_media_type(b"ID3\x04\x00\x00") == "audio/mpeg"
     assert gateway.audio_media_type(b"\xff\xfb\x90\x00") == "audio/mpeg"
+def test_the_health_says_which_code_is_running(client):
+    """The health answer has to say which code the process is running.
+
+    A change that is on the disk but not in the running process looks
+    exactly like a change that does not work, and the two send the search
+    in opposite directions. The commit and the time the process started
+    are what tell them apart.
+    """
+    body = client.get("/health").json()
+
+    assert "commit" in body
+    assert body["started_at"] > 0

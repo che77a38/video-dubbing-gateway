@@ -2123,6 +2123,38 @@ _session_usage: dict[str, int] = {"requests": 0, "prompt": 0, "completion": 0, "
 # does say whether it is burning quickly.
 _PROCESS_STARTED_AT = time.time()
 
+
+def _read_git_commit() -> str:
+    """The commit this process was started from.
+
+    A change that is on the disk but not in the running process looks exactly
+    like a change that does not work. The answer to "is the new code running
+    on the server?" should be read rather than guessed, so the commit is
+    reported by the health endpoint.
+
+    A checkout that is not there, or a machine without git, gives an empty
+    answer rather than an error: the gateway has to start either way.
+    """
+    try:
+        import subprocess
+
+        repo = Path(__file__).resolve().parent.parent
+        result = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(repo),
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if result.returncode != 0:
+            return ""
+        return (result.stdout or "").strip()
+    except Exception:
+        return ""
+
+
+_GIT_COMMIT = _read_git_commit()
+
 # The published MiniMax rates, per thousand tokens. They are read from the
 # environment because they change and because another provider bills
 # differently. The reasoning tokens count as output, which is the rate that
@@ -2554,6 +2586,14 @@ async def health() -> dict[str, Any]:
     """
     translate_status, provider_status = await _provider_health()
     return {
+        # Which code this process is running.
+        #
+        # A change that is on the disk but not in the running process looks
+        # exactly like a change that does not work, and the two send the
+        # search in opposite directions. The answer to "is the new code
+        # running?" should be read, not guessed.
+        "commit": _GIT_COMMIT,
+        "started_at": _PROCESS_STARTED_AT,
         # ASR and TTS are local and keep working; the pipeline is only fully
         # usable when the provider answers too.
         "ok": provider_status is None or provider_status < 400,
