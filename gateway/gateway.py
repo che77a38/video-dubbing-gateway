@@ -3202,7 +3202,11 @@ def _dub_translation_prompt(
         # The rule costs a few words, and the prompt is long enough that a
         # few words do not show in the time taken.
         "Copy every number exactly as written. Do not change its size "
-        "and do not write it out in words."
+        "and do not write it out in words. "
+        # One line of a batch came back in the traditional characters.
+        # The audience reads the subtitles beside the picture, and the two
+        # forms of the same word look like two different words there.
+        "Write the translation in simplified characters."
     )
     if context.strip():
         fixed = f"{fixed}\nGlossary / user context: {context.strip()}"

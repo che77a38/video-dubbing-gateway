@@ -2498,3 +2498,11 @@ def test_the_health_says_which_code_is_running(client):
 
     assert "commit" in body
     assert body["started_at"] > 0
+def test_the_translation_prompt_says_to_use_the_simplified_characters():
+    """One line of a batch came back in the traditional characters.
+
+    The audience reads the subtitles beside the picture, and the two forms
+    of the same word look like two different words there.
+    """
+    messages = gateway._dub_translation_prompt("a line", "Chinese")
+    assert "simplified characters" in messages[0]["content"]
