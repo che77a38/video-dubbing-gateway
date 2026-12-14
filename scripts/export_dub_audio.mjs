@@ -217,6 +217,8 @@ try {
   console.log(`  python scripts/check_dub_audio.py ${outDir}`);
   console.log("To check the characters:");
   console.log(`  python scripts/check_simplified.py --file ${path.join(outDir, "index.txt")}`);
+  console.log("To check that the voice said the words it was given:");
+  console.log("  python scripts/check_speech_says_it_right.py");
 } finally {
   await context.close();
 }
