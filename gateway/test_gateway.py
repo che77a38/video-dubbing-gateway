@@ -1089,11 +1089,12 @@ def test_the_provider_error_names_a_bracketed_no_proxy(monkeypatch):
 
 
 def test_a_provider_quota_error_is_passed_through(client, monkeypatch):
-    """A 429 means the provider answered: the answer is not ours to replace.
+    """A plan that has run out is not the same as a busy provider.
 
     When the plan runs out the provider says so, and a fallback would have
     to be a different account with a different quota. The error is passed
-    through so the cause stays visible.
+    through so the cause stays visible, and it is given a status of its own
+    so that a caller does not wait for a plan that waiting cannot restore.
     """
     import httpx
 
@@ -1121,8 +1122,12 @@ def test_a_provider_quota_error_is_passed_through(client, monkeypatch):
 
     response = client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
 
-    assert response.status_code == 429
+    # The status says the plan has run out, which is not a busy provider.
+    assert response.status_code == 402
     assert "2056" in response.text
+    # The cause is still visible, and no other account was tried.
+    assert "Token Plan" in response.text or "plan" in response.text.lower()
+    assert seen == ["https://main.example/v1/chat/completions"]
     # The fallback was never asked.
     assert seen == ["https://main.example/v1/chat/completions"]
 
@@ -2529,3 +2534,25 @@ def test_the_translation_prompt_says_to_use_the_simplified_characters():
     """
     messages = gateway._dub_translation_prompt("a line", "Chinese")
     assert "simplified characters" in messages[0]["content"]
+def test_a_plan_that_has_run_out_is_told_apart_from_a_busy_provider():
+    """The provider answers both with the same status code.
+
+    A busy one clears by itself; a plan that has run out does not clear
+    until it is topped up. A caller that waits for the first one would
+    wait for ever for the second, so the two have to be told apart.
+    """
+    exhausted = gateway._is_plan_exhausted(
+        '{"type":"error","error":{"type":"rate_limit_error",'
+        '"message":"已达到 Token Plan 用量上限：请升级 Token Plan 套餐或购买积分补充用量。 (2056)"}}'
+    )
+    busy = gateway._is_plan_exhausted(
+        '{"type":"error","error":{"type":"overloaded_error",'
+        '"message":"当前服务集群负载较高，请稍后重试…(2064)"}}'
+    )
+    throttled = gateway._is_plan_exhausted(
+        '{"type":"error","error":{"type":"rate_limit_error","message":"too many requests"}}'
+    )
+
+    assert exhausted is True
+    assert busy is False
+    assert throttled is False

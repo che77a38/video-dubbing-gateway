@@ -2127,6 +2127,20 @@ async def _post_to_provider(
         raise
     if response.status_code >= 400:
         LOG.warning("translate provider returned %s: %s", response.status_code, response.text[:300])
+        # The provider answers a full plan with the same status code it uses
+        # for a busy one, so a caller that waits for a busy one would wait
+        # for a plan that has run out. The plan is told apart by what the
+        # provider wrote, and it is given a status of its own so that
+        # waiting and topping up are not confused for one another.
+        if _is_plan_exhausted(response.text):
+            raise HTTPException(
+                status_code=402,
+                detail=(
+                    "The translation plan has run out of its allowance. "
+                    "Waiting does not help; the plan has to be topped up. "
+                    + response.text[:300]
+                ),
+            )
         raise HTTPException(status_code=response.status_code, detail=response.text[:500])
     try:
         return response.json()
@@ -2503,6 +2517,34 @@ def _usage_summary() -> dict[str, Any]:
         summary["billed_tokens_per_hour"] = int(session_billed / hours)
         summary["requests_per_hour"] = int(session_counts.get("requests", 0) / hours)
     return summary
+
+
+def _is_plan_exhausted(text: str) -> bool:
+    """Has the provider's plan run out, rather than being busy?
+
+    The provider answers both with the same status code. A busy one clears
+    by itself in a minute or so; a plan that has run out does not clear at
+    all until it is topped up, so a caller that waits for the first one
+    waits for ever for the second.
+
+    The provider says which it is in the message: the number 2056 is the
+    one it gives when the plan's allowance is gone, and the word
+    "rate_limit" is what it gives when it is busy.
+    """
+    body = (text or "").lower()
+    if "2056" in body:
+        return True
+    if "token plan" in body and ("用量上限" in body or "quota" in body or "limit" in body):
+        return True
+    # A busy provider says it is busy. That is not an exhausted plan.
+    if "rate_limit" in body and "2056" not in body:
+        return False
+    return False
+
+
+def _is_plan_exhausted_placeholder() -> None:
+    """Kept so the helper is defined before it is used."""
+    return None
 
 
 async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
