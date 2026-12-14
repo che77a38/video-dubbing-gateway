@@ -215,6 +215,8 @@ try {
   console.log();
   console.log("To check them without an ear:");
   console.log(`  python scripts/check_dub_audio.py ${outDir}`);
+  console.log("To check the characters:");
+  console.log(`  python scripts/check_simplified.py --file ${path.join(outDir, "index.txt")}`);
 } finally {
   await context.close();
 }
