@@ -1662,6 +1662,55 @@ describe("pipelines/standard.js", () => {
     expect(errors[errors.length - 1].user).toMatch(/画面已停住/);
   });
 
+  it("waits for a gateway that gave up on the link", async () => {
+    // A 502 is the link in front of the gateway giving up, not a request
+    // that was wrong. It comes back on its own, so it is worth waiting
+    // for, and it does not use up the attempts a wrong request gets.
+    const session = {
+      token: 7,
+      kymaKey: "kyma-test",
+      audioCtx: {
+        currentTime: 0,
+        createBufferSource: () => ({ connect() {}, start() {}, stop() {}, playbackRate: { value: 1 }, addEventListener() {} }),
+        decodeAudioData: async () => ({ duration: 1, getChannelData: () => new Float32Array(1), numberOfChannels: 1 }),
+      },
+      outputGain: { connect: vi.fn(), gain: { value: 1 } },
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+    };
+    const formData = { append: vi.fn() };
+    let asked = 0;
+    const fetch = vi.fn(async (url) => {
+      if (url.endsWith("/audio/transcribe-and-translate")) {
+        asked += 1;
+        // The link gave up the first time, and the answer came after.
+        if (asked < 2) {
+          return { ok: false, status: 502, text: async () => "error code: 502" };
+        }
+        return { ok: true, json: async () => ({ text: "hello", translation: "你好" }) };
+      }
+      throw new Error("unexpected url");
+    });
+    const context = {
+      getActiveSession: () => session,
+      getPageToken: () => 7,
+      getSettings: () => ({ targetLanguage: "zh", standardVoice: "zh_female_1" }),
+      langNameByCode: { zh: "Chinese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
+      fetch,
+      FormData: vi.fn(function () { return formData; }),
+      parseKymaError: vi.fn((status) => ({ status, user: "服务暂时没有回应。" })),
+      onError: vi.fn(),
+      requestAttempts: 3,
+      busyRetryWaitMs: 1,
+    };
+
+    await api.processChunk(session, { size: 3000, __lumeoOverlapMs: 1000 }, context);
+    // It asked again: a 502 did not use up the attempts.
+    expect(asked).toBe(2);
+  });
+
   it("counts only the failures in a row", async () => {
     // A count that only goes up reads as "it has been broken all along",
     // when it is really "it was broken a moment ago". Only failures in a

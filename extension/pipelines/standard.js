@@ -1767,7 +1767,14 @@
 
   function isBusyStatus(status) {
     const code = Number(status);
-    return code === 429 || code === 503 || code === 529;
+    // 429: the rate is spent. 503: the service is not taking requests
+    // now. 529: the provider's cluster is full. 502: the link in front
+    // of the gateway gave up, which it does now and then and which is
+    // worth waiting for because it comes back on its own.
+    //
+    // None of these say the request was wrong, so none of them use up
+    // the attempts that a wrong request gets.
+    return code === 429 || code === 502 || code === 503 || code === 529;
   }
 
   function playBufferedDubItem(sessionRef, audioBuffer, context = {}, meta = {}) {
