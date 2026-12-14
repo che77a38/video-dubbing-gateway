@@ -598,6 +598,56 @@ def _strip_emojis(text: str) -> str:
     return text
 
 
+def _join_words_by_reference(words: list, reference: str) -> str:
+    """Put words back together the way the recording wrote them.
+
+    The recogniser returns one entry per character for a language written
+    without spaces, and one entry per word for a language written with
+    them. A number is the awkward case: "1500" comes back as four entries,
+    one per digit, and a language written with spaces puts a space
+    between them, so the number is written "1 5 0 0".
+
+    The recording itself says how the words are written. When two entries
+    are next to each other in it without anything between them, they are
+    one word and nothing is put between them.
+    """
+    text = [str(w) for w in words]
+    if not text:
+        return ""
+    if not reference:
+        return " ".join(text)
+
+    # Where each word sits in the recording. The words are found in order,
+    # so a word that appears twice is found in the right place.
+    positions: list[int] = []
+    at = 0
+    for word in text:
+        found = reference.find(word, at)
+        if found < 0:
+            positions.append(-1)
+            continue
+        positions.append(found)
+        at = found + len(word)
+
+    out: list[str] = []
+    for index, word in enumerate(text):
+        if not out:
+            out.append(word)
+            continue
+        previous = "".join(out)
+        here = positions[index]
+        before = positions[index - 1]
+        # Two entries that are written next to each other in the recording
+        # are one word, so nothing is put between them.
+        if here >= 0 and before >= 0:
+            between = reference[before + len(text[index - 1]):here]
+            if not between and word and not word[0].isspace():
+                out.append(word)
+                continue
+        out.append(" " + word)
+    return "".join(out).replace("\u0001", "")
+
+
 def _join_words(words: list, reference: str = "", whole: bool = False) -> str:
     """Put a sentence back together from the words the model returned.
 
@@ -1086,10 +1136,12 @@ def _cut_words_at(
             if entry.get("text"):
                 reference = str(entry.get("text"))
                 break
-    text = _join_words(
+    # The recording says how the words are written, so the words that are
+    # kept are put together the way they were written there. A number that
+    # the recogniser gave one digit at a time is one word again.
+    text = _join_words_by_reference(
         [str(w.get("word") or "") for w in kept],
         reference,
-        whole=True,
     ).strip()
     return text, kept
 
@@ -3018,7 +3070,11 @@ async def transcriptions_segments(
         LOG.info("worded %d bytes -> %d words", len(audio_bytes), len(words))
         sound_ms = await asyncio.to_thread(_sound_length_ms, audio_bytes)
         if boundary_ms > 0:
-            text, words = _cut_words_at(words, boundary_ms)
+            # The recording says how the words are written, so the words
+            # that are kept are put together the way they were written
+            # there.
+            reference = str((words[0].get("text") if words else "") or "")
+            text, words = _cut_words_at(words, boundary_ms, reference)
             LOG.info("cut at %d ms -> %d words kept", boundary_ms, len(words))
             return JSONResponse({"text": text, "words": words, "duration_ms": sound_ms})
         return JSONResponse({"words": words, "duration_ms": sound_ms})

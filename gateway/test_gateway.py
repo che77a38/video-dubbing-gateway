@@ -1873,6 +1873,25 @@ def test_sentences_are_put_back_together_with_their_spaces():
     assert gateway._join_words(["Hi", ",", "there"]) == "Hi,there"
 
 
+def test_words_are_put_together_the_way_the_recording_wrote_them():
+    # A number comes back one digit at a time, and a language written
+    # with spaces puts a space between the digits, so the number is
+    # written "1 5 0 0". The recording says how the words are written,
+    # and there the digits are written next to each other.
+    reference = "It was built 1500 years ago."
+    digits = ["It", "was", "built", "1", "5", "0", "0", "years", "ago"]
+    assert gateway._join_words_by_reference(digits, reference) == "It was built 1500 years ago"
+
+    # A language written without spaces keeps its characters together.
+    chinese = list("这个建筑建于1500年前")
+    assert gateway._join_words_by_reference(chinese, "这个建筑建于1500年前") == "这个建筑建于1500年前"
+
+    # A word that is written apart from the one before it is still set
+    # apart from it.
+    apart = ["It", "was", "built", "1500", "years", "ago"]
+    assert gateway._join_words_by_reference(apart, reference) == "It was built 1500 years ago"
+
+
 def test_words_that_carry_no_spaces_are_joined_by_the_text_alongside_them():
     """The model sometimes leaves the spaces out of the words.
 
