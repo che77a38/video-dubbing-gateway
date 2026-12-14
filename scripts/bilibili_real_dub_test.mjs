@@ -51,13 +51,19 @@ function readBilibiliCookies() {
 }
 
 function parseArgs() {
-  const args = { base: process.env.GATEWAY_BASE || "", token: process.env.GATEWAY_TOKEN || "" };
+  const args = {
+    base: process.env.GATEWAY_BASE || "",
+    fallback: process.env.GATEWAY_FALLBACK || "",
+    token: process.env.GATEWAY_TOKEN || "",
+  };
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === "--base") args.base = argv[i + 1] || "";
+    if (argv[i] === "--fallback") args.fallback = argv[i + 1] || "";
     if (argv[i] === "--token") args.token = argv[i + 1] || "";
   }
   args.base = String(args.base).replace(/\/+$/, "");
+  args.fallback = String(args.fallback).replace(/\/+$/, "");
   return args;
 }
 
@@ -69,6 +75,7 @@ async function main() {
   console.log(`Extension : ${EXTENSION_DIR}`);
   console.log(`Video     : ${VIDEO} (no subtitles)`);
   console.log(`Gateway   : ${args.base || "(none given)"}`);
+  if (args.fallback) console.log(`Backup    : ${args.fallback}`);
   console.log();
 
   if (!args.base || !args.token) {
@@ -119,16 +126,17 @@ async function main() {
       process.exit(1);
     }
 
-    await worker.evaluate(async ({ base, token }) => {
+    await worker.evaluate(async ({ base, fallback, token }) => {
       await chrome.storage.local.set({
         tier: "standard",
         targetLanguage: "zh",
         dubProvider: "self-hosted-gateway",
         gatewayBaseUrl: base,
+        gatewayFallbackBaseUrl: fallback,
         gatewayToken: token,
         standardVoice: "zh_female_1",
       });
-    }, { base: args.base, token: args.token });
+    }, { base: args.base, fallback: args.fallback, token: args.token });
 
     const page = await context.newPage();
     await page.goto(`https://www.bilibili.com/video/${VIDEO}/`, {
