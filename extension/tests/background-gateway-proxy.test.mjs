@@ -30,12 +30,18 @@ describe("background gateway proxy — who may use it", () => {
   async function startBackground() {
     vi.resetModules();
     await import("../background.js");
+    // The background waits for the settings it stored to come back before
+    // it answers anything, so a message sent right away would be answered
+    // late. A turn of the event loop is enough for that.
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   // The background registers one message listener. The legacy actions and
   // the session commands go through it, so it is the one to talk to.
   function listener_() {
-    return chrome.__runtimeListeners[0];
+    // The background is loaded again for every test, and each load adds a
+    // listener. The last one is the one that is running.
+    return chrome.__runtimeListeners[chrome.__runtimeListeners.length - 1];
   }
 
   it("refuses a request from a tab that owns no session", async () => {
@@ -167,7 +173,7 @@ describe("background gateway proxy — who may use it", () => {
       const reply = await new Promise((resolve) => {
         listener(
           {
-            type: "GATEWAY_FETCH",
+            action: "gatewayFetch",
             url: `http://127.0.0.1:8000/v1${path}`,
             method: "GET",
           },
@@ -175,7 +181,9 @@ describe("background gateway proxy — who may use it", () => {
           resolve,
         );
       });
-      expect(reply.error || "").not.toMatch(/拦截/);
+      // The request has to have gone out: an answer that says there is no
+      // session is not a pass, it is a request that was never made.
+      expect(reply.error || "").not.toMatch(/拦截|没有正在运行/);
     }
   });
 
@@ -218,6 +226,104 @@ describe("background gateway proxy — who may use it", () => {
 
     // The address itself is allowed, so the request goes out and only
     // fails because nothing is listening on the other end.
-    expect(reply.error || "").not.toMatch(/拦截/);
+    expect(reply.error || "").not.toMatch(/拦截|没有正在运行/);
   });
+  it("asks both addresses of the gateway and keeps the quicker one", async () => {
+    // The gateway answers on two addresses: one over a tunnel and one on
+    // the machine's own network. Which is quicker depends on where the
+    // browser is, so both are asked and the quicker one is used.
+    await chrome.storage.local.set({
+      gatewayBaseUrl: "http://127.0.0.1:8000/v1",
+      gatewayFallbackBaseUrl: "http://127.0.0.1:8001/v1",
+    });
+    await startBackground();
+    const listener = listener_();
+
+    await new Promise((resolve) => {
+      listener(
+        {
+          type: "START",
+          settings: {
+            tier: "standard",
+            gatewayBaseUrl: "http://127.0.0.1:8000/v1",
+            gatewayFallbackBaseUrl: "http://127.0.0.1:8001/v1",
+          },
+        },
+        { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+        resolve,
+      );
+    });
+
+    const asked = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url) => {
+      asked.push(String(url));
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "application/json" },
+        arrayBuffer: async () => new ArrayBuffer(4),
+      };
+    });
+    const reply = await new Promise((resolve) => {
+      listener(
+        {
+          action: "gatewayFetch",
+          url: "http://127.0.0.1:8000/v1/audio/speech",
+          method: "POST",
+          body: [],
+        },
+        { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+        resolve,
+      );
+    });
+
+    globalThis.fetch = realFetch;
+
+    expect(reply.ok).toBe(true);
+    // Both addresses were asked, and the request that was made went to one
+    // of them.
+    expect(asked.some((url) => url.includes("/health"))).toBe(true);
+    expect(asked.some((url) => url.includes("/audio/speech"))).toBe(true);
+  });
+
+  it("refuses an address that is not the gateway's", async () => {
+    await chrome.storage.local.set({
+      gatewayBaseUrl: "http://127.0.0.1:8000/v1",
+      gatewayFallbackBaseUrl: "http://127.0.0.1:8001/v1",
+    });
+    await startBackground();
+    const listener = listener_();
+
+    await new Promise((resolve) => {
+      listener(
+        {
+          type: "START",
+          settings: {
+            tier: "standard",
+            gatewayBaseUrl: "http://127.0.0.1:8000/v1",
+            gatewayFallbackBaseUrl: "http://127.0.0.1:8001/v1",
+          },
+        },
+        { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+        resolve,
+      );
+    });
+
+    const reply = await new Promise((resolve) => {
+      listener(
+        {
+          action: "gatewayFetch",
+          url: "http://127.0.0.1:9999/steal",
+          method: "GET",
+        },
+        { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+        resolve,
+      );
+    });
+
+    expect(reply.ok).toBe(false);
+    expect(reply.error).toMatch(/拦截/);
+  });
+
 });

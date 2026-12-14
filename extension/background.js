@@ -84,6 +84,12 @@ const DEFAULT_SETTINGS = {
   // /chat/completions and /audio/speech. When empty the extension falls back
   // to Kyma. Set it to e.g. "http://192.168.1.20:8000/v1".
   gatewayBaseUrl: "",
+  // A second address for the same gateway. When the two are on different
+  // networks — one over a tunnel and one on the machine's own network —
+  // the nearer one is much faster, and which one that is changes with
+  // where the browser is. The gateway answers on both, and the quicker
+  // answer is the one that is used.
+  gatewayFallbackBaseUrl: "",
   // Bearer token for the gateway (only needed when REQUIRE_AUTH=1).
   gatewayToken: "",
   // Model ids sent to the gateway. The gateway rewrites them for the
@@ -296,6 +302,7 @@ function isAllowedGatewayUrl(url) {
   // the gateway to speak only has to fill in one of them.
   const bases = [
     String(state.gatewayBaseUrl || "").trim().replace(/\/+$/, ""),
+    String(state.gatewayFallbackBaseUrl || "").trim().replace(/\/+$/, ""),
     String(state.customTtsBaseUrl || "").trim().replace(/\/+$/, ""),
   ].filter(Boolean);
   if (!bases.length) return false;
@@ -341,6 +348,113 @@ function isAllowedGatewayUrl(url) {
 // is waiting for any more.
 const inFlightRequests = new Map();
 
+// Which of the two addresses of the gateway answers the quicker.
+//
+// A gateway that is reached over a tunnel and one that is reached on the
+// machine's own network answer at very different speeds, and which is
+// quicker depends on where the browser is. Both are asked at the same
+// time and the quicker answer is kept.
+//
+// The answer is remembered for a while, because the point of it is to
+// save time and asking again on every request would cost more than it
+// saves.
+let preferredGatewayBase = null;
+let preferredGatewayAt = 0;
+const GATEWAY_PREFERENCE_MS = 5 * 60 * 1000;
+let gatewayProbe = null;
+
+/**
+ * Ask both addresses of the gateway at the same time and keep the one
+ * that answers first.
+ *
+ * The request that is made is a cheap one: the gateway's own health
+ * check. Nothing is spoken and nothing is recognised.
+ */
+async function probeGatewayBases() {
+  const bases = [
+    String(state.gatewayBaseUrl || "").trim().replace(/\/+$/, ""),
+    String(state.gatewayFallbackBaseUrl || "").trim().replace(/\/+$/, ""),
+  ].filter(Boolean);
+  if (bases.length < 2) {
+    preferredGatewayBase = bases[0] || null;
+    preferredGatewayAt = Date.now();
+    return preferredGatewayBase;
+  }
+  if (gatewayProbe) return gatewayProbe;
+  gatewayProbe = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
+    try {
+      const answers = await Promise.all(
+        bases.map(async (base) => {
+          const started = Date.now();
+          try {
+            const response = await globalThis.fetch(`${base}/health`, {
+              method: "GET",
+              signal: controller.signal,
+              cache: "no-store",
+            });
+            if (!response.ok) return null;
+            return { base, ms: Date.now() - started };
+          } catch (err) {
+            return null;
+          }
+        }),
+      );
+      const reached = answers.filter(Boolean).sort((a, b) => a.ms - b.ms);
+      const winner = reached[0]?.base || bases[0];
+      preferredGatewayBase = winner;
+      preferredGatewayAt = Date.now();
+      return winner;
+    } finally {
+      clearTimeout(timer);
+      gatewayProbe = null;
+    }
+  })();
+  return gatewayProbe;
+}
+
+/**
+ * The address of the gateway to use.
+ *
+ * The one that answered first is used when it is known, and the one in
+ * the settings otherwise.
+ */
+function preferredGatewayBaseUrl() {
+  if (preferredGatewayBase && Date.now() - preferredGatewayAt < GATEWAY_PREFERENCE_MS) {
+    return preferredGatewayBase;
+  }
+  return String(state.gatewayBaseUrl || "").trim().replace(/\/+$/, "");
+}
+
+/**
+ * The same path on the address that answered first.
+ *
+ * The caller asks for one address and gets the other one when it is the
+ * quicker, so the content script does not have to know about the two.
+ */
+function resolveGatewayUrl(url) {
+  const preferred = preferredGatewayBaseUrl();
+  if (!preferred) return url;
+  try {
+    const wanted = new URL(url);
+    const base = new URL(preferred);
+    if (wanted.origin === base.origin) return url;
+    const original = new URL(String(state.gatewayBaseUrl || "").trim());
+    if (wanted.origin !== original.origin) return url;
+    const prefix = original.pathname.replace(/\/+$/, "");
+    const path = wanted.pathname.startsWith(prefix)
+      ? wanted.pathname.slice(prefix.length)
+      : wanted.pathname;
+    const target = new URL(preferred);
+    target.pathname = `${target.pathname.replace(/\/+$/, "")}${path}`;
+    target.search = wanted.search;
+    return target.toString();
+  } catch {
+    return url;
+  }
+}
+
 async function gatewayFetch(message) {
   if (!isAllowedGatewayUrl(message.url)) {
     throw new Error("已拦截非网关地址。");
@@ -381,9 +495,13 @@ async function gatewayFetch(message) {
   } else if (message.body) {
     init.body = new Uint8Array(message.body);
   }
+  // The two addresses of the gateway are asked at the same time once, and
+  // the quicker one is used from then on.
+  await probeGatewayBases();
+  const url = resolveGatewayUrl(message.url);
   let response;
   try {
-    response = await fetch(message.url, { ...init, signal: controller.signal });
+    response = await fetch(url, { ...init, signal: controller.signal });
   } finally {
     if (requestId) inFlightRequests.delete(requestId);
   }

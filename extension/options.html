@@ -330,6 +330,15 @@
               <label for="gatewayToken">令牌：</label>
               <input type="password" id="gatewayToken" class="form-input mono" placeholder="网关不要求时留空即可" autocomplete="off" />
             </div>
+            <div class="key-sub-options">
+              <label for="gatewayFallbackBaseUrl">备用地址：</label>
+              <input type="text" id="gatewayFallbackBaseUrl" class="form-input mono" placeholder="http://192.168.1.20:8000/v1" autocomplete="off" />
+              <button type="button" class="btn-test" data-test="gateway-fallback">测速</button>
+            </div>
+            <p class="form-hint">
+              同一个网关的第二个地址。公网隧道和局域网直连谁快取决于你在哪里，
+              填上两个地址后扩展会各问一次，用快的那条路。
+            </p>
             <p class="form-hint">
               填写后，标准配音档将使用你自己的网关而非 Kyma：
               本地 faster-whisper 负责语音识别，你自己的 LLM 负责翻译，

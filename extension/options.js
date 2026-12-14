@@ -49,6 +49,7 @@
     customTtsVoiceId: "",
     customTtsModelId: "",
     gatewayBaseUrl: "",
+    gatewayFallbackBaseUrl: "",
     gatewayToken: "",
     gatewayTranslateModel: "gemini-3.5-flash-lite",
     gatewaySpeechModel: "minimax-speech-turbo",
@@ -102,6 +103,7 @@
   const customProxyApiKeyInput = document.getElementById("customProxyApiKey");
   const customProxyModelIdInput = document.getElementById("customProxyModelId");
   const gatewayBaseUrlInput = document.getElementById("gatewayBaseUrl");
+  const gatewayFallbackBaseUrlInput = document.getElementById("gatewayFallbackBaseUrl");
   const gatewayTokenInput = document.getElementById("gatewayToken");
   const gatewayTranslateModelInput = document.getElementById("gatewayTranslateModel");
   const gatewaySpeechModelInput = document.getElementById("gatewaySpeechModel");
@@ -407,6 +409,7 @@
     if (shouldUpdate(customProxyModelIdInput)) customProxyModelIdInput.value = currentSettings.customProxyModelId || "";
 
     if (shouldUpdate(gatewayBaseUrlInput)) gatewayBaseUrlInput.value = currentSettings.gatewayBaseUrl || "";
+    if (shouldUpdate(gatewayFallbackBaseUrlInput)) gatewayFallbackBaseUrlInput.value = currentSettings.gatewayFallbackBaseUrl || "";
     if (shouldUpdate(gatewayTokenInput)) gatewayTokenInput.value = currentSettings.gatewayToken || "";
     if (shouldUpdate(gatewayTranslateModelInput)) gatewayTranslateModelInput.value = currentSettings.gatewayTranslateModel || "gemini-3.5-flash-lite";
     if (shouldUpdate(gatewaySpeechModelInput)) gatewaySpeechModelInput.value = currentSettings.gatewaySpeechModel || "minimax-speech-turbo";
@@ -542,6 +545,7 @@
     if (customProxyModelIdInput) currentSettings.customProxyModelId = customProxyModelIdInput.value.trim();
 
     if (gatewayBaseUrlInput) currentSettings.gatewayBaseUrl = gatewayBaseUrlInput.value.trim().replace(/\/+$/, "");
+    if (gatewayFallbackBaseUrlInput) currentSettings.gatewayFallbackBaseUrl = gatewayFallbackBaseUrlInput.value.trim().replace(/\/+$/, "");
     if (gatewayTokenInput) currentSettings.gatewayToken = gatewayTokenInput.value.trim();
     if (gatewayTranslateModelInput) currentSettings.gatewayTranslateModel = gatewayTranslateModelInput.value.trim();
     if (gatewaySpeechModelInput) currentSettings.gatewaySpeechModel = gatewaySpeechModelInput.value.trim();
@@ -828,6 +832,33 @@
               ? `网关已连通，共 ${voices.length} 个音色：${voiceNames.join("、")}`
               : "网关已连通，但服务器上还没有语音片段。";
           }
+        } else if (provider === "gateway-fallback") {
+          // The two addresses of the gateway are asked at the same time,
+          // and the quicker one is the one that will be used.
+          const first = gatewayBaseUrlInput.value.trim().replace(/\/+$/, "");
+          const second = gatewayFallbackBaseUrlInput.value.trim().replace(/\/+$/, "");
+          if (!first) throw new Error("请先填写主网关地址");
+          if (!second) throw new Error("请填写备用地址");
+          const token = gatewayTokenInput.value.trim();
+          const headers = token ? { Authorization: `Bearer ${token}` } : {};
+          const time = async (base) => {
+            const health = base.endsWith("/health") ? base : `${base.replace(/\/v1$/, "")}/health`;
+            const started = Date.now();
+            const res = await fetch(health, { headers, cache: "no-store" });
+            if (!res.ok) throw new Error(`${base} 返回 ${res.status}`);
+            return Date.now() - started;
+          };
+          const [a, b] = await Promise.all([
+            time(first).catch(() => null),
+            time(second).catch(() => null),
+          ]);
+          if (a == null && b == null) throw new Error("两个地址都没有应答");
+          if (a == null) msg = `只有备用地址通（${b} 毫秒），主地址不通。`;
+          else if (b == null) msg = `只有主地址通（${a} 毫秒），备用地址不通。`;
+          else if (a === b) msg = `两个地址一样快（${a} 毫秒）。`;
+          else msg = a < b
+            ? `主地址更快（${a} 毫秒 vs ${b} 毫秒），会用主地址。`
+            : `备用地址更快（${b} 毫秒 vs ${a} 毫秒），会用备用地址。`;
         } else if (provider === "custom-tts") {
           const key = customTtsApiKeyInput.value.trim();
           const voiceId = customTtsVoiceIdInput.value.trim();
