@@ -1892,6 +1892,38 @@ def test_words_are_put_together_the_way_the_recording_wrote_them():
     assert gateway._join_words_by_reference(apart, reference) == "It was built 1500 years ago"
 
 
+def test_a_cut_in_the_middle_of_a_number_keeps_the_number_whole():
+    # A cut can fall between two digits, and what is left of the number
+    # is "00" where the recording says "1500". The number belongs to the
+    # chunk that follows the cut, because that is where the whole of it
+    # is heard.
+    reference = "It was built 1500 years ago."
+    words = [
+        {"word": "It", "start": 30, "end": 90},
+        {"word": "was", "start": 150, "end": 210},
+        {"word": "built", "start": 330, "end": 390},
+        {"word": "1", "start": 750, "end": 870},
+        {"word": "5", "start": 870, "end": 930},
+        {"word": "0", "start": 1230, "end": 1290},
+        {"word": "0", "start": 1470, "end": 1530},
+        {"word": "years", "start": 1650, "end": 1710},
+        {"word": "ago", "start": 1950, "end": 2070},
+    ]
+
+    # The cut is between the "5" and the first "0".
+    kept = [w for w in words if int(w["end"]) > 1000]
+    whole = gateway._keep_whole_words(words, kept, reference)
+    assert [w["word"] for w in whole] == ["1", "5", "0", "0", "years", "ago"]
+    assert gateway._join_words_by_reference(
+        [w["word"] for w in whole], reference
+    ) == "1500 years ago"
+
+    # A cut that falls after the number leaves it alone.
+    kept = [w for w in words if int(w["end"]) > 1600]
+    whole = gateway._keep_whole_words(words, kept, reference)
+    assert [w["word"] for w in whole] == ["years", "ago"]
+
+
 def test_words_that_carry_no_spaces_are_joined_by_the_text_alongside_them():
     """The model sometimes leaves the spaces out of the words.
 

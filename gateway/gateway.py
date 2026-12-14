@@ -619,6 +619,12 @@ def _join_words_by_reference(words: list, reference: str) -> str:
 
     # Where each word sits in the recording. The words are found in order,
     # so a word that appears twice is found in the right place.
+    #
+    # A word that is not found is not a word of the recording any more: a
+    # cut can take the first half of a number away, and what is left is
+    # "00" where the recording says "1500". The word is then set apart
+    # from the one before it, because nothing says they were written
+    # together.
     positions: list[int] = []
     at = 0
     for word in text:
@@ -628,6 +634,14 @@ def _join_words_by_reference(words: list, reference: str) -> str:
             continue
         positions.append(found)
         at = found + len(word)
+    for index, word in enumerate(text):
+        if positions[index] >= 0 or not word:
+            continue
+        # The word is a part of a longer one. The longer one is found
+        # instead, and the part is put where it sits in it.
+        here = reference.find(word, at - len(word) if at > len(word) else 0)
+        if here >= 0:
+            positions[index] = here
 
     out: list[str] = []
     for index, word in enumerate(text):
@@ -1098,6 +1112,61 @@ class FunASREngine:
         return out
 
 
+def _keep_whole_words(all_words: list[dict], kept: list[dict], reference: str) -> list[dict]:
+    """Keep the words that were kept and the ones they are part of.
+
+    The words are found in the recording, one after another. When a word
+    that was kept sits inside a longer word there, the longer word is
+    kept as well: a cut in the middle of a number would otherwise leave
+    the number in two pieces.
+
+    Every word of the recording is looked at, not only the ones that were
+    kept, because the part of a word that was cut away is what shows that
+    the word was cut in the first place.
+    """
+    if not kept or not all_words:
+        return kept
+
+    text = [str(w.get("word") or "") for w in all_words]
+    positions: list[int] = []
+    at = 0
+    for word in text:
+        found = reference.find(word, at)
+        if found < 0:
+            positions.append(-1)
+            continue
+        positions.append(found)
+        at = found + len(word)
+
+    kept_ids = {id(w) for w in kept}
+    first_kept = None
+    for index, word in enumerate(all_words):
+        if id(word) not in kept_ids:
+            continue
+        if first_kept is None:
+            first_kept = index
+        # The word is written next to the one before it in the recording,
+        # so they are one word, and the one before it belongs with it.
+        if index > 0 and positions[index - 1] >= 0 and positions[index] >= 0:
+            between = reference[positions[index - 1] + len(text[index - 1]):positions[index]]
+            # The word is written next to the one before it in the
+            # recording, so they are one word. The one before it belongs
+            # with it, and the ones before that as well, as long as they
+            # are written next to each other too.
+            if not between:
+                back = index - 1
+                while back > 0 and positions[back - 1] >= 0:
+                    gap = reference[positions[back - 1] + len(text[back - 1]):positions[back]]
+                    if gap:
+                        break
+                    back -= 1
+                if back < first_kept:
+                    first_kept = back
+    if first_kept is None:
+        return kept
+    return all_words[first_kept:]
+
+
 def _cut_words_at(
     words: list[dict],
     boundary_ms: int,
@@ -1121,6 +1190,17 @@ def _cut_words_at(
     kept = [w for w in words if int(w.get("end") or 0) > boundary_ms]
     if not kept:
         return "", []
+
+    # A cut can fall in the middle of a word, and the part of the word
+    # that is left over is read as a word of its own. A number is the
+    # awkward case: the recogniser gives one digit at a time, so "1500"
+    # comes back as four entries and a cut between them leaves "00".
+    #
+    # The recording says where the words are. When the word that was kept
+    # is part of a longer word in the recording, the longer word is kept
+    # as well, so that the number is not left in two pieces.
+    if reference_text:
+        kept = _keep_whole_words(words, kept, reference_text)
     # The text the words were joined into before the cut says whether the
     # language is written with spaces. Without it a language written with
     # them would lose the space between its words.

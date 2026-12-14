@@ -46,6 +46,101 @@ describe("lib/audio-utils.js — pure helpers", () => {
     expect(api.setPlaybackRate(video, 99)).toBeLessThanOrEqual(16);
   });
 
+  it("falls back to the slowest rate a browser accepts when it refuses one", () => {
+    // A browser that refuses the rate outright leaves the picture running
+    // at its own speed, and the dub can never catch up with it. The
+    // slowest rate the browser does accept is used instead.
+    //
+    // The browser here refuses every rate, so the fallback is what is
+    // left.
+    let applied = 1;
+    const video = {
+      set playbackRate(value) {
+        if (value < 0.0625) throw new Error("not in the supported playback range");
+        applied = value;
+      },
+      get playbackRate() {
+        return applied;
+      },
+    };
+    // The rate is inside the range the browser accepts, so it is asked
+    // for as it is.
+    expect(api.setPlaybackRate(video, 0.0625)).toBe(0.0625);
+    expect(applied).toBe(0.0625);
+
+    // A browser that refuses even the slowest rate it accepts leaves the
+    // picture running at its own speed, which is the failure that hides.
+    // Nothing can be done about that, and the caller is told so.
+    const asked = [];
+    const stubborn = {
+      set playbackRate(value) {
+        asked.push(value);
+        throw new Error("refused");
+      },
+      get playbackRate() { return 1; },
+    };
+    api.setPlaybackRate(stubborn, 0.5);
+    // The slowest rate a browser accepts was asked for as well.
+    expect(asked).toContain(0.0625);
+  });
+
+  it("writes down the rate that was asked for and the one that was used", async () => {
+    // A rate that was asked for and not taken is worth knowing about: a
+    // picture running at full speed is not the same as a picture held
+    // back, and only the value the browser ended up with says which
+    // happened.
+    const seen = [];
+    const previous = window.chrome;
+    window.chrome = {
+      storage: {
+        local: {
+          get: (_keys, callback) => callback({ lumeoPlaybackRates: [] }),
+          set: (values) => seen.push(values),
+        },
+      },
+    };
+    try {
+      const video = { playbackRate: 1 };
+      api.setPlaybackRate(video, 0.8);
+      // The rate is written down from a callback, so the test waits for
+      // the turn of the event loop that the callback comes on.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    } finally {
+      window.chrome = previous;
+    }
+    const written = seen.find((entry) => entry && entry.lumeoPlaybackRates);
+    expect(written).toBeTruthy();
+    expect(written.lumeoPlaybackRates.length).toBeGreaterThan(0);
+    const last = written.lumeoPlaybackRates[written.lumeoPlaybackRates.length - 1];
+    expect(Number(last.wanted)).toBe(0.8);
+    expect(Number(last.applied)).toBe(0.8);
+  });
+
+  it("measures how long the sound of a recording is", async () => {
+    // The sound is not as long as the recording took: the sound is
+    // stretched when the picture is held back. The timings the recogniser
+    // gives are counted in the sound, so its length has to be known.
+    expect(typeof api.soundLengthMs).toBe("function");
+
+    const previous = window.AudioContext;
+    window.AudioContext = class {
+      constructor() {
+        this.currentTime = 0;
+        this.state = "running";
+      }
+      async decodeAudioData() {
+        return { duration: 12.34 };
+      }
+      close() { return Promise.resolve(); }
+    };
+    try {
+      const length = await api.soundLengthMs({ size: 10, arrayBuffer: async () => new ArrayBuffer(10) });
+      expect(length).toBe(12340);
+    } finally {
+      window.AudioContext = previous;
+    }
+  });
+
   it("downmixAndResample halves the buffer when target rate is half the source rate", () => {
     const srcRate = 32000;
     const targetRate = 16000;

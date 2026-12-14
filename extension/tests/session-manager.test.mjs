@@ -62,6 +62,62 @@ describe("services/session-manager.js", () => {
     expect(manager.getSettings().targetLanguage).toBe("vi");
   });
 
+  it("starts the picture at the rate the buffer is built at", async () => {
+    // A picture at the slowest rate a browser accepts looks broken to a
+    // viewer, and the buffer is built in a second or two anyway. The
+    // controller takes the picture over as soon as it is running, and it
+    // keeps the picture at this rate until the dub is ahead of it.
+    const rates = [];
+    window.LumeoAudioUtils.setPlaybackRate = (_video, rate) => {
+      rates.push(rate);
+      return rate;
+    };
+    window.LumeoAudioUtils.captureWithRetry = vi.fn(async () => ({
+      getTracks: () => [{ kind: "audio", stop() {} }],
+    }));
+    window.AudioContext = class {
+      constructor() {
+        this.currentTime = 0;
+        this.state = "running";
+        this.destination = {};
+      }
+      createGain() { return { gain: { value: 1 }, connect() {} }; }
+      createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+      createAnalyser() { return { fftSize: 2048, connect() {}, disconnect() {} }; }
+      close() { return Promise.resolve(); }
+    };
+    window.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+      arrayBuffer: async () => new ArrayBuffer(0),
+      headers: { get: () => "" },
+    }));
+    window.LumeoStandardPipeline = {
+      pickRecorderMime: () => "audio/webm",
+      DEFAULT_CHUNK_MS: 9000,
+      scheduleBufferTick: vi.fn(),
+      processChunk: vi.fn(),
+      buildSession: vi.fn(),
+      runChunkLoop: vi.fn(async () => {}),
+    };
+    manager.setSettings({
+      tier: "standard",
+      targetLanguage: "vi",
+      gatewayBaseUrl: "https://gateway.test/v1",
+      gatewayToken: "token",
+      bufferedMode: true,
+    });
+
+    const res = await manager.startSession("standard");
+    if (!res.ok) console.log("启动失败:", res.error, "| 缺:", JSON.stringify(res.missingProviders));
+    expect(res.ok).toBe(true);
+    expect(rates.length).toBeGreaterThan(0);
+    // The slowest rate a browser accepts is a sixteenth.
+    expect(rates[0]).toBeGreaterThan(0.0625);
+    expect(rates[0]).toBeCloseTo(0.8, 5);
+  });
+
   it("prevents starting a duplicate session when already running", async () => {
     await manager.startSession("caption");
     const duplicate = await manager.startSession("caption");
@@ -150,6 +206,13 @@ describe("services/session-manager.js", () => {
       createGain() { return { gain: {}, connect() {} }; }
       close() { return Promise.resolve(); }
     };
+    window.fetch = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({}),
+      arrayBuffer: async () => new ArrayBuffer(0),
+      headers: { get: () => "" },
+    }));
     const requestKey = vi.fn().mockResolvedValue("test-key");
     await manager.startSession({ tier: "caption", kymaKey: source === "configured" ? "test-key" : "" });
     try {

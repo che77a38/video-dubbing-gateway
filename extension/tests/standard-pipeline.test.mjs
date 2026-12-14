@@ -1544,6 +1544,106 @@ describe("pipelines/standard.js", () => {
     expect(body.bitrate).toBe(24);
   });
 
+  it("takes off the words that end before the boundary", async () => {
+    // The chunk begins with the last second of the one before it, and
+    // the words in that part were said then. The words that end before
+    // the boundary are taken off, so they are not said twice.
+    const session = {
+      token: 7,
+      kymaKey: "kyma-test",
+      audioCtx: {
+        currentTime: 0,
+        createBufferSource: () => ({ connect() {}, start() {}, stop() {}, playbackRate: { value: 1 }, addEventListener() {} }),
+        decodeAudioData: async () => ({ duration: 1, getChannelData: () => new Float32Array(1), numberOfChannels: 1 }),
+      },
+      outputGain: { connect: vi.fn(), gain: { value: 1 } },
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+    };
+    const formData = { append: vi.fn() };
+    const fetch = vi.fn(async (url) => {
+      if (url.endsWith("/audio/transcribe-and-translate")) {
+        return {
+          ok: true,
+          json: async () => ({
+            text: "the way we're going",
+            translation: "我们是这样走的",
+            words: [
+              { word: "the", start: 30, end: 400 },
+              { word: "way", start: 500, end: 900 },
+              { word: "we're", start: 1100, end: 1500 },
+              { word: "going", start: 1600, end: 2000 },
+            ],
+          }),
+        };
+      }
+      if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8), headers: { get: () => "audio/opus" } };
+      throw new Error("unexpected url");
+    });
+
+    await api.processChunk(session, { size: 3000, __lumeoOverlapMs: 1000 }, {
+      getActiveSession: () => session,
+      getPageToken: () => 7,
+      getSettings: () => ({ targetLanguage: "zh", standardVoice: "zh_female_1" }),
+      langNameByCode: { zh: "Chinese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
+      fetch,
+      FormData: vi.fn(function () { return formData; }),
+      parseKymaError: vi.fn(),
+    });
+
+    // The gateway cut the text at the boundary, so the text it handed
+    // back is the part of the chunk that belongs here.
+    expect(session.lastChunkText).toBe("the way we're going");
+    // The last whole word is where the boundary for the next chunk goes,
+    // and that is worked out from the words.
+    expect(Number(session.nextBoundaryMs)).toBeGreaterThan(0);
+  });
+
+  it("asks for the words and the boundary, so the cut falls between words", async () => {
+    // The gateway needs the words to cut the text at a word, and it needs
+    // to know where the cut is. Without the words it falls back to a
+    // sentence, and a cut that falls in the middle of a word leaves half
+    // a word at the front of the chunk.
+    const session = {
+      token: 7,
+      kymaKey: "kyma-test",
+      audioCtx: {
+        currentTime: 0,
+        createBufferSource: () => ({ connect() {}, start() {}, stop() {}, playbackRate: { value: 1 }, addEventListener() {} }),
+        decodeAudioData: async () => ({ duration: 1, getChannelData: () => new Float32Array(1), numberOfChannels: 1 }),
+      },
+      outputGain: { connect: vi.fn(), gain: { value: 1 } },
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+    };
+    const formData = { append: vi.fn() };
+    const fetch = vi.fn(async (url) => {
+      if (url.endsWith("/audio/transcribe-and-translate")) {
+        return { ok: true, json: async () => ({ text: "hello", translation: "你好" }) };
+      }
+      if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8), headers: { get: () => "audio/opus" } };
+      throw new Error("unexpected url");
+    });
+
+    await api.processChunk(session, { size: 3000, __lumeoOverlapMs: 1000 }, {
+      getActiveSession: () => session,
+      getPageToken: () => 7,
+      getSettings: () => ({ targetLanguage: "zh", standardVoice: "zh_female_1" }),
+      langNameByCode: { zh: "Chinese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
+      fetch,
+      FormData: vi.fn(function () { return formData; }),
+      parseKymaError: vi.fn(),
+    });
+
+    const sent = Object.fromEntries(formData.append.mock.calls);
+    expect(sent.granularity).toBe("word");
+    expect(Number(sent.boundary)).toBeGreaterThan(0);
+  });
+
   it("asks for the recognition and the translation in one request", async () => {
     // On a slow link every request is paid for twice: once for the
     // handshake and once for the body. A chunk needs a recognition and
