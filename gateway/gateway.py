@@ -1983,7 +1983,9 @@ def encode_audio(
     if fmt == "opus":
         encoded = _ffmpeg_encode(normalised, "opus", bitrate_kbps)
         if encoded is not None:
-            return encoded, "audio/opus"
+            # Opus travels inside an Ogg container. The type says which
+            # codec it is, because Ogg carries more than one.
+            return encoded, "audio/ogg;codecs=opus"
         LOG.warning("opus encoding unavailable; falling back to WAV")
         return normalised, "audio/wav"
     if fmt == "flac":
