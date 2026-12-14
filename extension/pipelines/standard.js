@@ -1589,6 +1589,11 @@
       }
     } catch {}
 
+    // The chunk came out. A failure that was a while ago is not a
+    // failure that is happening now, so the count of failures is put
+    // back to nothing: only failures in a row hold the picture still.
+    sessionRef.failedChunks = 0;
+
     enqueueOrderedDub(sessionRef, { ...chunkMeta, sourceText, targetText }, audioBuffer, context);
     context.onChunkDone?.();
   }

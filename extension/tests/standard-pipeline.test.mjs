@@ -1662,6 +1662,79 @@ describe("pipelines/standard.js", () => {
     expect(errors[errors.length - 1].user).toMatch(/画面已停住/);
   });
 
+  it("counts only the failures in a row", async () => {
+    // A count that only goes up reads as "it has been broken all along",
+    // when it is really "it was broken a moment ago". Only failures in a
+    // row hold the picture still, so one that comes out puts the count
+    // back to nothing.
+    const session = {
+      token: 7,
+      kymaKey: "kyma-test",
+      audioCtx: {
+        currentTime: 0,
+        createBufferSource: () => ({ connect() {}, start() {}, stop() {}, playbackRate: { value: 1 }, addEventListener() {} }),
+        decodeAudioData: async () => ({ duration: 1, getChannelData: () => new Float32Array(1), numberOfChannels: 1 }),
+      },
+      outputGain: { connect: vi.fn(), gain: { value: 1 } },
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+    };
+    const formData = { append: vi.fn() };
+    const rates = [];
+    const video = { playbackRate: 1 };
+    let shouldFail = true;
+    const fetch = vi.fn(async (url) => {
+      if (url.endsWith("/audio/transcribe-and-translate")) {
+        if (shouldFail) return { ok: false, status: 529, text: async () => "overloaded" };
+        return { ok: true, json: async () => ({ text: "hello", translation: "你好" }) };
+      }
+      if (url.endsWith("/audio/speech")) {
+        return { ok: true, arrayBuffer: async () => new ArrayBuffer(8), headers: { get: () => "audio/opus" } };
+      }
+      throw new Error("unexpected url");
+    });
+    testWindow.LumeoAudioUtils = {
+      setPlaybackRate: (_video, rate) => { rates.push(rate); return rate; },
+    };
+
+    const context = {
+      getActiveSession: () => session,
+      getPageToken: () => 7,
+      getSettings: () => ({ targetLanguage: "zh", standardVoice: "zh_female_1" }),
+      langNameByCode: { zh: "Chinese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
+      fetch,
+      FormData: vi.fn(function () { return formData; }),
+      parseKymaError: vi.fn((status) => ({ status, user: "服务暂时没有回应。" })),
+      onError: vi.fn(),
+      getVideo: () => video,
+      requestAttempts: 1,
+      busyRetryWaitMs: 1,
+    };
+
+    // Three in a row: the picture is held still.
+    for (let i = 0; i < 3; i += 1) {
+      await api.processChunk(session, { size: 3000, __lumeoOverlapMs: 1000 }, context);
+    }
+    // The picture was held still: the slowest rate a browser accepts.
+    const heldRate = 0.0625;
+    expect(rates.filter((rate) => rate <= heldRate * 1.001).length).toBeGreaterThan(0);
+    const heldBefore = rates.filter((rate) => rate <= heldRate * 1.001).length;
+
+    // The service comes back: the count goes back to nothing.
+    shouldFail = false;
+    await api.processChunk(session, { size: 3000, __lumeoOverlapMs: 1000 }, context);
+    expect(session.failedChunks).toBe(0);
+
+    // One more failure is not three in a row, so the picture is not held
+    // still again.
+    shouldFail = true;
+    await api.processChunk(session, { size: 3000, __lumeoOverlapMs: 1000 }, context);
+    const heldAfter = rates.filter((rate) => rate <= heldRate * 1.001).length;
+    expect(heldAfter).toBe(heldBefore);
+  });
+
   it("waits and asks again when the provider's cluster is full", async () => {
     // The provider says its cluster is full and that the answer will
     // come later. That is worth waiting for: a quick retry asks the same
