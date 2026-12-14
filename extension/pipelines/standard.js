@@ -1668,6 +1668,23 @@
    * and a line that starts late is not heard until it is. Neither shows
    * in the subtitles, so this is the only place they can be seen.
    */
+  /**
+   * Whether one line follows another in the recording.
+   *
+   * The video may have a silence between two lines, and the dubbing
+   * goes over that silence without a pause. Comparing how far apart the
+   * two lines were said on the sound against how far apart they were on
+   * the video then says the second line was late when nothing was wrong.
+   *
+   * So the two are only compared when they are next to each other in the
+   * recording, with no silence between them.
+   */
+  function isNextAfter(previous, line) {
+    const previousEnd = Number(previous?.slotEndMs) || 0;
+    const thisStart = Number(line?.slotStartMs) || 0;
+    return previousEnd > 0 && thisStart > 0 && thisStart - previousEnd <= 1500;
+  }
+
   function noteDubLine(sessionRef, item, line) {
     try {
       const previous = sessionRef.lastDubItem;
@@ -1688,7 +1705,7 @@
         // the audio, against the same gap on the video. The line before
         // this one is the one to compare with, because the first line has
         // nothing before it.
-        startedLateBy: previous
+        startedLateBy: previous && isNextAfter(previous, line)
           ? Math.round(((
               (item.startAt - previous.startAt)
               - ((Number(line.slotStartMs) || 0) - (Number(previous.slotStartMs) || 0)) / 1000

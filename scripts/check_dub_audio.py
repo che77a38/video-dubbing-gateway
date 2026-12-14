@@ -33,6 +33,10 @@ except ImportError:  # pragma: no cover - the tools are not always there
 MIN_SOUND_RATIO = 0.45
 # A line that ends with more than this much silence was cut off.
 MAX_TAIL_SILENCE_SECONDS = 0.60
+# A line that begins with more than this much silence began too late.
+MAX_HEAD_SILENCE_SECONDS = 0.40
+# A line shorter than this did not come out at all.
+MIN_LINE_SECONDS = 0.30
 # The loudest part of a line, as a fraction of the full scale. A line
 # that is much quieter than this was said too softly to hear.
 QUIET_PEAK = 0.01
@@ -96,13 +100,29 @@ def check(path: Path):
             break
         tail_silence += window / max(1, rate)
 
+    # The silence at the start. A line that begins with silence means
+    # the place where it should have started was empty.
+    head_silence = 0.0
+    for i in range(frames):
+        if sounding[i]:
+            break
+        head_silence += window / max(1, rate)
+
     problems = []
     if sound_ratio < MIN_SOUND_RATIO:
         problems.append(f"only {sound_ratio * 100:.0f}% of it has sound in it")
     if tail_silence > MAX_TAIL_SILENCE_SECONDS:
         problems.append(f"the last {tail_silence:.2f}s is silent")
+    if head_silence > MAX_HEAD_SILENCE_SECONDS:
+        problems.append(f"the first {head_silence:.2f}s is silent")
     if peak < QUIET_PEAK:
         problems.append(f"it is very quiet (peak {peak:.4f})")
+    # A line that is empty or almost empty is one that did not come out
+    # at all. That is worse than a line that is a little wrong, and the
+    # record of what was played cannot show it, because the line was
+    # never played.
+    if seconds < MIN_LINE_SECONDS:
+        problems.append(f"it is only {seconds:.2f}s long — the line did not come out")
 
     # A line that was cut off stops in the middle of a sound, where a
     # Whether a line was cut off cannot be told from the sound alone: a
@@ -119,20 +139,36 @@ def check(path: Path):
         "rms": round(rms, 5),
         "soundRatio": round(sound_ratio, 3),
         "tailSilence": round(tail_silence, 3),
+        "headSilence": head_silence,
         "problem": "; ".join(problems) if problems else "",
     }
+
+
+def index_file_lines(folder: Path) -> list[str]:
+    """The lines of the index, if there is one."""
+    index_file = folder / "index.txt"
+    if not index_file.exists():
+        return []
+    try:
+        return index_file.read_text(encoding="utf-8").splitlines()
+    except Exception:  # noqa: BLE001 - an index that cannot be read is not a finding
+        return []
 
 
 def read_index(folder: Path) -> dict:
     """Read the index that came with the files, when there is one.
 
-    The index says how long each line was given, so a line that is much
-    shorter than it was given is one that was cut off.
+    The index says when each line was meant to be said and how long it
+    took, so a line that is much shorter than it was given is one that
+    was cut off, and two lines whose times overlap are two lines that
+    were said over each other.
     """
     index_file = folder / "index.txt"
     if not index_file.exists():
         return {}
     slots: dict[str, float] = {}
+    spans: list[tuple[float, float, str]] = []
+    faded: set[str] = set()
     try:
         for line in index_file.read_text(encoding="utf-8").splitlines():
             parts = [p.strip() for p in line.split("|")]
@@ -149,9 +185,21 @@ def read_index(folder: Path) -> dict:
                     except ValueError:
                         pass
                     break
+            # The time of the video the line belongs to: "13.309-22.309".
+            for part in parts[1:]:
+                if "-" in part and "s of" not in part:
+                    try:
+                        start, end = part.split("-")
+                        spans.append((float(start), float(end), name))
+                    except ValueError:
+                        pass
+                    break
+            # A line that was faded out when the next one came.
+            if any("cut off" in part for part in parts):
+                faded.add(name)
     except Exception:  # noqa: BLE001 - an index that cannot be read is not a finding
         pass
-    return slots
+    return { "slots": slots, "spans": sorted(spans), "faded": faded }
 
 
 def main(argv: list[str]) -> int:
@@ -173,7 +221,10 @@ def main(argv: list[str]) -> int:
 
     print(f"Checking {len(files)} lines in {folder}")
     print()
-    slots = read_index(folder)
+    index = read_index(folder)
+    slots = index.get("slots", {})
+    spans = index.get("spans", [])
+    faded = index.get("faded", set())
     findings = []
     for path in files:
         result = check(path)
@@ -195,6 +246,52 @@ def main(argv: list[str]) -> int:
                 + (f"  of {result['givenSeconds']}s it was given"
                    if "givenSeconds" in result else "")
             )
+
+    # Two lines whose times overlap are two lines that were said over
+    # each other — but only when the one before was still speaking when
+    # the next one came.
+    #
+    # The times overlap by design: every chunk carries the tail of the
+    # one before it. What matters is whether the earlier line was still
+    # being said when the later one started, and that is the length of
+    # the earlier line's sound against the gap between the two.
+    spoken: dict[str, float] = {}
+    try:
+        for line in index_file_lines(folder):
+            parts = [p.strip() for p in line.split("|")]
+            if len(parts) < 3:
+                continue
+            for part in parts:
+                if "s of" in part:
+                    took = part.split("s of")[0].strip().rstrip("s")
+                    try:
+                        spoken[parts[0]] = float(took)
+                    except ValueError:
+                        pass
+                    break
+    except Exception:  # noqa: BLE001 - an index that cannot be read is not a finding
+        pass
+
+    overlaps = []
+    for i in range(len(spans) - 1):
+        start, end, name = spans[i]
+        next_start, next_end, next_name = spans[i + 1]
+        if next_start < end:
+            if next_name in faded:
+                continue
+            # The earlier line was still speaking if it had not finished
+            # by the time the later one began.
+            took = spoken.get(name)
+            if took is not None and took <= (next_start - start):
+                continue
+            overlaps.append(
+                f"{name} and {next_name} overlap by {end - next_start:.2f}s"
+                + (f", and {name} was still being said" if took is not None else "")
+            )
+    if overlaps:
+        for text in overlaps:
+            findings.append({ "file": "-", "problem": text })
+            print(f"  FINDING  {text}")
 
     print()
     if findings:
