@@ -221,6 +221,9 @@ try {
   console.log();
   console.log(`Written to ${outDir}`);
   console.log(`  ${lines.length} files and index.txt`);
+  console.log();
+  console.log("To check them without an ear:");
+  console.log(`  python scripts/check_dub_audio.py ${outDir}`);
 } finally {
   await context.close();
 }
