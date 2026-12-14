@@ -126,6 +126,26 @@ FAULTS = [
         "expect": "source_text, words = _cut_words_at(words, boundary_ms, source_text)",
         "count": 1,
     },
+    {
+        "name": "the repeated text is not put back on every word",
+        "file": "gateway.py",
+        # The text of the whole joined together is put on every entry, and
+        # a caller that does not want it repeated has it taken off again.
+        # Breaking the line that puts it on shows whether a test would
+        # notice that the words stopped carrying it.
+        "find": 'entry["text"] = joined',
+        "with": "pass  # the text is not put on the entries",
+        "expect": 'entry["text"] = joined',
+        "count": 1,
+    },
+    {
+        "name": "the translation asks for the least thinking",
+        "file": "gateway.py",
+        "find": 'body["reasoning_effort"] = TRANSLATE_REASONING_EFFORT',
+        "with": "pass  # the thinking is not asked for",
+        "expect": 'body["reasoning_effort"] = TRANSLATE_REASONING_EFFORT',
+        "count": 1,
+    },
 ]
 
 

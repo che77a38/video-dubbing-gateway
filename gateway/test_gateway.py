@@ -2692,3 +2692,41 @@ def test_the_text_is_not_repeated_on_every_word(client):
         gateway.funasr_engine = original
 
     assert answer["words"][1]["text"] == "Because the way"
+def test_the_cut_still_knows_how_the_words_are_written(client):
+    """The cut reads the rule from the first word, and it must find it.
+
+    The text of the whole joined together is not repeated on every word
+    any more, so the first word is the one that carries it. If it were
+    not there, the cut would fall back to the old rule, which puts a
+    space between the characters of a language written without them.
+    """
+    words = [
+        {"word": "1500", "start": 0, "end": 100, "text": "1500年前"},
+        {"word": "年", "start": 100, "end": 200, "text": "1500年前"},
+        {"word": "前", "start": 200, "end": 300, "text": "1500年前"},
+    ]
+
+    class FakeEngine:
+        async def transcribe_words(self, audio_bytes):
+            return [dict(w) for w in words]
+
+        async def transcribe_segments(self, audio_bytes):
+            return []
+
+    original = gateway.funasr_engine
+    try:
+        gateway.funasr_engine = FakeEngine()
+        answer = client.post(
+            "/v1/audio/transcriptions/segments",
+            files={"file": ("a.wav", b"RIFF1234", "audio/wav")},
+            data={"granularity": "word", "boundary": "150", "word_text": "no"},
+        ).json()
+    finally:
+        gateway.funasr_engine = original
+
+    # The cut keeps the number whole, and does not put a space in it.
+    # without them must not grow one.
+    assert answer["text"] == "1500年前"
+    assert " " not in answer["text"]
+    # and does not put a space between its digits: a language written
+    assert answer["words"][0]["text"] == "1500年前"
