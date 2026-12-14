@@ -1878,6 +1878,10 @@ describe("pipelines/standard.js", () => {
     const sent = Object.fromEntries(formData.append.mock.calls);
     expect(sent.granularity).toBe("word");
     expect(Number(sent.boundary)).toBeGreaterThan(0);
+    // The text of the whole joined together is the same for every word,
+    // and this pipeline does not read it: the gateway has already cut the
+    // text at the boundary.
+    expect(sent.word_text).toBe("no");
   });
 
   it("asks for the recognition and the translation in one request", async () => {
