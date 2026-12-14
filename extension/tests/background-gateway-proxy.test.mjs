@@ -287,6 +287,73 @@ describe("background gateway proxy — who may use it", () => {
     expect(asked.some((url) => url.includes("/audio/speech"))).toBe(true);
   });
 
+  it("keeps the address that answered when the other one does not", async () => {
+    // The two addresses of the gateway are asked at the same time, and
+    // the quicker answer is the one that is used. One of them may not
+    // answer at all — the browser may be on the other network — and that
+    // must not stop the one that does.
+    await chrome.storage.local.set({
+      gatewayBaseUrl: "http://127.0.0.1:8000/v1",
+      gatewayFallbackBaseUrl: "http://127.0.0.1:8001/v1",
+    });
+    await startBackground();
+    const listener = listener_();
+
+    await new Promise((resolve) => {
+      listener(
+        {
+          type: "START",
+          settings: {
+            tier: "standard",
+            gatewayBaseUrl: "http://127.0.0.1:8000/v1",
+            gatewayFallbackBaseUrl: "http://127.0.0.1:8001/v1",
+          },
+        },
+        { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+        resolve,
+      );
+    });
+
+    const asked = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (url) => {
+      asked.push(String(url));
+      // The second address does not answer.
+      if (String(url).includes("8001")) throw new Error("not reachable");
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => "application/json" },
+        arrayBuffer: async () => new ArrayBuffer(4),
+      };
+    });
+
+    const reply = await new Promise((resolve) => {
+      listener(
+        {
+          action: "gatewayFetch",
+          url: "http://127.0.0.1:8000/v1/audio/speech",
+          method: "POST",
+          body: [],
+        },
+        { tab: { id: 7, url: "https://www.bilibili.com/video/BV1BJgC6yE3s/" } },
+        resolve,
+      );
+    });
+    globalThis.fetch = realFetch;
+
+    // The request still went out, to the address that answered.
+    // The request still went out, to the address that answered.
+    expect(reply.ok).toBe(true);
+    // Both addresses were asked.
+    expect(asked.some((url) => url.includes("8000/v1/health"))).toBe(true);
+    expect(asked.some((url) => url.includes("8001/v1/health"))).toBe(true);
+    // The one that answered is the one the request went to.
+    const speech = asked.filter((url) => url.includes("/audio/speech"));
+    expect(speech.length).toBe(1);
+    expect(speech[0]).toContain("8000");
+  });
+
   it("refuses an address that is not the gateway's", async () => {
     await chrome.storage.local.set({
       gatewayBaseUrl: "http://127.0.0.1:8000/v1",
