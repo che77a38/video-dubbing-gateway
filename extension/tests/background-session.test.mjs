@@ -88,7 +88,11 @@ describe("background session ownership", () => {
   it("removes legacy session fields without touching other stored data", async () => {
     const cache = { entries: { example: {} } };
     await boot(undefined, { storage: { running: false, tabId: null, targetLanguage: "vi", lumeoCaptionCacheV1: cache } });
-    expect(chrome.__storageData).toEqual({ targetLanguage: "vi", lumeoCaptionCacheV1: cache });
+    // What this copy of the extension can do is written down when it
+    // starts, and it is not session data, so it is left out of what is
+    // compared here.
+    const { lumeoWhatThisCopyCanDo, ...rest } = chrome.__storageData;
+    expect(rest).toEqual({ targetLanguage: "vi", lumeoCaptionCacheV1: cache });
   });
 
   it("keeps the owner when stale session fields appear in storage during a live session", async () => {
