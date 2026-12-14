@@ -2161,6 +2161,162 @@ def test_the_text_can_be_cut_at_a_boundary_by_the_server(client, monkeypatch):
     assert "text" not in plain.json()
 
 
+def test_the_length_of_the_sound_is_measured():
+    """The recogniser's timings are counted in the sound.
+
+    A caller that joins two recordings has to know how long the sound of
+    each of them is, because the sound is not as long as the recording
+    took: the sound is stretched when the picture is held back.
+    """
+    import io
+    import wave
+
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(16000)
+        handle.writeframes(b"\x00\x00" * 16000 * 3)
+
+    assert gateway._sound_length_ms(buffer.getvalue()) == 3000
+    # A length that is not known is zero, which is better than a guess.
+    assert gateway._sound_length_ms(b"not audio at all") == 0
+
+
+def test_a_number_is_joined_the_way_the_recording_wrote_it(client, monkeypatch):
+    """A number comes back one digit at a time.
+
+    A language written with spaces puts a space between the digits, so
+    the number would be written "1 5 0 0". The recording says how the
+    words are written, and there the digits are written next to each
+    other, so that is how they are put together.
+    """
+
+    whole = "It was built 1500 years ago"
+
+    class FakeEngine:
+        async def transcribe_words(self, audio_bytes):
+            # Every word carries the whole of the recording, the way the
+            # recogniser hands it over.
+            return [
+                {"word": word, "start": start, "end": end, "text": whole}
+                for word, start, end in [
+                    ("It", 30, 90),
+                    ("was", 150, 210),
+                    ("built", 330, 390),
+                    ("1", 750, 870),
+                    ("5", 870, 930),
+                    ("0", 1230, 1290),
+                    ("0", 1470, 1530),
+                    ("years", 1650, 1710),
+                    ("ago", 1950, 2070),
+                ]
+            ]
+
+    monkeypatch.setattr(gateway, "funasr_engine", FakeEngine())
+
+    reply = client.post(
+        "/audio/transcriptions/segments",
+        files={"file": ("chunk.wav", b"RIFFfake", "audio/wav")},
+        data={"language": "", "granularity": "word"},
+    )
+    assert reply.status_code == 200
+    # The number is one number.
+    assert "1500" in reply.json()["words"][3]["text"]
+
+
+def test_a_cut_in_the_middle_of_a_number_keeps_the_number_whole(client, monkeypatch):
+    """A cut between two digits would leave the number in two pieces.
+
+    The recording says where the words are, and the number is one word
+    there, so the whole of it belongs to the chunk that follows the cut.
+    """
+
+    whole = "It was built 1500 years ago"
+
+    class FakeEngine:
+        async def transcribe_words(self, audio_bytes):
+            # Every word carries the whole of the recording, the way the
+            # recogniser hands it over.
+            return [
+                {"word": word, "start": start, "end": end, "text": whole}
+                for word, start, end in [
+                    ("It", 30, 90),
+                    ("was", 150, 210),
+                    ("built", 330, 390),
+                    ("1", 750, 870),
+                    ("5", 870, 930),
+                    ("0", 1230, 1290),
+                    ("0", 1470, 1530),
+                    ("years", 1650, 1710),
+                ]
+            ]
+
+    monkeypatch.setattr(gateway, "funasr_engine", FakeEngine())
+
+    reply = client.post(
+        "/audio/transcriptions/segments",
+        files={"file": ("chunk.wav", b"RIFFfake", "audio/wav")},
+        data={"language": "", "granularity": "word", "boundary": "1000"},
+    )
+    assert reply.status_code == 200
+    body = reply.json()
+    # The number is whole, even though the cut fell between two of its
+    # digits.
+    assert "1500" in body["text"]
+    # The digits are not written apart from each other.
+    assert "1 5 0 0" not in body["text"]
+
+
+def test_the_combined_request_cuts_the_text_at_the_boundary(client, monkeypatch):
+    """The combined request takes the same cut as the plain one.
+
+    The text that is translated has to be the part of the chunk that
+    belongs here, so the translation is of that part and not of the
+    whole.
+    """
+    whole = "Because the way we are going."
+
+    class FakeEngine:
+        async def transcribe_words(self, audio_bytes):
+            return [
+                {"word": word, "start": start, "end": end, "text": whole}
+                for word, start, end in [
+                    ("Because", 100, 400),
+                    ("the", 400, 700),
+                    ("way", 800, 1100),
+                    ("we", 1200, 1600),
+                    ("are", 1700, 2000),
+                    ("going.", 2100, 2500),
+                ]
+            ]
+
+    monkeypatch.setattr(gateway, "funasr_engine", FakeEngine())
+    monkeypatch.setattr(gateway, "TRANSLATE_MODEL", "test-model")
+
+    async def fake_proxy(payload):
+        return {"choices": [{"message": {"content": "因为我们现在的做法。"}}]}
+
+    monkeypatch.setattr(gateway, "proxy_chat_completion", fake_proxy)
+
+    reply = client.post(
+        "/audio/transcribe-and-translate",
+        files={"file": ("chunk.wav", b"RIFFfake", "audio/wav")},
+        data={
+            "language": "",
+            "granularity": "word",
+            "boundary": "1000",
+            "target_language": "Chinese",
+        },
+    )
+    assert reply.status_code == 200
+    body = reply.json()
+    # The text that was said before the boundary is not in it.
+    assert "Because" not in body["text"]
+    assert "the" not in body["text"].split()
+    assert body["text"].startswith("way")
+
+
 def test_the_recognition_and_the_translation_can_be_asked_for_together(
     client, monkeypatch
 ):
