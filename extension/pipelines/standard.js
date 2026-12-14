@@ -1525,6 +1525,15 @@
       contentType = speechResponse?.headers?.get?.("content-type") || "";
     } catch {}
     markStep(sessionRef, "合成返回", { 字节: audioBytes, 类型: contentType });
+    // The sound is kept, when it is asked for, and the decoding takes the
+    // bytes apart, so a copy is made first.
+    let keptBytes = null;
+    try {
+      if (Array.isArray(window.__lumeoKeptAudio)) {
+        keptBytes = new Uint8Array(arrayBuffer.byteLength);
+        keptBytes.set(new Uint8Array(arrayBuffer));
+      }
+    } catch {}
     let audioBuffer;
     try {
       audioBuffer = await sessionRef.audioCtx.decodeAudioData(arrayBuffer);
@@ -1533,6 +1542,32 @@
       return;
     }
     if (!isCurrent()) return;
+
+    // The sound of this line, kept so that it can be listened to on its
+    // own. A line that was cut off or that came late is heard wrongly,
+    // and the sound is the only way to hear it.
+    //
+    // The sound is only kept when it is asked for: a run that does not
+    // ask for it keeps nothing, so a long session does not fill the
+    // memory with sound nobody will listen to.
+    try {
+      // The sound is kept in a list of its own, so that a run that asks
+      // for it can find it without knowing which session it belongs to.
+      const keep = window.__lumeoKeptAudio || null;
+      if (keep !== null) {
+        keep.push({
+          text: String(targetText || ""),
+          sourceText: String(sourceText || ""),
+          slotStartMs: Number(chunkMeta?.sourceStartMs) || 0,
+          slotEndMs: Number(chunkMeta?.sourceEndMs) || 0,
+          bytes: keptBytes,
+          contentType,
+        });
+        if (keep.length > 60) keep.splice(0, keep.length - 60);
+        sessionRef.keepAudio = keep;
+      }
+    } catch {}
+
     enqueueOrderedDub(sessionRef, { ...chunkMeta, sourceText, targetText }, audioBuffer, context);
     context.onChunkDone?.();
   }
