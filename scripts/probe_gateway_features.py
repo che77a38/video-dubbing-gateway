@@ -157,6 +157,29 @@ def main() -> int:
     if not ok:
         findings.append("speech")
 
+    # The same sound as Opus, and the head has to say what it is. Opus
+    # travels inside an Ogg container, and a head that says "audio/mpeg"
+    # for it sends a client looking for a frame header that is not there.
+    opus_request = json.dumps({
+        "model": "zh_female_1",
+        "input": "测试",
+        "voice_id": "zh_female_1",
+        "response_format": "opus",
+    }).encode()
+    status, body, headers = _request(
+        "/audio/speech", opus_request, {"Content-Type": "application/json"}
+    )
+    opus_type = str(headers.get("Content-Type") or headers.get("content-type") or "")
+    ok = (
+        status == 200
+        and len(body) > 0
+        and body[:4] == b"OggS"
+        and "ogg" in opus_type.lower()
+    )
+    print(f"  {'OK  ' if ok else 'MISS'}  the sound as Opus says what it is ({opus_type})")
+    if not ok:
+        findings.append("opus")
+
     print()
     if findings:
         print(f"Not working: {', '.join(findings)}")
