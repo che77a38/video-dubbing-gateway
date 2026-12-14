@@ -7,6 +7,9 @@ extension/dist/
 gateway/.venv-test/
 gateway/.pytest_cache/
 gateway/__pycache__/
+scripts/__pycache__/
+__pycache__/
+*.pyc
 
 # The upstream Lumeo checkout. Its remote is github.com/ThanhNguyxnOrg/lumeo,
 # so it cannot be pushed from here. The patched source is delivered as

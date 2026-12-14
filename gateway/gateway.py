@@ -282,6 +282,66 @@ MAX_CACHE_MB = int(os.environ.get("MAX_CACHE_MB", "2048"))
 TTS_MAX_WAIT_SECONDS = float(os.environ.get("TTS_MAX_WAIT_SECONDS", "60"))
 HOST = os.environ.get("HOST", "0.0.0.0")
 PORT = int(os.environ.get("PORT", "8000"))
+
+
+def _lan_addresses() -> list[str]:
+    """The addresses of this machine that a machine on the same network can use.
+
+    A caller that wants to reach the gateway without going through a
+    tunnel has to type an address, and the only one that works is the
+    one this machine has on that network. The gateway knows which those
+    are, and saying them saves the caller from having to find them.
+
+    The address that carries the traffic for a tunnel is not one of
+    these, and neither is an address that only this machine can use.
+    """
+    try:
+        import socket
+
+        found: set[str] = set()
+
+        def keep(address: str) -> None:
+            # 127.x is this machine alone, and 169.254.x is what a machine
+            # gives itself when it has no address of its own. Neither can
+            # be reached from another machine.
+            if address.startswith("127.") or address.startswith("169.254."):
+                return
+            # 198.18.x is reserved for the testing of networks, and on
+            # this machine it belongs to a virtual adapter. It answers
+            # here but nothing else on the network can reach it.
+            if address.startswith("198.18.") or address.startswith("198.19."):
+                return
+            found.add(address)
+
+        # The name of the machine resolves to one address on the network
+        # it is on, which is the one that matters.
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                keep(info[4][0])
+        except OSError:
+            pass
+        # And whatever the machine was given on its interfaces.
+        try:
+            import subprocess
+
+            result = subprocess.run(
+                ["ip", "-4", "-o", "addr", "show"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            for line in (result.stdout or "").splitlines():
+                parts = line.split()
+                if "inet" in parts:
+                    keep(parts[parts.index("inet") + 1].split("/")[0])
+        except Exception:
+            pass
+        return sorted(found)
+    except Exception:
+        return []
+
+
+LAN_ADDRESSES = _lan_addresses()
 REQUIRE_AUTH = os.environ.get("REQUIRE_AUTH", "0") not in ("0", "false", "False")
 GATEWAY_TOKEN = os.environ.get("GATEWAY_TOKEN", "").strip()
 
@@ -304,6 +364,14 @@ ALLOWED_IPS = [
     for item in os.environ.get("ALLOWED_IPS", "").split(",")
     if item.strip()
 ]
+# The largest upload the gateway accepts. The audio is decoded into memory,
+# so this is what keeps one request from using the whole machine.
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "50") or 50)
+# The longest text the synthesiser will take. IndexTTS holds the GPU for
+# as long as it takes to speak the text, and a runaway request can hold
+# it for minutes. The timeout exists, but a limit answers in a
+# millisecond instead of minutes.
+MAX_SPEECH_CHARS = int(os.environ.get("MAX_SPEECH_CHARS", "2000") or 2000)
 RATE_LIMIT_RPM = int(os.environ.get("RATE_LIMIT_RPM", "0"))  # 0 disables
 RATE_LIMIT_BURST = int(os.environ.get("RATE_LIMIT_BURST", str(RATE_LIMIT_RPM or 0)))
 
@@ -452,10 +520,66 @@ async def access_guard(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Client address is not allowed.")
     auth_guard(request)
     await rate_limit_guard(request)
+    _check_upload_size(request)
+
+
+def _check_upload_size(request: Request) -> None:
+    """Reject a body that is larger than the gateway accepts.
+
+    The audio is read into memory and decoded, so an oversized upload is a
+    way to use a lot of this machine's memory for no result. The header
+    is checked first because it costs nothing.
+    """
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload is larger than {MAX_UPLOAD_MB} MB.",
+        )
+
+
+async def _read_audio(file: UploadFile) -> bytes:
+    """Read the uploaded audio, refusing anything oversized.
+
+    The Content-Length header is only a claim, so the bytes that actually
+    arrived are counted as well.
+    """
+    audio_bytes = await file.read()
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    if len(audio_bytes) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload is larger than {MAX_UPLOAD_MB} MB.",
+        )
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    return audio_bytes
+
 
 TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="Lumeo self-hosted gateway", version="1.0.0")
+
+
+@app.middleware("http")
+async def limit_upload_size(request: Request, call_next):
+    """Refuse an oversized body before it is read.
+
+    The check has to happen here rather than in the endpoint. FastAPI
+    parses a multipart body into a temporary file before the endpoint
+    function runs, so a check inside the handler has already paid for the
+    whole upload. Here the Content-Length header is enough to turn the
+    request away, and the body is never read at all.
+    """
+    declared = request.headers.get("content-length")
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    if declared and declared.isdigit() and int(declared) > limit:
+        return JSONResponse(
+            status_code=413,
+            content={"detail": f"Upload is larger than {MAX_UPLOAD_MB} MB."},
+        )
+    return await call_next(request)
 
 # The browser extension runs on somebody else's page, so the gateway has to
 # say that it is willing to be called from there. Without these headers the
@@ -2063,6 +2187,20 @@ async def _post_to_provider(
         raise
     if response.status_code >= 400:
         LOG.warning("translate provider returned %s: %s", response.status_code, response.text[:300])
+        # The provider answers a full plan with the same status code it uses
+        # for a busy one, so a caller that waits for a busy one would wait
+        # for a plan that has run out. The plan is told apart by what the
+        # provider wrote, and it is given a status of its own so that
+        # waiting and topping up are not confused for one another.
+        if _is_plan_exhausted(response.text):
+            raise HTTPException(
+                status_code=402,
+                detail=(
+                    "The translation plan has run out of its allowance. "
+                    "Waiting does not help; the plan has to be topped up. "
+                    + response.text[:300]
+                ),
+            )
         raise HTTPException(status_code=response.status_code, detail=response.text[:500])
     try:
         return response.json()
@@ -2401,6 +2539,14 @@ def _usage_summary() -> dict[str, Any]:
     summary = _usage_counts(total)
     session_counts = _usage_counts(session)
     summary["since_restart"] = session_counts
+    # What the provider itself has said about the plan.
+    #
+    # The provider does not say how much of the plan is left, so the
+    # gateway cannot report a number that is true. What it can report is
+    # what the provider said, and when it said it.
+    summary["plan_exhausted"] = bool(_PLAN_STATE.get("exhausted"))
+    if _PLAN_STATE.get("since"):
+        summary["plan_exhausted_since"] = _PLAN_STATE["since"]
     if PLAN_TOKEN_LIMIT:
         # The plan's allowance is in tokens, but the provider bills the
         # cached ones at a tenth, so what is left is worked out from the
@@ -2439,6 +2585,30 @@ def _usage_summary() -> dict[str, Any]:
         summary["billed_tokens_per_hour"] = int(session_billed / hours)
         summary["requests_per_hour"] = int(session_counts.get("requests", 0) / hours)
     return summary
+
+
+def _is_plan_exhausted(text: str) -> bool:
+    """Has the provider's plan run out, rather than being busy?
+
+    The provider answers both with the same status code. A busy one clears
+    by itself in a minute or so; a plan that has run out does not clear at
+    all until it is topped up, so a caller that waits for the first one
+    waits for ever for the second.
+
+    The provider says which it is in the message: the number 2056 is the
+    one it gives when the plan's allowance is gone, and the word
+    "rate_limit" is what it gives when it is busy.
+    """
+    body = (text or "").lower()
+    if "2056" in body:
+        return True
+    if "token plan" in body and ("用量上限" in body or "quota" in body or "limit" in body):
+        return True
+    # A busy provider says it is busy. That is not an exhausted plan.
+    if "rate_limit" in body and "2056" not in body:
+        return False
+    return False
+
 
 
 async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
@@ -2525,6 +2695,16 @@ _models_probe_cache: dict[str, Any] = {"at": None, "data": {}}
 # honest value for that.
 _provider_health_cache: dict[str, Any] = {"at": None, "status": "", "code": None}
 
+# Whether the provider has said that the plan has run out, and when.
+#
+# The provider does not say how much of the plan is left, so the gateway
+# cannot report a number that is true. What it can report is what the
+# provider itself said, and that is worth keeping: it is the difference
+# between "the plan is gone" and "the provider was busy at that moment".
+# The provider is asked once a minute at most, so the answer here is as
+# fresh as the last check.
+_PLAN_STATE: dict[str, Any] = {"exhausted": False, "since": None}
+
 
 async def _provider_health() -> tuple[str, Optional[int]]:
     """Ask the provider how it is, at most once a minute.
@@ -2560,14 +2740,25 @@ async def _provider_health() -> tuple[str, Optional[int]]:
                     timeout=15.0,
                 )
             code = response.status_code
+            body = response.text or ""
             if code < 400:
                 status = "ok"
+            elif code == 429 and _is_plan_exhausted(body):
+                # The provider says the plan has run out. That is not the
+                # same as being busy, and it does not clear by itself.
+                status = "quota exhausted (the plan has run out)"
+                _PLAN_STATE["exhausted"] = True
+                _PLAN_STATE["since"] = _PLAN_STATE.get("since") or time.time()
             elif code == 429:
                 status = "quota exhausted (429)"
             elif code in (401, 403):
                 status = "the provider rejected the key"
             else:
                 status = f"the provider answered {code}"
+            if code < 400:
+                # The provider is answering, so the plan is not gone.
+                _PLAN_STATE["exhausted"] = False
+                _PLAN_STATE["since"] = None
         except Exception as exc:  # noqa: BLE001 - the health check must never raise
             status = f"unreachable: {type(exc).__name__}"
 
@@ -2618,6 +2809,10 @@ async def health() -> dict[str, Any]:
         # running?" should be read, not guessed.
         "commit": _GIT_COMMIT,
         "started_at": _PROCESS_STARTED_AT,
+        # Where this machine can be reached from a machine on the same
+        # network. A caller that wants to skip a tunnel has to type one
+        # of these, and the caller cannot know them without being told.
+        "reachable_at": [f"http://{a}:{PORT}/v1" for a in LAN_ADDRESSES],
         # What this copy of the gateway can do.
         #
         # The commit says which code it is; this says what that code can
@@ -2934,9 +3129,7 @@ async def transcriptions(
     language: str = Form(""),
 ) -> JSONResponse:
     await access_guard(request)
-    audio_bytes = await file.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    audio_bytes = await _read_audio(file)
     # A chunk of audio may come with the tail of the one before it.
     #
     # The recogniser only sees what is in the chunk, so a sentence that
@@ -3014,13 +3207,17 @@ async def transcribe_and_translate(
     language is written with spaces.
     """
     await access_guard(request)
-    audio_bytes = await file.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    audio_bytes = await _read_audio(file)
     if tail is not None:
         tail_bytes = await tail.read()
         if tail_bytes:
             audio_bytes = await asyncio.to_thread(_join_audio, tail_bytes, audio_bytes)
+        limit = MAX_UPLOAD_MB * 1024 * 1024
+        if len(audio_bytes) > limit:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Upload is larger than {MAX_UPLOAD_MB} MB.",
+            )
 
     want_words = str(granularity).lower() in ("word", "words")
     boundary_ms = 0
@@ -3251,9 +3448,7 @@ async def transcriptions_segments(
         {"text": "...", "words": [...]}
     """
     await access_guard(request)
-    audio_bytes = await file.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    audio_bytes = await _read_audio(file)
     boundary_ms = 0
     try:
         boundary_ms = int(float(boundary)) if str(boundary).strip() else 0
@@ -3347,6 +3542,18 @@ async def speech(request: Request) -> Response:
     text = str(payload.get("input") or payload.get("text") or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Missing 'input'.")
+    # The synthesiser holds the GPU for as long as it takes to speak the
+    # text. A runaway request can hold it for minutes, which stops every
+    # other dubbing job on the machine. The timeout exists, but a limit
+    # answers in a millisecond instead of minutes.
+    if len(text) > MAX_SPEECH_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Text is longer than {MAX_SPEECH_CHARS} characters "
+                f"({len(text)} given)."
+            ),
+        )
     if not INDEXTTS_ENABLED:
         raise HTTPException(status_code=503, detail="IndexTTS is disabled on this gateway.")
 

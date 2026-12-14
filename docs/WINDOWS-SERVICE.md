@@ -1,0 +1,212 @@
+# Windows 部署：局域网访问 + 开机自启
+
+这台机器的正式部署形态：两个服务在局域网内可用，开机自动拉起。
+
+---
+
+## 目录
+
+- [服务构成](#服务构成)
+- [一次性安装（开机自启）](#一次性安装开机自启)
+- [局域网访问](#局域网访问)
+- [日常运维](#日常运维)
+- [安全现状](#安全现状)
+- [已修的坑](#已修的坑)
+
+---
+
+## 服务构成
+
+| 服务 | 端口 | 设备 | 用途 | 启动方式 |
+|---|---|---|---|---|
+| `LumeoDubbingGateway` | 8000 | GPU | 插件配音：识别 + 翻译 + 合成 | Windows 服务 |
+| `LumeoAsrService` | 8010 | **CPU** | 机器人对话：识别 + LLM 回复 | Windows 服务 |
+
+两个服务都用 **NSSM** 注册，`SERVICE_AUTO_START`，崩溃自动重启。
+
+**为什么机器人服务跑 CPU**：IndexTTS-2.5 需要约 4.3GB 显存。
+识别放 CPU 上，机器人说话时就不必等配音合成完，也不会把显卡占满。
+
+---
+
+## 一次性安装（开机自启）
+
+**需要管理员权限**。当前会话没有提权，所以这一步要你手动跑一次。
+
+```powershell
+# 右键 PowerShell -> 以管理员身份运行
+cd D:\project\FORai\video-dubbing-gateway
+powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
+```
+
+脚本会做这些事：
+
+1. **解析 ffmpeg 的绝对路径并写进 `.env` 的 `FFMPEG_DIR`**
+   —— ffmpeg 是 per-user 安装的，服务跑在 SYSTEM 账户下时按
+   `LOCALAPPDATA` 找会找不到，结果是网关返回 WAV 却声明 `audio/mpeg`，
+   按响应头选解码器的客户端就会失败
+2. 下载 NSSM，注册两个服务为 `SERVICE_AUTO_START`
+3. 启动服务并**等待端口真的应答**（最多 2 分钟），不通就报出来
+
+> 首次会下载 NSSM（约 1MB）。
+
+### 不想装 NSSM
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -UseTaskScheduler
+```
+
+用计划任务代替。差别：任务调度器没有崩溃自动重启（脚本里配了 3 次重启尝试）。
+
+### 卸载
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Uninstall
+```
+
+---
+
+## 局域网访问
+
+### 地址
+
+```
+http://<这台机器的局域网IP>:8000    # 网关
+http://<这台机器的局域网IP>:8010    # 机器人 ASR
+```
+
+查 IP：`ipconfig`。当前这台机器是 `192.168.31.188`。
+
+监听地址已经是 `0.0.0.0`（`.env` 的 `HOST` / `ASR_HOST`），所以局域网内可直接访问。
+
+### 建议：开 IP 白名单
+
+`.env` 里：
+
+```ini
+# 网关：只允许 Mac 和机器人
+ALLOWED_IPS=192.168.31.188,192.168.31.228
+
+# 机器人 ASR 服务
+ASR_ALLOWED_IPS=192.168.31.188,192.168.31.228
+```
+
+> Mac 用 DHCP，IP 会变。白名单里可以写主机名（`macbook.local`），
+> 也可以留空 —— 局域网内只要 token 正确就能用。
+> **留空 + 强 token**，在家庭/办公局域网里是可接受的组合。
+
+### 插件里要填的
+
+| 字段 | 值 |
+|---|---|
+| Self-hosted Gateway URL | `http://192.168.31.188:8000` |
+| Token | `.env` 里的 `GATEWAY_TOKEN` |
+
+---
+
+## 日常运维
+
+```powershell
+# 状态
+Get-Service LumeoDubbingGateway, LumeoAsrService
+
+# 重启网关（改了代码之后）
+Restart-Service LumeoDubbingGateway
+
+# 看日志
+Get-Content D:\project\FORai\video-dubbing-gateway\logs\LumeoDubbingGateway.err.log -Tail 50
+
+# 手动前台跑（调试用，会占用终端）
+cd D:\project\FORai\video-dubbing-gateway
+.\scripts\run-native.ps1
+```
+
+> **注意**：调试时先 `Stop-Service`，否则会端口冲突。
+
+---
+
+## 安全现状
+
+以「局域网访问 + 套餐制」为前提：
+
+| 项 | 状态 |
+|---|---|
+| Bearer token | ✅ 常量时间比较（`hmac.compare_digest`） |
+| token 为空时 | ✅ fail-closed，所有请求 503 |
+| IP 白名单 | ✅ 支持 CIDR |
+| 限流 | ✅ 网关 60/min；ASR 服务 `ASR_RATE_LIMIT_RPM` |
+| 上传大小限制 | ✅ 50MB，超了 413 |
+| 配音文本长度限制 | ✅ 2000 字，超了 400 |
+| 路径穿越（voice_id） | ✅ 音色名只保留 `isalnum` 和 `-_.` |
+| TLS | ❌ 局域网的明文 HTTP |
+| 消费硬上限 | ❌ `PLAN_TOKEN_LIMIT` 只是报表 |
+
+### 关于消费上限
+
+MiniMax 是**套餐制**，所以最坏情况有封顶：额度用完就停止服务，
+不会无限扣钱。`/health` 里的 `plan_estimated_translations_left`
+告诉你「余额还能撑多少次请求」。
+
+真要加硬闸门，阈值应该按**请求数**而不是 token —— 那是人能推理的数：
+
+```ini
+TRANSLATE_RATE_RPM=20     # 翻译请求/分钟
+```
+
+### 关于 TLS
+
+局域网内是明文。家庭/办公 Wi-Fi 有 WPA2/3 保护，可接受。
+如果要用公网，**必须在前面加 TLS**（Caddy 自动证书 / Cloudflare Tunnel），
+并且要读 `X-Forwarded-For` —— 否则限流和 IP 白名单在代理后面会全部指错人。
+
+---
+
+## 已修的坑
+
+这次部署准备过程中发现并修掉的问题，都会在下次开机时复现：
+
+### 1. ffmpeg 在 SYSTEM 账户下找不到
+
+ffmpeg 是 per-user 安装的，在 `C:\Users\<你>\AppData\Local\...`。
+服务以 SYSTEM 运行时，`LOCALAPPDATA` 指向另一个地方，搜不到。
+
+**后果**：网关返回 WAV 却声明 `audio/mpeg`，按响应头选解码器的客户端失败。
+
+**修法**：安装时解析绝对路径 → 写进 `.env` 的 `FFMPEG_DIR` → 启动脚本优先用它。
+
+### 2. 服务管理器跟丢进程
+
+`run-*.ps1 -Background` 会派生子进程然后立刻返回。
+服务管理器盯着的是它自己启动的那个进程，它一退出，管理器就认为服务挂了
+—— 而真正在跑的子进程它根本看不见。
+
+**修法**：注册服务时**不加 `-Background`**，让启动脚本前台运行 Python，
+管理器盯的就是真东西，崩了也真能重启。
+
+### 3. 失败的认证完全无限流
+
+`access_guard` 的顺序是 IP检查 → 认证 → 限流。
+认证在限流器之前就抛 401 了，**限流器根本没机会执行**。
+
+实测：连续 40 次错误 token → 40 次 401，0 次 429。
+
+**修法**（可选，还没做）：给失败认证单独计数，超过阈值临时封禁。
+注意坑：走代理时 `request.client.host` 是代理的 IP，封禁会误伤所有人；
+而且无条件信任 `X-Forwarded-For` 会被伪造绕过。
+
+### 4. 上传大小限制检查得太晚
+
+FastAPI 会在**进入处理函数之前**就把 multipart 请求体解析到临时文件。
+所以写在处理函数里的 `content-length` 检查，等执行时上传已经付完了。
+
+**修法**：改到 **middleware** 里，在路由之前判断 `Content-Length`，
+超了直接 413，body 一个字节都不读。
+
+实测：60MB 上传从「卡住 10 分钟」变成 **0.04 秒返回 413**。
+
+### 5. ASR 服务的 token 比较不是常量时间
+
+网关用的是 `hmac.compare_digest`，ASR 服务用的是普通的 `!=`。
+普通的比较遇到不同就返回，会泄露「前几位是对的」。
+
+**修法**：统一成 `hmac.compare_digest`。

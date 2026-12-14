@@ -117,6 +117,8 @@ bash scripts/build-extension.sh     # 跑测试 + 构建 + 刷新 release/
 
 - **对接参考**（地址、鉴权、请求/响应格式、可直接抄的调用示例）：
   **[docs/INTEGRATION.md](docs/INTEGRATION.md)**
+- **Windows 部署**（局域网访问、开机自启、已修的坑）：
+  **[docs/WINDOWS-SERVICE.md](docs/WINDOWS-SERVICE.md)**
 - 完整部署手册（Docker/GPU 配置、音色准备、插件配置、排错、卸载迁移、agent 部署）：
   **[docs/DEPLOY.md](docs/DEPLOY.md)**
 - 语音识别部署（FunASR / SenseVoice、机器人对话服务、模型选型、性能实测）：
@@ -126,6 +128,7 @@ bash scripts/build-extension.sh     # 跑测试 + 构建 + 刷新 release/
 
 - `gateway/` — FastAPI 网关，暴露 OpenAI 形状的 `/audio/transcriptions`、`/chat/completions`、`/audio/speech`，支持流式合成与多格式输出
 - `gateway/asr_service.py` — 独立的机器人 ASR 服务（CPU，含 `/v1/dialogue`）
+- `remotion-pipeline/` — Remotion 视频配音流水线（用你自己的声音配音，含安装脚本）
 - `docs/INTEGRATION.md` — 对接参考：每个端点的参数、响应和调用示例
 - `lumeo/` — Lumeo v2.0.9 改造版源码（自建网关 provider、缓冲配音、流式合成、可配置音色列表）
 - `lumeo-patch/gateway-support.patch` — 相对上游 v2.0.9 的完整 diff
