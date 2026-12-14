@@ -226,10 +226,20 @@ async function main() {
     // The gateway is slow: the first line comes after the model wakes up,
     // the transcription, the translation and the synthesis. Two minutes is
     // enough for several lines.
+    //
+    // The wait ends as soon as there are lines, so a run that is quick is
+    // not made to sit out the whole time. But the time is still the limit:
+    // a run that produces nothing waits out its time and says so.
     const waitMs = Number(process.env.LUMEO_DUB_WAIT_MS || 150000);
-    await page.waitForTimeout(waitMs);
+    const waitUntil = Date.now() + waitMs;
+    let lines = [];
+    while (Date.now() < waitUntil) {
+      await page.waitForTimeout(1000);
+      lines = await page.evaluate(() => window.__lines || []);
+      if (lines.length >= 2) break;
+    }
 
-    const lines = await page.evaluate(() => window.__lines || []);
+    lines = await page.evaluate(() => window.__lines || []);
     const picture = await page.evaluate(() => window.__picture || []);
     const toasts = await page.evaluate(() =>
       Array.from(document.querySelectorAll(".ec-toast")).map((el) => el.innerText.trim()));
@@ -270,8 +280,12 @@ async function main() {
     }
 
     record("the dubbing produced lines", lines.length > 0, `${lines.length} lines`);
-    record("the lines are Chinese", lines.every((l) => /[一-鿿]/.test(l.text)),
-      lines.length ? lines[0].text.slice(0, 30) : "");
+    // There has to be a line for this to mean anything: an empty list
+    // passes every check made of it, and a check that passes with
+    // nothing there is not a check.
+    record("the lines are Chinese",
+      lines.length > 0 && lines.every((l) => /[一-鿿]/.test(l.text)),
+      lines.length ? lines[0].text.slice(0, 30) : "there were no lines");
     record("the lines came at a steady pace", lines.length >= 2,
       lines.length > 1
         ? `${Math.round((lines[1].at - lines[0].at) / 1000)}s between the first two`
