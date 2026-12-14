@@ -2592,3 +2592,50 @@ def test_an_address_only_this_machine_can_use_is_not_offered(client):
         assert answer["reachable_at"] == ["http://192.168.31.188:8000/v1"]
     finally:
         gateway_module.LAN_ADDRESSES = original
+def test_the_translation_asks_for_the_least_thinking(client, monkeypatch):
+    """A line of subtitles needs no thinking, and thinking is charged for.
+
+    Measured on this gateway's own prompt, asking for the least brought
+    the completion from 346 down to 162 with the translation unchanged.
+    A caller that asks for a different amount keeps its own choice.
+    """
+    import asyncio
+    import httpx
+
+    seen = {}
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        seen["body"] = kwargs.get("json")
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    asyncio.run(
+        gateway.proxy_chat_completion(
+            {"model": "m", "messages": [{"role": "user", "content": "hi"}]}
+        )
+    )
+    assert seen["body"]["reasoning_effort"] == "low"
+
+    # The caller's own choice is not taken away from it.
+    asyncio.run(
+        gateway.proxy_chat_completion(
+            {
+                "model": "m",
+                "messages": [{"role": "user", "content": "hi"}],
+                "reasoning_effort": "high",
+            }
+        )
+    )
+    assert seen["body"]["reasoning_effort"] == "high"

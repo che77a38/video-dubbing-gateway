@@ -189,6 +189,18 @@ TRANSLATE_API_KEY = os.environ.get("TRANSLATE_API_KEY", "").strip()
 # the content. "MiniMax-M3.1-Flash" is the one to use: its content is
 # clean, and it caches the most.
 TRANSLATE_MODEL = os.environ.get("TRANSLATE_MODEL", "MiniMax-M3.1-Flash")
+# How much the model is asked to think before it answers.
+#
+# Translating a line of subtitles needs no thinking at all, but the model
+# writes it out anyway, and those tokens are charged at the rate of an
+# answer. Measured on this gateway's own prompt, asking for the least
+# took the completion from 346 down to 162, with the translation itself
+# unchanged: the numbers still came out as they went in, and the
+# characters were still simplified.
+#
+# The provider is told "low" rather than "none" because "none" is not
+# something this model understands: it answers with nothing at all.
+TRANSLATE_REASONING_EFFORT = os.environ.get("TRANSLATE_REASONING_EFFORT", "low").strip()
 # Optional: force a specific model on the way through to the provider.
 TRANSLATE_MODEL_OVERRIDE = os.environ.get("TRANSLATE_MODEL_OVERRIDE", "").strip()
 # Optional proxy for the translation call only, e.g. http://127.0.0.1:7890.
@@ -2627,6 +2639,13 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
     body = dict(payload)
     if TRANSLATE_MODEL_OVERRIDE:
         body["model"] = TRANSLATE_MODEL_OVERRIDE
+    # Ask for the least thinking, unless the caller said otherwise.
+    #
+    # A caller that wants the provider's own thinking keeps it: the
+    # effort is only set when the caller did not choose one, so this
+    # never takes a choice away from the caller.
+    if TRANSLATE_REASONING_EFFORT and "reasoning_effort" not in body:
+        body["reasoning_effort"] = TRANSLATE_REASONING_EFFORT
     url = f"{TRANSLATE_BASE_URL}/chat/completions"
     import httpx
 
