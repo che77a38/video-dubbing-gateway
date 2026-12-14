@@ -31,6 +31,43 @@ const VIDEO = "BV18iyjzZEV8";   // No subtitles: it has to be dubbed.
 
 const results = [];
 
+// Read the dubbing record from the content script's own world.
+//
+// The content script runs in a world of its own, so the session is not
+// the one the page sees. The extension's worker can reach it.
+async function readTimeline(worker) {
+  try {
+    const tabId = await worker.evaluate(async () => {
+      const all = await chrome.tabs.query({});
+      const found = all.find((tab) => String(tab.url || "").includes("bilibili"));
+      return found ? found.id : null;
+    });
+    if (!tabId) return [];
+    const out = await worker.evaluate(async (id) => {
+      const res = await chrome.scripting.executeScript({
+        target: { tabId: id }, world: "ISOLATED",
+        func: () => {
+          const session = window.LumeoSessionManager?.getSession?.();
+          const lines = session?.dubTimeline || [];
+          return lines.map((line) => ({
+            text: String(line.text || ""),
+            spoken: Number(line.spokenSeconds) || 0,
+            slot: Number(line.slotSeconds) || 0,
+            late: Number(line.startedLateBy) || 0,
+            overran: !!line.overranPrevious,
+            faded: !!line.fadedOut,
+            speed: Number(line.speed) || 1,
+          }));
+        },
+      });
+      return res[0]?.result || [];
+    }, tabId);
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 function record(name, ok, detail = "") {
   results.push({ name, ok, detail });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  — ${detail}` : ""}`);
@@ -253,6 +290,49 @@ async function main() {
     });
     record("the picture never crawled", slow >= 0.25 || slow === 0,
       `the picture is at ${slow} now`);
+
+    // What was said, and whether it fitted the time it was given.
+    //
+    // A line that takes longer than its slot is faded out when the next
+    // one comes, so the end of it is never heard. A line that starts
+    // late is not heard until it is. Neither shows in the subtitles.
+    const timeline = await readTimeline(worker);
+    if (!timeline.length) {
+      const peek = await page.evaluate(() => {
+        const session = window.LumeoSessionManager?.getSession?.();
+        return {
+          有会话: !!session,
+          键: session ? Object.keys(session).slice(0, 30) : [],
+          bufferedMode: session?.bufferedMode,
+        };
+      });
+      console.log();
+      console.log("   会话状态:", JSON.stringify(peek));
+    }
+    if (timeline.length) {
+      const tooLong = timeline.filter((line) => line.slot > 0 && line.spoken > line.slot + 0.15);
+      const late = timeline.filter((line) => line.late > 0.6);
+      const faded = timeline.filter((line) => line.faded);
+      console.log();
+      console.log("   what was said, and whether it fitted:");
+      for (const line of timeline) {
+        const notes = [];
+        if (line.slot > 0 && line.spoken > line.slot + 0.15) {
+          notes.push(`overran its slot by ${(line.spoken - line.slot).toFixed(2)}s`);
+        }
+        if (line.late > 0.6) notes.push(`started ${line.late.toFixed(1)}s late`);
+        if (line.faded) notes.push("was cut off when the next line came");
+        if (line.speed !== 1) notes.push(`said at ${line.speed}x`);
+        console.log(`     ${line.spoken}s / ${line.slot}s  ${line.text.slice(0, 40)}`
+          + (notes.length ? `  <- ${notes.join(", ")}` : ""));
+      }
+      record("every line fitted the time it was given", tooLong.length === 0,
+        tooLong.length ? `${tooLong.length} of ${timeline.length} were too long` : `${timeline.length} lines`);
+      record("no line was cut off", faded.length === 0,
+        faded.length ? `${faded.length} were faded out` : `${timeline.length} lines`);
+      record("no line started late", late.length === 0,
+        late.length ? `${late.length} started more than 0.6s late` : `${timeline.length} lines`);
+    }
 
     // The rate the browser ended up with, as the extension recorded it.
     // A rate that was asked for and not applied is worth seeing.

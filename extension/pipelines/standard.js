@@ -1604,6 +1604,53 @@
   // The chunk speaks as soon as it is ready, back to back with the previous
   // one, and its slot length tells the controller how far the dub has moved
   // along the video timeline. The picture is then released to follow.
+  /**
+   * Write down what was said, when it was meant to be said, and how long
+   * it took.
+   *
+   * A line that overruns its slot is faded out when the next one comes,
+   * and a line that starts late is not heard until it is. Neither shows
+   * in the subtitles, so this is the only place they can be seen.
+   */
+  function noteDubLine(sessionRef, item, line) {
+    try {
+      const previous = sessionRef.lastDubItem;
+      const overran = previous && item.startAt < previous.endAt;
+      sessionRef.lastDubItem = item;
+      sessionRef.dubTimeline = sessionRef.dubTimeline || [];
+      sessionRef.dubTimeline.push({
+        text: String(line.text || ""),
+        slotStartMs: Number(line.slotStartMs) || 0,
+        slotEndMs: Number(line.slotEndMs) || 0,
+        spokenSeconds: Math.round((Number(line.spokenSeconds) || 0) * 100) / 100,
+        slotSeconds: Math.round((Number(line.slotSeconds) || 0) * 100) / 100,
+        speed: Math.round((Number(line.speed) || 1) * 100) / 100,
+        // How far behind the video this line began.
+        //
+        // The two clocks are not the same — the audio runs on its own — so
+        // what is compared is the gap between one line and the next on
+        // the audio, against the same gap on the video. The line before
+        // this one is the one to compare with, because the first line has
+        // nothing before it.
+        startedLateBy: previous
+          ? Math.round(((
+              (item.startAt - previous.startAt)
+              - ((Number(line.slotStartMs) || 0) - (Number(previous.slotStartMs) || 0)) / 1000
+            ) || 0) * 100) / 100
+          : 0,
+        audioGapSeconds: previous
+          ? Math.round((item.startAt - previous.startAt) * 100) / 100
+          : 0,
+        overranPrevious: !!overran,
+        fadedOut: !!overran,
+        at: Math.round(item.startAt * 1000) / 1000,
+      });
+      if (sessionRef.dubTimeline.length > 200) {
+        sessionRef.dubTimeline.splice(0, sessionRef.dubTimeline.length - 200);
+      }
+    } catch {}
+  }
+
   function playBufferedDubItem(sessionRef, audioBuffer, context = {}, meta = {}) {
     const audioCtx = sessionRef.audioCtx;
     const now = audioCtx.currentTime;
@@ -1659,6 +1706,15 @@
     sessionRef.activeSources = sessionRef.activeSources || new Set();
     sessionRef.activeSources.add(source);
     sessionRef.lastScheduledDubItem = item;
+
+    noteDubLine(sessionRef, item, {
+      text: String(meta.targetText || meta.sourceText || ""),
+      slotStartMs: Number(meta.sourceStartMs) || 0,
+      slotEndMs: Number(meta.sourceEndMs) || 0,
+      spokenSeconds: playedDuration,
+      slotSeconds,
+      speed: rate,
+    });
     const onEnded = () => {
       sessionRef.activeSources?.delete(source);
       if (sessionRef.lastScheduledDubItem === item) sessionRef.lastScheduledDubItem = null;
@@ -1853,6 +1909,14 @@
     sessionRef.activeSources = sessionRef.activeSources || new Set();
     sessionRef.activeSources.add(source);
     sessionRef.lastScheduledDubItem = item;
+    noteDubLine(sessionRef, item, {
+      text: String(meta.targetText || meta.sourceText || ""),
+      slotStartMs: Math.round((Number(timing.slotStart) || 0) * 1000),
+      slotEndMs: Math.round((Number(timing.slotEnd) || 0) * 1000),
+      spokenSeconds: duration,
+      slotSeconds: Math.max(0, (Number(timing.slotEnd) || 0) - (Number(timing.slotStart) || 0)),
+      speed: Number(timing.rate) || 1,
+    });
     const onEnded = () => {
       sessionRef.activeSources?.delete(source);
       if (sessionRef.lastScheduledDubItem === item) sessionRef.lastScheduledDubItem = null;
