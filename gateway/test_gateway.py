@@ -1621,6 +1621,7 @@ def test_the_plan_allowance_is_reported_when_it_is_known(client, monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
     monkeypatch.setattr(gateway, "_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
+    monkeypatch.setattr(gateway, "_session_usage", {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0})
     monkeypatch.setattr(gateway, "PLAN_TOKEN_LIMIT", 15000)
 
     client.post("/v1/chat/completions", json={"messages": [{"role": "user", "content": "hi"}]})
@@ -1679,6 +1680,9 @@ def test_the_allowance_left_does_not_ignore_what_was_already_spent(
         "cached": 200 * 128,
     }
     monkeypatch.setattr(gateway, "_usage", dict(spent))
+    # The allowance is measured against what this run has spent, so the
+    # run has to have spent it too.
+    monkeypatch.setattr(gateway, "_session_usage", dict(spent))
     usage = client.get("/health").json()["usage"]
 
     assert usage["billed_tokens_estimate"] > 15000

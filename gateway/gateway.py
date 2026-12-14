@@ -1964,6 +1964,10 @@ _USAGE_LOCK = threading.Lock()
 _usage: dict[str, int] = {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0}
 # What this run has spent, next to the total across every run.
 _session_usage: dict[str, int] = {"requests": 0, "prompt": 0, "completion": 0, "reasoning": 0, "cached": 0}
+# When this process started, so that the rate of spending can be given per
+# hour. The rate of a run that started five minutes ago says little, but it
+# does say whether it is burning quickly.
+_PROCESS_STARTED_AT = time.time()
 
 # The published MiniMax rates, per thousand tokens. They are read from the
 # environment because they change and because another provider bills
@@ -1976,6 +1980,17 @@ OUTPUT_PRICE = float(os.environ.get("PRICE_OUTPUT_PER_K", "4.0"))
 # The provider never says how much of the plan is left -- it just stops
 # answering. The plan's own allowance is known to whoever pays for it, so
 # it can be set here and the remaining amount worked out from the total.
+#
+# The allowance is compared against what this run has spent, not against
+# the total across every run. The total only grows, so a comparison with
+# it reads the same every time it is looked at, and a number that is
+# always in the red tells nobody anything. The run starts at zero, so the
+# number moves when the spending does.
+#
+# The key belongs to whoever set it up, so the balance is theirs to top
+# up. When it runs out the provider simply stops answering, and the only
+# way to tell that apart from a fault is for the one who owns the key to
+# say so.
 PLAN_TOKEN_LIMIT = int(os.environ.get("PLAN_TOKEN_LIMIT", "0") or 0)
 
 # The provider's model list carries ids that answer 404, and it also carries
@@ -2185,21 +2200,30 @@ def _usage_summary() -> dict[str, Any]:
     The total covers every run, because the plan is spent across restarts.
     The session covers this run alone, so an operator can see both what
     this process has done and what the plan has been charged altogether.
+
+    The plan's allowance is compared against what this run has spent, not
+    against the total. The total only grows, so a comparison with it says
+    the same thing every time it is looked at, and a number that is
+    always in the red tells an operator nothing. The session starts at
+    zero, so the number moves when the spending does, and the hourly rate
+    says whether the spending is quick.
     """
     with _USAGE_LOCK:
         total = dict(_usage)
         session = dict(_session_usage)
 
     summary = _usage_counts(total)
-    summary["since_restart"] = _usage_counts(session)
+    session_counts = _usage_counts(session)
+    summary["since_restart"] = session_counts
     if PLAN_TOKEN_LIMIT:
         # The plan's allowance is in tokens, but the provider bills the
         # cached ones at a tenth, so what is left is worked out from the
         # amount actually charged rather than the raw token count.
         billed = summary["billed_tokens_estimate"]
+        session_billed = session_counts.get("billed_tokens_estimate", 0)
         summary["plan_limit_tokens"] = PLAN_TOKEN_LIMIT
-        summary["plan_used_fraction"] = round(billed / PLAN_TOKEN_LIMIT, 4)
-        summary["plan_remaining_tokens"] = max(0, PLAN_TOKEN_LIMIT - billed)
+        summary["plan_used_fraction"] = round(session_billed / PLAN_TOKEN_LIMIT, 4)
+        summary["plan_remaining_tokens"] = max(0, PLAN_TOKEN_LIMIT - session_billed)
         # How many more requests the balance actually pays for.
         #
         # This used to divide the allowance by the average cost of a
@@ -2213,15 +2237,21 @@ def _usage_summary() -> dict[str, Any]:
         # The remaining balance is what matters, so that is what is
         # divided now. When the allowance is already gone this reports
         # zero, and the fraction above says how far over it is.
+        per_request = session_counts.get("avg_tokens_per_request") or 0
         summary["plan_estimated_translations_left"] = (
-            max(0, int(summary["plan_remaining_tokens"] / summary["avg_tokens_per_request"]))
-            if summary["avg_tokens_per_request"]
+            max(0, int(summary["plan_remaining_tokens"] / per_request))
+            if per_request
             else None
         )
         # Whether the allowance is gone. The provider does not cut the
         # requests off, so this says plainly that the number is a
         # measure of cost and not a limit being enforced.
-        summary["plan_exceeded"] = billed > PLAN_TOKEN_LIMIT
+        summary["plan_exceeded"] = session_billed > PLAN_TOKEN_LIMIT
+        # What this run costs per hour, so that a run which is burning
+        # quickly can be told apart from one that is steady.
+        hours = max((time.time() - _PROCESS_STARTED_AT) / 3600.0, 1e-9)
+        summary["billed_tokens_per_hour"] = int(session_billed / hours)
+        summary["requests_per_hour"] = int(session_counts.get("requests", 0) / hours)
     return summary
 
 
