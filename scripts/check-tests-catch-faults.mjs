@@ -9,8 +9,18 @@
 //
 //   node scripts/check-tests-catch-faults.mjs
 //
-// The places that are broken are listed in FAULTS below. Each one says
-// what to change, what to look for afterwards, and how to put it back.
+// Each place is broken twice, and the two answers say different things:
+//
+//   broken in one place only   -> nothing noticed it
+//   broken in every place      -> a test noticed it
+//
+// When the first finds nothing and the second finds something, the place
+// is covered but the way it was broken was too narrow: the change was
+// made in one spot and the tests were watching another. When both find
+// nothing, the place is not covered at all.
+//
+// The two answers look the same from the outside, and they are fixed in
+// different ways, so both are run.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -108,7 +118,7 @@ function runTests() {
     { cwd: EXTENSION, encoding: "utf8", timeout: 600000 },
   );
   const output = `${result.stdout || ""}${result.stderr || ""}`;
-  const failed = /Tests\s+\d+\s+failed/.test(output) || (result.status !== 0);
+  const failed = /Tests\s+\d+\s+failed/.test(result.stdout || "") || result.status !== 0;
   return { failed, output };
 }
 
@@ -118,6 +128,30 @@ function readTarget(fault) {
 
 function writeTarget(fault, content) {
   fs.writeFileSync(path.join(EXTENSION, fault.file), content, "utf8");
+}
+
+/**
+ * Break the place and see whether a test notices.
+ *
+ * `everywhere` says whether every place that matches is broken or only
+ * the first one.
+ */
+function breakAndCheck(fault, everywhere) {
+  const original = readTarget(fault);
+  if (!original.includes(fault.find)) {
+    return { skipped: true };
+  }
+  writeTarget(
+    fault,
+    everywhere
+      ? original.split(fault.find).join(fault.with)
+      : original.replace(fault.find, fault.with),
+  );
+  try {
+    return runTests();
+  } finally {
+    writeTarget(fault, original);
+  }
 }
 
 console.log("Checking that the tests would notice a broken extension.");
@@ -132,32 +166,46 @@ if (before.failed) {
 }
 console.log("  the tests pass to begin with");
 
-let broken = 0;
+let notCovered = 0;
+let tooNarrow = 0;
 for (const fault of FAULTS) {
-  const original = readTarget(fault);
-  if (!original.includes(fault.find)) {
+  const one = breakAndCheck(fault, false);
+  if (one.skipped) {
     console.log(`  SKIP  ${fault.name} — the code it names is not there any more`);
-    broken += 1;
+    notCovered += 1;
     continue;
   }
-  writeTarget(fault, original.replace(fault.find, fault.with));
-  let result;
-  try {
-    result = runTests();
-  } finally {
-    writeTarget(fault, original);
+  const all = breakAndCheck(fault, true);
+  if (all.skipped) {
+    console.log(`  SKIP  ${fault.name} — the code it names is not there any more`);
+    notCovered += 1;
+    continue;
   }
-  if (result.failed) {
-    console.log(`  OK    ${fault.name} — a test noticed`);
-  } else {
-    console.log(`  MISS  ${fault.name} — nothing noticed it`);
-    broken += 1;
+
+  if (all.failed) {
+    // A test noticed it when every place was broken.
+    if (one.failed) {
+      console.log(`  OK    ${fault.name} — a test noticed`);
+    } else {
+      // The break was too narrow: it was made in one spot and the tests
+      // were watching another.
+      console.log(`  NARROW  ${fault.name} — covered, but only when every place is broken`);
+      tooNarrow += 1;
+    }
+    continue;
   }
+  console.log(`  MISS  ${fault.name} — nothing noticed it, even when every place was broken`);
+  notCovered += 1;
 }
 
 console.log();
-if (broken) {
-  console.log(`${broken} of ${FAULTS.length} were not noticed. The code they name is not covered.`);
+if (notCovered || tooNarrow) {
+  if (notCovered) {
+    console.log(`${notCovered} of ${FAULTS.length} are not covered. The code they name is not watched.`);
+  }
+  if (tooNarrow) {
+    console.log(`${tooNarrow} were covered, but the break was too narrow to show it.`);
+  }
   process.exit(1);
 }
 console.log(`All ${FAULTS.length} were noticed.`);
