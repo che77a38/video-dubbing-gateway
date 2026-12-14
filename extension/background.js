@@ -415,6 +415,65 @@ async function probeGatewayBases() {
 }
 
 /**
+ * Write down which road the requests took and how long they took.
+ *
+ * The two roads are not the same speed for everybody: the road through
+ * the tunnel is slow for a machine on the same network, and fast for one
+ * that is not. Which one is in use, and how long it takes, is the
+ * answer to "why is it slow" — and it cannot be guessed, because the
+ * person asking and the person answering are not in the same place.
+ */
+const roadUsage = new Map();
+
+function noteWhichRoadWasUsed(url, ms, afterFailure) {
+  try {
+    const road = roadNameOf(url);
+    if (!road) return;
+    const found = roadUsage.get(road) || { requests: 0, totalMs: 0, switched: 0 };
+    found.requests += 1;
+    found.totalMs += Math.max(0, Number(ms) || 0);
+    if (afterFailure) found.switched += 1;
+    roadUsage.set(road, found);
+    // The numbers are kept in storage so that they can be read from the
+    // outside, by a person looking at the machine the browser is on.
+    browserApi.storageSet({
+      lumeoRoadUsage: Object.fromEntries(
+        [...roadUsage.entries()].map(([name, value]) => [
+          name,
+          {
+            requests: value.requests,
+            averageMs: value.requests ? Math.round(value.totalMs / value.requests) : 0,
+            switched: value.switched,
+          },
+        ]),
+      ),
+    });
+  } catch {
+    // Writing the numbers down is a convenience, not a necessity.
+  }
+}
+
+/**
+ * The name of the road a request went down.
+ */
+function roadNameOf(url) {
+  try {
+    const wanted = new URL(String(url || ""));
+    const bases = [
+      { name: "main", base: String(state.gatewayBaseUrl || "").trim().replace(/\/+$/, "") },
+      { name: "fallback", base: String(state.gatewayFallbackBaseUrl || "").trim().replace(/\/+$/, "") },
+    ];
+    for (const entry of bases) {
+      if (!entry.base) continue;
+      if (wanted.origin === new URL(entry.base).origin) return entry.name;
+    }
+    return wanted.host;
+  } catch {
+    return "";
+  }
+}
+
+/**
  * Whether the address is not answering, rather than refusing.
  *
  * A refusal says the request was wrong, and asking the other address
@@ -540,6 +599,7 @@ async function gatewayFetch(message) {
   await probeGatewayBases();
   const url = resolveGatewayUrl(message.url);
   let response;
+  const startedAt = Date.now();
   try {
     response = await fetch(url, { ...init, signal: controller.signal });
     // The address that was picked is not answering now.
@@ -555,7 +615,10 @@ async function gatewayFetch(message) {
       const other = theOtherAddress(url);
       if (other) {
         response = await fetch(other, { ...init, signal: controller.signal });
+        noteWhichRoadWasUsed(other, Date.now() - startedAt, true);
       }
+    } else {
+      noteWhichRoadWasUsed(url, Date.now() - startedAt, false);
     }
   } finally {
     if (requestId) inFlightRequests.delete(requestId);
