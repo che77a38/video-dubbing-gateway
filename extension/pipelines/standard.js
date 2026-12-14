@@ -1157,6 +1157,15 @@
     // it, and the earlier chunk had only part of it, so it comes back
     // whole in this one.
     formData.append("granularity", "word");
+    // The text of the whole joined together is the same for every word,
+    // so a list of twenty-eight words carries it twenty-eight times. That
+    // is seven parts in ten of the answer, and the answer travels over a
+    // link where every byte is paid for.
+    //
+    // This pipeline does not read it: the gateway has already cut the
+    // text at the boundary, and the words are read for their own timings.
+    // So the gateway is told not to repeat it.
+    formData.append("word_text", "no");
     // The gateway cuts the text at the boundary: the words that end
     // before it were said in the chunk before this one, and the words
     // that reach past it are this chunk's own.
