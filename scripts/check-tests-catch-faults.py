@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -95,12 +96,43 @@ FAULTS = [
 def run_tests() -> tuple[bool, str]:
     """Run the gateway's tests and say whether any of them failed."""
     env = dict(os.environ)
-    env.setdefault("CACHE_DIR", "/tmp/gwcache")
+    # The tests need a place to keep their cache and the voices that the
+    # voice engine reads. The voices are the ones the running gateway
+    # uses, so they are found the same way the running gateway finds
+    # them: from the environment, or from the models beside the checkout.
+    temp = Path(tempfile.gettempdir()) / "lumeo-gwcache"
+    env.setdefault("CACHE_DIR", str(temp))
+    # The voices that the voice engine reads. The running gateway finds
+    # them from the environment, and the checkout carries a copy beside
+    # the models, so that is where they are looked for.
+    voices = (
+        env.get("VOICES_DIR")
+        or str(REPO / "models" / "voices")
+        or str(GATEWAY / "testdata" / "voices")
+    )
+    env.setdefault("VOICES_DIR", voices)
+    env.setdefault(
+        "EMOTIONS_DIR",
+        env.get("EMOTIONS_DIR") or str(REPO / "models" / "emotions"),
+    )
+    env.setdefault("TRANSLATE_API_KEY", env.get("TRANSLATE_API_KEY", "test"))
+    env.setdefault("TRANSLATE_BASE_URL", "https://api.minimaxi.com/v1")
+    env.setdefault("FUNASR_CACHE", str(REPO / "models" / "hf"))
+    env.setdefault("PYTHONIOENCODING", "utf-8")
+    # The tests are run by the interpreter that is running this script,
+    # because the voice engine lives in that environment and nowhere else.
+    # A machine that has more than one Python has to name the one to use.
+    python = os.environ.get("GATEWAY_PYTHON") or sys.executable
     result = subprocess.run(
-        [sys.executable, "-m", "pytest", "test_gateway.py", "-q"],
+        [python, "-m", "pytest", "test_gateway.py", "-q"],
         cwd=GATEWAY,
         capture_output=True,
         text=True,
+        # The output is read as bytes and decoded here, because a machine
+        # whose console reads as the local code page cannot decode what
+        # the tests print, and the read would fail rather than the test.
+        encoding="utf-8",
+        errors="replace",
         env=env,
         timeout=900,
     )
