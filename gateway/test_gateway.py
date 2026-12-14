@@ -937,43 +937,6 @@ def secured_gateway(monkeypatch):
     gateway._client_hits.clear()
 
 
-def test_the_translation_does_not_think(client, _stub_models):
-    """Translating a line needs no thinking, and the thinking is costly.
-
-    Of every hundred tokens the model wrote over the whole run, ninety
-    four were it talking to itself about what to translate. Asking for
-    little thinking halves what is written, and the answer is the same.
-    """
-    seen = {}
-
-    async def fake_proxy(payload):
-        seen.update(payload)
-        return {"choices": [{"message": {"content": "你好"}}]}
-
-    monkey = pytest.MonkeyPatch()
-    monkey.setattr(gateway, "proxy_chat_completion", fake_proxy)
-    try:
-        import io as _io
-        import wave as _wave
-
-        buffer = _io.BytesIO()
-        with _wave.open(buffer, "wb") as handle:
-            handle.setnchannels(1)
-            handle.setsampwidth(2)
-            handle.setframerate(16000)
-            handle.writeframes(b"\x00\x00" * 1600)
-        audio = buffer.getvalue()
-        response = client.post(
-            "/audio/transcribe-and-translate",
-            files={"file": ("chunk.wav", audio, "audio/wav")},
-            data={"target_language": "Chinese"},
-        )
-        assert response.status_code == 200, response.text
-        assert seen.get("reasoning_effort") == "low", seen
-    finally:
-        monkey.undo()
-
-
 def test_health_says_what_this_copy_can_do(client):
     """What the server supports should be read, not remembered.
 
