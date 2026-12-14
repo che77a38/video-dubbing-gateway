@@ -243,6 +243,8 @@
   // browser accepts is used and the request is routed through the shared
   // helper that keeps it inside the supported range.
   const PICTURE_HOLD_RATE = 0.0625;
+  // How many chunks in a row may fail before the picture is held still.
+  const FAILED_CHUNKS_BEFORE_HOLDING = 3;
 
   // While the buffer is still being filled the picture is slowed down
   // rather than stopped. It has to move, because a picture that stands
@@ -1005,6 +1007,11 @@
     const requestAttempts = Number(context.requestAttempts) > 0
       ? Number(context.requestAttempts)
       : 3;
+    // How long to wait before asking again when the provider's cluster is
+    // full. The wait grows with each attempt.
+    const BUSY_RETRY_WAIT_MS = Number(context.busyRetryWaitMs) > 0
+      ? Number(context.busyRetryWaitMs)
+      : 4000;
 
     //
     // One request at a time per kind of request.
@@ -1036,15 +1043,23 @@
       await previous;
       try {
         let lastError = null;
-        for (let attempt = 1; attempt <= requestAttempts; attempt += 1) {
+        let attempt = 1;
+        while (attempt <= requestAttempts) {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), requestTimeoutMs);
           const onAbort = () => controller.abort();
           sessionRef.abortController?.signal?.addEventListener?.("abort", onAbort, { once: true });
+          let busy = false;
           try {
             const response = await fetchFn(url, { ...init, signal: controller.signal });
-            if (response.ok || attempt >= requestAttempts) return response;
+            if (response.ok) return response;
             lastError = new Error(`HTTP ${response.status}`);
+            // The provider's cluster can be full for a while, and it
+            // says so. That is worth waiting for: the answer comes back
+            // when the load is over. A refusal because the allowance is
+            // used up is not worth waiting for.
+            busy = isBusyStatus(response.status);
+            if (!busy && attempt >= requestAttempts) return response;
           } catch (err) {
             lastError = err;
             if (err?.name === "AbortError" && sessionRef.abortController?.signal?.aborted) throw err;
@@ -1055,7 +1070,13 @@
           }
           // Wait a moment before trying again: the tunnel gives up under
           // load, and a second attempt a little later often succeeds.
-          await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
+          //
+          // When the provider's cluster is full, the wait is longer: it
+          // takes a while for the load to pass, and a quick retry only
+          // asks the same full cluster again.
+          const wait = busy ? BUSY_RETRY_WAIT_MS * attempt : 1500 * attempt;
+          attempt += 1;
+          await new Promise((resolve) => setTimeout(resolve, wait));
         }
         throw lastError || new Error("请求失败。");
       } finally {
@@ -1188,7 +1209,7 @@
     } catch (err) {
       if (!isCurrent()) return;
       if (err?.name === "AbortError" && sessionRef.abortController?.signal?.aborted) return;
-      context.onError?.({
+      reportChunkFailure(sessionRef, context, {
         user: "语音识别服务多次重试都没有回应。用局域网地址代替公网地址会快很多。",
       });
       return;
@@ -1196,7 +1217,7 @@
     if (!isCurrent()) return;
     if (!transcriptionResponse.ok) {
       const body = await transcriptionResponse.text().catch(() => "");
-      context.onError?.(parseKymaError(transcriptionResponse.status, body));
+      reportChunkFailure(sessionRef, context, parseKymaError(transcriptionResponse.status, body));
       return;
     }
 
@@ -1391,7 +1412,7 @@
       // that was never translated, so the target line is cleared and the
       // failure is reported instead.
       context.onTargetText?.("");
-      context.onError?.(parseKymaError(translationResponse.status, body));
+      reportChunkFailure(sessionRef, context, parseKymaError(translationResponse.status, body));
       return;
     }
 
@@ -1684,6 +1705,47 @@
         sessionRef.dubTimeline.splice(0, sessionRef.dubTimeline.length - 200);
       }
     } catch {}
+  }
+
+  /**
+   * Whether a status says the answer will come later.
+   *
+   * The provider's cluster being full is one of these. An answer that
+   * says the allowance is used up is not, because waiting does not put
+   * the allowance back.
+   */
+  /**
+   * Say that a chunk could not be made.
+   *
+   * When the answers keep failing, the picture is held still. A picture
+   * that keeps moving while there is no voice to it runs away from the
+   * dubbing, and the dubbing can never catch up again. A picture that
+   * stops, with a message saying why, is a picture the viewer can see
+   * is not working yet.
+   */
+  function reportChunkFailure(sessionRef, context, error) {
+    sessionRef.failedChunks = (Number(sessionRef.failedChunks) || 0) + 1;
+    const failed = sessionRef.failedChunks;
+    if (failed >= FAILED_CHUNKS_BEFORE_HOLDING) {
+      // Hold the picture still. The slowest rate a browser accepts is
+      // used, and the rate that was asked for is written down so that it
+      // is known the picture was held on purpose.
+      try {
+        sessionRef.pictureHeldForFailure = true;
+        setRate(context.getVideo?.(), PICTURE_HOLD_RATE);
+      } catch {}
+    }
+    context.onError?.({
+      ...error,
+      user: failed >= FAILED_CHUNKS_BEFORE_HOLDING
+        ? `${error?.user || "服务暂时没有回应。"} 画面已停住，等服务恢复。`
+        : error?.user,
+    });
+  }
+
+  function isBusyStatus(status) {
+    const code = Number(status);
+    return code === 429 || code === 503 || code === 529;
   }
 
   function playBufferedDubItem(sessionRef, audioBuffer, context = {}, meta = {}) {

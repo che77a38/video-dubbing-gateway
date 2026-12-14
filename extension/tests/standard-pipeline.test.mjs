@@ -1601,6 +1601,120 @@ describe("pipelines/standard.js", () => {
     expect(Number(session.nextBoundaryMs)).toBeGreaterThan(0);
   });
 
+  it("holds the picture still when the answers keep failing", async () => {
+    // A picture that keeps moving while there is no voice to it runs
+    // away from the dubbing, and the dubbing can never catch up again.
+    // A picture that stops, with a message saying why, is one the viewer
+    // can see is not working yet.
+    const session = {
+      token: 7,
+      kymaKey: "kyma-test",
+      audioCtx: {
+        currentTime: 0,
+        createBufferSource: () => ({ connect() {}, start() {}, stop() {}, playbackRate: { value: 1 }, addEventListener() {} }),
+        decodeAudioData: async () => ({ duration: 1, getChannelData: () => new Float32Array(1), numberOfChannels: 1 }),
+      },
+      outputGain: { connect: vi.fn(), gain: { value: 1 } },
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+    };
+    const formData = { append: vi.fn() };
+    const rates = [];
+    const video = { playbackRate: 1 };
+    const errors = [];
+    const fetch = vi.fn(async (url) => {
+      if (url.endsWith("/audio/transcribe-and-translate")) {
+        return { ok: false, status: 529, text: async () => "overloaded" };
+      }
+      throw new Error("unexpected url");
+    });
+
+    const context = {
+      getActiveSession: () => session,
+      getPageToken: () => 7,
+      getSettings: () => ({ targetLanguage: "zh", standardVoice: "zh_female_1" }),
+      langNameByCode: { zh: "Chinese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
+      fetch,
+      FormData: vi.fn(function () { return formData; }),
+      parseKymaError: vi.fn((status) => ({ status, user: "服务暂时没有回应。" })),
+      onError: (err) => errors.push(err),
+      getVideo: () => video,
+      requestAttempts: 1,
+      busyRetryWaitMs: 1,
+    };
+
+    // The window that sets the rate is the one the helper lives in.
+    testWindow.LumeoAudioUtils = {
+      setPlaybackRate: (_video, rate) => { rates.push(rate); return rate; },
+    };
+
+    for (let i = 0; i < 3; i += 1) {
+      await api.processChunk(session, { size: 3000, __lumeoOverlapMs: 1000 }, context);
+    }
+
+    // The picture was held still.
+    expect(rates.length).toBeGreaterThan(0);
+    expect(rates[rates.length - 1]).toBeLessThanOrEqual(0.0625 * 1.001);
+    // And the viewer is told why.
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors[errors.length - 1].user).toMatch(/画面已停住/);
+  });
+
+  it("waits and asks again when the provider's cluster is full", async () => {
+    // The provider says its cluster is full and that the answer will
+    // come later. That is worth waiting for: a quick retry asks the same
+    // full cluster again and gets the same answer.
+    const session = {
+      token: 7,
+      kymaKey: "kyma-test",
+      audioCtx: {
+        currentTime: 0,
+        createBufferSource: () => ({ connect() {}, start() {}, stop() {}, playbackRate: { value: 1 }, addEventListener() {} }),
+        decodeAudioData: async () => ({ duration: 1, getChannelData: () => new Float32Array(1), numberOfChannels: 1 }),
+      },
+      outputGain: { connect: vi.fn(), gain: { value: 1 } },
+      nextPlayAt: 0,
+      abortController: new AbortController(),
+    };
+    const formData = { append: vi.fn() };
+    let asked = 0;
+    const fetch = vi.fn(async (url) => {
+      if (url.endsWith("/audio/transcribe-and-translate")) {
+        asked += 1;
+        // The cluster is full the first two times and answers the third.
+        if (asked < 3) {
+          return {
+            ok: false,
+            status: 529,
+            text: async () => "overloaded",
+          };
+        }
+        return { ok: true, json: async () => ({ text: "hello", translation: "你好" }) };
+      }
+      if (url.endsWith("/audio/speech")) return { ok: true, arrayBuffer: async () => new ArrayBuffer(8), headers: { get: () => "audio/opus" } };
+      throw new Error("unexpected url");
+    });
+
+    await api.processChunk(session, { size: 3000, __lumeoOverlapMs: 1000 }, {
+      getActiveSession: () => session,
+      getPageToken: () => 7,
+      getSettings: () => ({ targetLanguage: "zh", standardVoice: "zh_female_1" }),
+      langNameByCode: { zh: "Chinese" },
+      kymaBase: "https://kyma.test/v1",
+      audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
+      fetch,
+      FormData: vi.fn(function () { return formData; }),
+      parseKymaError: vi.fn(),
+      // The wait is not waited out in a test.
+      busyRetryWaitMs: 1,
+    });
+
+    // It was asked three times and the third answer was used.
+    expect(asked).toBe(3);
+  });
+
   it("asks for the words and the boundary, so the cut falls between words", async () => {
     // The gateway needs the words to cut the text at a word, and it needs
     // to know where the cut is. Without the words it falls back to a
