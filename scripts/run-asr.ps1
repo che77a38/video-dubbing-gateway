@@ -91,6 +91,15 @@ if (Test-Path $torchLib) {
     }
 }
 
+# ffmpeg decodes the formats FunASR does not read itself. It is installed
+# per-user, so under SYSTEM it is not on the PATH; FFMPEG_DIR carries the
+# absolute path that the service installer resolved.
+if ($env:FFMPEG_DIR -and (Test-Path $env:FFMPEG_DIR)) {
+    if ($env:PATH -notlike "*$env:FFMPEG_DIR*") {
+        $env:PATH = "$env:FFMPEG_DIR;$env:PATH"
+    }
+}
+
 Write-Host "asr:      http://0.0.0.0:$Port" -ForegroundColor Cyan
 Write-Host "device:   $env:FUNASR_DEVICE" -ForegroundColor DarkGray
 Write-Host "model:    $($env:FUNASR_MODEL)" -ForegroundColor DarkGray

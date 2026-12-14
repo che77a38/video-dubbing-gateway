@@ -117,6 +117,8 @@ bash scripts/build-extension.sh     # 跑测试 + 构建 + 刷新 release/
 
 - **对接参考**（地址、鉴权、请求/响应格式、可直接抄的调用示例）：
   **[docs/INTEGRATION.md](docs/INTEGRATION.md)**
+- **Windows 部署**（局域网访问、开机自启、已修的坑）：
+  **[docs/WINDOWS-SERVICE.md](docs/WINDOWS-SERVICE.md)**
 - 完整部署手册（Docker/GPU 配置、音色准备、插件配置、排错、卸载迁移、agent 部署）：
   **[docs/DEPLOY.md](docs/DEPLOY.md)**
 - 语音识别部署（FunASR / SenseVoice、机器人对话服务、模型选型、性能实测）：

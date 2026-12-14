@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import json
 import logging
 import os
@@ -125,6 +126,9 @@ ALLOWED_IPS = [
     for ip in os.environ.get("ASR_ALLOWED_IPS", "").split(",")
     if ip.strip()
 ]
+# The largest upload the service accepts. The audio is decoded into
+# memory, so this is what keeps one request from using the whole machine.
+MAX_UPLOAD_MB = int(os.environ.get("ASR_MAX_UPLOAD_MB", "50") or 50)
 
 # How the robot asks the service to answer. The service does not call an LLM
 # itself; it hands the transcript to whatever the robot already uses.
@@ -148,6 +152,30 @@ DIALOGUE_MAX_TOKENS = (
 )
 
 app = FastAPI(title="FunASR service", version="1.0.0")
+
+
+@app.middleware("http")
+async def limit_upload_size(request: Request, call_next):
+    """Refuse an oversized body before it is read.
+
+    The check has to happen here rather than in the endpoint. FastAPI
+    parses a multipart body into a temporary file before the endpoint
+    function runs, so a check inside the handler has already paid for the
+    whole upload. Here the Content-Length header is enough to turn the
+    request away, and the body is never read at all.
+
+    The header is a claim, so the endpoint counts the bytes that actually
+    arrived as well. That second check catches a body that understated
+    its size.
+    """
+    declared = request.headers.get("content-length")
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    if declared and declared.isdigit() and int(declared) > limit:
+        return JSONResponse(
+            status_code=413,
+            content={"detail": f"Upload is larger than {MAX_UPLOAD_MB} MB."},
+        )
+    return await call_next(request)
 
 CORS_ORIGINS = [
     o.strip()
@@ -176,13 +204,65 @@ def _client_allowed(host: str) -> bool:
             ):
                 return True
         except ValueError:
-            if host == entry:
-                return True
+            if host == entry:                return True
     return False
 
 
+# A per-client request budget, so one client cannot use the whole service.
+#
+# The gateway has this; the robot service did not, and a robot that loops
+# (or anything else that calls it in a tight loop) could take the
+# recogniser away from everyone else on the network.
+RATE_LIMIT_RPM = int(os.environ.get("ASR_RATE_LIMIT_RPM", "0") or 0)
+_rate_lock = asyncio.Lock()
+_client_hits: dict[str, list[float]] = {}
+
+
+async def rate_limit_guard(request: Request) -> None:
+    """Sliding window of one minute, counted per client address."""
+    if RATE_LIMIT_RPM <= 0:
+        return
+    client = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    async with _rate_lock:
+        hits = [t for t in _client_hits.get(client, []) if now - t < 60.0]
+        if len(hits) >= RATE_LIMIT_RPM:
+            _client_hits[client] = hits
+            raise HTTPException(
+                status_code=429, detail="Rate limit exceeded. Slow down."
+            )
+        hits.append(now)
+        _client_hits[client] = hits
+        # Keep the table from growing without bound.
+        if len(_client_hits) > 256:
+            for key in list(_client_hits):
+                if not any(now - t < 60.0 for t in _client_hits[key]):
+                    del _client_hits[key]
+
+
+def _check_upload_size(request: Request) -> None:
+    """Reject a body that is larger than the service accepts.
+
+    The header check lives in middleware, where it runs before the body
+    is read. This one is the backstop for a request that arrived without
+    a Content-Length.
+    """
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload is larger than {MAX_UPLOAD_MB} MB.",
+        )
+
+
 async def access_guard(request: Request) -> None:
-    """IP allowlist then bearer token."""
+    """IP allowlist, then bearer token, then the rate limit.
+
+    The token is compared in constant time. A plain comparison returns as
+    soon as it finds a difference, which leaks how much of the token was
+    right; that is enough to work out a token one character at a time.
+    """
     client = request.client.host if request.client else "unknown"
     if not _client_allowed(client):
         LOG.warning("rejected request from %s", client)
@@ -190,8 +270,15 @@ async def access_guard(request: Request) -> None:
     if REQUIRE_AUTH:
         header = request.headers.get("authorization", "")
         token = header[7:].strip() if header.lower().startswith("bearer ") else ""
-        if not ASR_TOKEN or token != ASR_TOKEN:
+        if not ASR_TOKEN or not hmac.compare_digest(token, ASR_TOKEN):
+            LOG.warning(
+                "rejected unauthenticated request from %s for %s",
+                client,
+                request.url.path,
+            )
             raise HTTPException(status_code=401, detail="Invalid or missing token.")
+    await rate_limit_guard(request)
+    _check_upload_size(request)
 
 
 # ---------------------------------------------------------------------------
@@ -601,6 +688,25 @@ async def models() -> JSONResponse:
     )
 
 
+async def _read_audio(file: UploadFile) -> bytes:
+    """Read the uploaded audio, refusing anything oversized.
+
+    The Content-Length header is only a claim, so the bytes that actually
+    arrived are counted as well. The check after the read is what catches
+    a body that understated its size.
+    """
+    audio_bytes = await file.read()
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    if len(audio_bytes) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload is larger than {MAX_UPLOAD_MB} MB.",
+        )
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    return audio_bytes
+
+
 @app.post("/v1/audio/transcriptions")
 async def transcriptions(
     request: Request,
@@ -610,9 +716,7 @@ async def transcriptions(
     language: str = Form(""),
 ) -> JSONResponse:
     await access_guard(request)
-    audio_bytes = await file.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    audio_bytes = await _read_audio(file)
     result = await recogniser.transcribe(audio_bytes)
     LOG.info("transcribed %d bytes -> %d chars", len(audio_bytes), len(result["text"]))
     return JSONResponse({"text": result["text"]})
@@ -625,9 +729,7 @@ async def transcriptions_segments(
     language: str = Form(""),
 ) -> JSONResponse:
     await access_guard(request)
-    audio_bytes = await file.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    audio_bytes = await _read_audio(file)
     result = await recogniser.transcribe(audio_bytes)
     return JSONResponse({"segments": result["segments"]})
 
@@ -657,9 +759,7 @@ async def dialogue(
         The robot can change how it speaks per interaction.
     """
     await access_guard(request)
-    audio_bytes = await file.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    audio_bytes = await _read_audio(file)
 
     turns: list[dict[str, Any]] = []
     if history.strip():

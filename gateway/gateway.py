@@ -304,6 +304,14 @@ ALLOWED_IPS = [
     for item in os.environ.get("ALLOWED_IPS", "").split(",")
     if item.strip()
 ]
+# The largest upload the gateway accepts. The audio is decoded into memory,
+# so this is what keeps one request from using the whole machine.
+MAX_UPLOAD_MB = int(os.environ.get("MAX_UPLOAD_MB", "50") or 50)
+# The longest text the synthesiser will take. IndexTTS holds the GPU for
+# as long as it takes to speak the text, and a runaway request can hold
+# it for minutes. The timeout exists, but a limit answers in a
+# millisecond instead of minutes.
+MAX_SPEECH_CHARS = int(os.environ.get("MAX_SPEECH_CHARS", "2000") or 2000)
 RATE_LIMIT_RPM = int(os.environ.get("RATE_LIMIT_RPM", "0"))  # 0 disables
 RATE_LIMIT_BURST = int(os.environ.get("RATE_LIMIT_BURST", str(RATE_LIMIT_RPM or 0)))
 
@@ -452,10 +460,66 @@ async def access_guard(request: Request) -> None:
         raise HTTPException(status_code=403, detail="Client address is not allowed.")
     auth_guard(request)
     await rate_limit_guard(request)
+    _check_upload_size(request)
+
+
+def _check_upload_size(request: Request) -> None:
+    """Reject a body that is larger than the gateway accepts.
+
+    The audio is read into memory and decoded, so an oversized upload is a
+    way to use a lot of this machine's memory for no result. The header
+    is checked first because it costs nothing.
+    """
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload is larger than {MAX_UPLOAD_MB} MB.",
+        )
+
+
+async def _read_audio(file: UploadFile) -> bytes:
+    """Read the uploaded audio, refusing anything oversized.
+
+    The Content-Length header is only a claim, so the bytes that actually
+    arrived are counted as well.
+    """
+    audio_bytes = await file.read()
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    if len(audio_bytes) > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Upload is larger than {MAX_UPLOAD_MB} MB.",
+        )
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    return audio_bytes
+
 
 TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(title="Lumeo self-hosted gateway", version="1.0.0")
+
+
+@app.middleware("http")
+async def limit_upload_size(request: Request, call_next):
+    """Refuse an oversized body before it is read.
+
+    The check has to happen here rather than in the endpoint. FastAPI
+    parses a multipart body into a temporary file before the endpoint
+    function runs, so a check inside the handler has already paid for the
+    whole upload. Here the Content-Length header is enough to turn the
+    request away, and the body is never read at all.
+    """
+    declared = request.headers.get("content-length")
+    limit = MAX_UPLOAD_MB * 1024 * 1024
+    if declared and declared.isdigit() and int(declared) > limit:
+        return JSONResponse(
+            status_code=413,
+            content={"detail": f"Upload is larger than {MAX_UPLOAD_MB} MB."},
+        )
+    return await call_next(request)
 
 # The browser extension runs on somebody else's page, so the gateway has to
 # say that it is willing to be called from there. Without these headers the
@@ -2934,9 +2998,7 @@ async def transcriptions(
     language: str = Form(""),
 ) -> JSONResponse:
     await access_guard(request)
-    audio_bytes = await file.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    audio_bytes = await _read_audio(file)
     # A chunk of audio may come with the tail of the one before it.
     #
     # The recogniser only sees what is in the chunk, so a sentence that
@@ -3014,13 +3076,17 @@ async def transcribe_and_translate(
     language is written with spaces.
     """
     await access_guard(request)
-    audio_bytes = await file.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    audio_bytes = await _read_audio(file)
     if tail is not None:
         tail_bytes = await tail.read()
         if tail_bytes:
             audio_bytes = await asyncio.to_thread(_join_audio, tail_bytes, audio_bytes)
+        limit = MAX_UPLOAD_MB * 1024 * 1024
+        if len(audio_bytes) > limit:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Upload is larger than {MAX_UPLOAD_MB} MB.",
+            )
 
     want_words = str(granularity).lower() in ("word", "words")
     boundary_ms = 0
@@ -3251,9 +3317,7 @@ async def transcriptions_segments(
         {"text": "...", "words": [...]}
     """
     await access_guard(request)
-    audio_bytes = await file.read()
-    if not audio_bytes:
-        raise HTTPException(status_code=400, detail="Empty audio payload.")
+    audio_bytes = await _read_audio(file)
     boundary_ms = 0
     try:
         boundary_ms = int(float(boundary)) if str(boundary).strip() else 0
@@ -3347,6 +3411,18 @@ async def speech(request: Request) -> Response:
     text = str(payload.get("input") or payload.get("text") or "").strip()
     if not text:
         raise HTTPException(status_code=400, detail="Missing 'input'.")
+    # The synthesiser holds the GPU for as long as it takes to speak the
+    # text. A runaway request can hold it for minutes, which stops every
+    # other dubbing job on the machine. The timeout exists, but a limit
+    # answers in a millisecond instead of minutes.
+    if len(text) > MAX_SPEECH_CHARS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Text is longer than {MAX_SPEECH_CHARS} characters "
+                f"({len(text)} given)."
+            ),
+        )
     if not INDEXTTS_ENABLED:
         raise HTTPException(status_code=503, detail="IndexTTS is disabled on this gateway.")
 

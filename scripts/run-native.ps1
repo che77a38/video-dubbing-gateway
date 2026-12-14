@@ -100,21 +100,36 @@ if (Test-Path $torchLib) {
 # per-user through WinGet, so it is not on the PATH of a process running as
 # SYSTEM. Without it the gateway silently returns WAV while still claiming
 # "audio/mpeg", which breaks clients that pick the decoder from the header.
-# Search the usual per-user install locations and add whichever exists.
+#
+# FFMPEG_DIR is checked first. The service installer resolves ffmpeg once,
+# while it is still running as the user who installed it, and writes the
+# absolute path there. That is what makes the search work under SYSTEM: the
+# search below looks under the SYSTEM profile's LOCALAPPDATA, which is a
+# different place from the one WinGet installed into.
+#
+# The search is the fallback for a run that was never installed as a
+# service, where the process runs as the user and the per-user path is
+# the right one.
+#
 # NOTE: do not name this loop variable $root - PowerShell variables are
 # case-insensitive, so it would overwrite the $Root path used above.
-$ffmpegSearchRoots = @(
-    "$env:LOCALAPPDATA\Microsoft\WinGet\Packages"
-    "$env:ProgramFiles"
-    "${env:ProgramFiles(x86)}"
-)
 $ffmpegDir = $null
-foreach ($searchRoot in $ffmpegSearchRoots) {
-    if (-not $searchRoot -or -not (Test-Path $searchRoot)) { continue }
-    $hit = Get-ChildItem $searchRoot -Recurse -Filter "ffmpeg.exe" -ErrorAction SilentlyContinue |
-           Where-Object { $_.DirectoryName -match "ffmpeg" } |
-           Select-Object -First 1
-    if ($hit) { $ffmpegDir = $hit.DirectoryName; break }
+if ($env:FFMPEG_DIR -and (Test-Path (Join-Path $env:FFMPEG_DIR "ffmpeg.exe"))) {
+    $ffmpegDir = $env:FFMPEG_DIR
+}
+if (-not $ffmpegDir) {
+    $ffmpegSearchRoots = @(
+        "$env:LOCALAPPDATA\Microsoft\WinGet\Packages"
+        "$env:ProgramFiles"
+        "${env:ProgramFiles(x86)}"
+    )
+    foreach ($searchRoot in $ffmpegSearchRoots) {
+        if (-not $searchRoot -or -not (Test-Path $searchRoot)) { continue }
+        $hit = Get-ChildItem $searchRoot -Recurse -Filter "ffmpeg.exe" -ErrorAction SilentlyContinue |
+               Where-Object { $_.DirectoryName -match "ffmpeg" } |
+               Select-Object -First 1
+        if ($hit) { $ffmpegDir = $hit.DirectoryName; break }
+    }
 }
 if ($ffmpegDir) {
     if ($env:PATH -notlike "*$ffmpegDir*") { $env:PATH = "$ffmpegDir;$env:PATH" }

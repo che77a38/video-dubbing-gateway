@@ -420,7 +420,6 @@ FUNASR_CACHE=D:\project\FORai\video-dubbing-gateway\models\hf
 ## 性能实测
 
 RTX 5070 Ti（16GB）+ Ryzen 7 9700X，Windows 11，原生路径。
-
 ### 识别速度
 
 | 样本 | 时长 | GPU | CPU |
@@ -475,6 +474,36 @@ NVIDIA GeForce RTX 5070 Ti, 12266 MiB, 16303 MiB
 ```
 
 gateway 跑着（SenseVoice 2.1GB + IndexTTS 4.3GB）时还有约 4GB 余量。
+
+---
+
+## 和 GPT-SoVITS 的关系
+
+语音克隆这个功能有两个引擎在跑：
+
+| | 位置 | 用途 |
+|---|---|---|
+| **IndexTTS-2.5** | 网关内（`:8000`） | 插件配音 + Remotion 视频配音 |
+| GPT-SoVITS | 独立进程（`:9880`） | 备选 |
+
+**用同一个参考音频、同一句话实测说话人相似度**（ERes2NetV2 余弦相似度）：
+
+| 引擎 | 句 1 | 句 2 | 额外显存 |
+|---|---|---|---|
+| **IndexTTS-2.5（网关）** | **0.8625** | **0.8899** | 0 |
+| GPT-SoVITS | 0.8056 | 0.7602 | +4.5GB |
+
+可懂度两者相同（合成后用 ASR 转回文字，都与原句一致）。
+
+所以 **Remotion 视频配音默认走网关**，GPT-SoVITS 保留为备选：
+
+```powershell
+cd D:\project\FORai\voice-clone
+.\generate.ps1                    # 默认 gateway 后端
+.\generate.ps1 -Backend gptsovits # 切回 GPT-SoVITS
+```
+
+好处：少一个 4.5GB 的模型、少一个要开机自启的服务、少一套要维护的依赖。
 
 ---
 
