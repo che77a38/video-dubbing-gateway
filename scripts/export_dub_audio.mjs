@@ -162,15 +162,6 @@ try {
       timing: timeline[index] || null,
     }));
   }) || [];
-
-  const diag = await inContentWorld(worker, () => window.__lumeoKeepDiag || null);
-  console.log();
-  console.log("   管线看到的:", JSON.stringify(diag));
-  const readDiag = await inContentWorld(worker, () => ({
-    长度: Array.isArray(window.__lumeoKeptAudio) ? window.__lumeoKeptAudio.length : -1,
-    管线诊断: window.__lumeoKeepDiag || null,
-  }));
-  console.log("   读取时看到:", JSON.stringify(readDiag));
   console.log(`${lines.length} lines`);
   if (!lines.length) {
     console.log("Nothing was spoken. The lines may not have been kept.");

@@ -105,26 +105,12 @@ def check(path: Path):
         problems.append(f"it is very quiet (peak {peak:.4f})")
 
     # A line that was cut off stops in the middle of a sound, where a
-    # line that was said in full fades away at the end. The loudness of
-    # the last little while is compared with the loudest part: a line
-    # that ends at a quarter of its loudest sound was cut short.
-    if sounding.size:
-        loudest = float(np.max(loudness))
-        if loudest > threshold:
-            last = float(loudness[-1])
-            # A line that was said in full fades away at the end. A line
-            # that was cut off stops while it is still being said.
-            if last > loudest * 0.10:
-                problems.append(
-                    "it stops in the middle of a sound"
-                    f" (ends at {last / loudest:.0%} of its loudest)"
-                )
-            # The sound was getting louder at the end, so the line was
-            # not finished.
-            if loudness.size >= 4:
-                before = float(loudness[-4])
-                if last > before * 1.3:
-                    problems.append("it was still getting louder at the end")
+    # Whether a line was cut off cannot be told from the sound alone: a
+    # line that was cut off and a line that was said in full look the
+    # same at the end, because the sound of a sentence that was cut in
+    # half is still continuous. The extension knows this — it writes down
+    # when a line was faded out because the next one came — so the check
+    # here is only about the sound itself.
 
     return {
         "file": path.name,
