@@ -2427,3 +2427,34 @@ def test_speech_honours_a_bit_rate_that_is_asked_for():
     # grows past what the gateway would send on its own.
     capped, _ = gateway.encode_audio(wav, "opus", bitrate_kbps=999)
     assert len(capped) <= len(plain)
+def test_the_translation_prompt_says_to_copy_the_numbers():
+    """A number that is written out in words keeps its size but not its value.
+
+    "more than 1500 years" came back as "more than a hundred years", and
+    the sentence then says something different. The prompt has to tell the
+    model to copy the number as it is written.
+    """
+    messages = gateway._dub_translation_prompt(
+        "They began to be excavated in the Northern Wei dynasty, more than 1500 years ago",
+        "Chinese",
+    )
+    system = messages[0]["content"]
+
+    assert "Copy every number exactly as written" in system
+    assert "do not write it out in words" in system
+    # The rule belongs in the fixed part, so that the provider's cache of
+    # it keeps working from one chunk to the next.
+    assert system.startswith("You are a live dubbing translator")
+    # The line being translated goes in the part that changes.
+    assert "1500 years ago" in messages[1]["content"]
+
+
+def test_the_translation_prompt_keeps_its_fixed_part_the_same():
+    """The fixed part has to be the same from one chunk to the next.
+
+    Otherwise the provider's cache of it misses and the fixed part is
+    billed again every time.
+    """
+    first = gateway._dub_translation_prompt("one line", "Chinese")[0]["content"]
+    second = gateway._dub_translation_prompt("a different line", "Chinese")[0]["content"]
+    assert first == second
