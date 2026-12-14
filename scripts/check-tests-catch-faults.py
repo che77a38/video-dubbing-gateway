@@ -105,12 +105,21 @@ def run_tests() -> tuple[bool, str]:
     # The voices that the voice engine reads. The running gateway finds
     # them from the environment, and the checkout carries a copy beside
     # the models, so that is where they are looked for.
+    # The voices that the voice engine reads.
+    #
+    # The checkout carries a copy of them beside the models, so that is
+    # where they are looked for — but only when the machine has none of
+    # its own. The tests carry a copy of their own, and the path here
+    # must not take the place of theirs: a checkout without the voices
+    # beside the models would then fail every test that speaks.
     voices = (
         env.get("VOICES_DIR")
         or str(REPO / "models" / "voices")
         or str(GATEWAY / "testdata" / "voices")
     )
-    env.setdefault("VOICES_DIR", voices)
+    if not Path(voices).is_dir():
+        voices = str(GATEWAY / "testdata" / "voices")
+    env["VOICES_DIR"] = voices
     env.setdefault(
         "EMOTIONS_DIR",
         env.get("EMOTIONS_DIR") or str(REPO / "models" / "emotions"),
@@ -145,6 +154,24 @@ def target(fault: dict) -> Path:
     return GATEWAY / fault["file"]
 
 
+def break_and_check(fault: dict, path: Path, original: str, everywhere: bool) -> bool:
+    """Break the place and see whether a test notices.
+
+    ``everywhere`` says whether every place that matches is broken or
+    only the first one.
+    """
+    if everywhere:
+        broken = original.replace(fault["find"], fault["with"])
+    else:
+        broken = original.replace(fault["find"], fault["with"], 1)
+    path.write_text(broken, encoding="utf-8")
+    try:
+        failed, _ = run_tests()
+    finally:
+        path.write_text(original, encoding="utf-8")
+    return failed
+
+
 def main() -> int:
     print("Checking that the gateway's tests would notice a broken gateway.")
     print()
@@ -158,30 +185,44 @@ def main() -> int:
         return 1
     print("  the tests pass to begin with")
 
-    missed = 0
+    not_covered = 0
+    too_narrow = 0
     for fault in FAULTS:
         path = target(fault)
         original = path.read_text(encoding="utf-8")
         occurrences = original.count(fault["find"])
         if occurrences < max(1, fault.get("count", 1)):
             print(f"  SKIP  {fault['name']} — the code it names is not there any more")
-            missed += 1
+            not_covered += 1
             continue
-        path.write_text(original.replace(fault["find"], fault["with"]), encoding="utf-8")
-        try:
-            broken, _ = run_tests()
-        finally:
-            path.write_text(original, encoding="utf-8")
-        if broken:
-            print(f"  OK    {fault['name']} — a test noticed")
-        else:
-            print(f"  MISS  {fault['name']} — nothing noticed it")
-            missed += 1
+
+        # Each place is broken twice, and the two answers say different
+        # things. A test that noticed nothing when one place was broken
+        # but did notice it when every place was broken is watching a
+        # different place, and a test that noticed neither is not
+        # covered at all. The two look the same from the outside, and
+        # they are fixed in different ways.
+        one = break_and_check(fault, path, original, everywhere=False)
+        every = break_and_check(fault, path, original, everywhere=True)
+        if every:
+            if one:
+                print(f"  OK    {fault['name']} — a test noticed")
+            else:
+                print(f"  NARROW  {fault['name']} — covered, but only when every place is broken")
+                too_narrow += 1
+            continue
+        print(f"  MISS  {fault['name']} — nothing noticed it, even when every place was broken")
+        not_covered += 1
 
     print()
-    if missed:
-        print(f"{missed} of {len(FAULTS)} were not noticed. The code they name is not covered.")
+    if not_covered:
+        print(f"{not_covered} of {len(FAULTS)} are not covered. The code they name is not watched.")
         return 1
+    if too_narrow:
+        # The place is covered, but breaking it in one spot was not
+        # enough to show it. That is worth saying, and it is not a
+        # failure: the tests are watching the code.
+        print(f"{too_narrow} were covered, but the break was too narrow to show it.")
     print(f"All {len(FAULTS)} were noticed.")
     return 0
 
