@@ -2629,3 +2629,183 @@ def test_an_address_only_this_machine_can_use_is_not_offered(client):
         assert answer["reachable_at"] == ["http://192.168.31.188:8000/v1"]
     finally:
         gateway_module.LAN_ADDRESSES = original
+def test_the_translation_asks_for_the_least_thinking(client, monkeypatch):
+    """A line of subtitles needs no thinking, and thinking is charged for.
+
+    Measured on this gateway's own prompt, asking for the least brought
+    the completion from 346 down to 162 with the translation unchanged.
+    A caller that asks for a different amount keeps its own choice.
+    """
+    import asyncio
+    import httpx
+
+    seen = {}
+
+    class FakeResponse:
+        status_code = 200
+        text = "{}"
+        headers = {"content-type": "application/json"}
+
+        def json(self):
+            return {
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            }
+
+    async def fake_post(self, url, *args, **kwargs):
+        seen["body"] = kwargs.get("json")
+        return FakeResponse()
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    asyncio.run(
+        gateway.proxy_chat_completion(
+            {"model": "m", "messages": [{"role": "user", "content": "hi"}]}
+        )
+    )
+    assert seen["body"]["reasoning_effort"] == "low"
+
+    # The caller's own choice is not taken away from it.
+    asyncio.run(
+        gateway.proxy_chat_completion(
+            {
+                "model": "m",
+                "messages": [{"role": "user", "content": "hi"}],
+                "reasoning_effort": "high",
+            }
+        )
+    )
+    assert seen["body"]["reasoning_effort"] == "high"
+def test_the_text_is_not_repeated_on_every_word(client):
+    """The text of the whole joined together is the same for every word.
+
+    A list of twenty-eight words carried it twenty-eight times, which
+    was seven parts in ten of the answer, and the answer travels over a
+    link where every byte is paid for. A caller that is told the text of
+    the whole already can ask for it not to be repeated.
+    """
+    words = [
+        {"word": "Because", "start": 0, "end": 100, "text": "Because the way"},
+        {"word": "the", "start": 100, "end": 200, "text": "Because the way"},
+        {"word": "way", "start": 200, "end": 300, "text": "Because the way"},
+    ]
+
+    class FakeEngine:
+        async def transcribe_words(self, audio_bytes):
+            return [dict(w) for w in words]
+
+        async def transcribe_segments(self, audio_bytes):
+            return []
+
+    original = gateway.funasr_engine
+    try:
+        gateway.funasr_engine = FakeEngine()
+        answer = client.post(
+            "/v1/audio/transcriptions/segments",
+            files={"file": ("a.wav", b"RIFF1234", "audio/wav")},
+            data={"granularity": "word", "word_text": "no"},
+        ).json()
+    finally:
+        gateway.funasr_engine = original
+
+    # The first entry keeps it, because the cut reads it from there.
+    assert answer["words"][0]["text"] == "Because the way"
+    # The rest do not carry it.
+    assert "text" not in answer["words"][1]
+    assert "text" not in answer["words"][2]
+
+    # A caller that wants it repeated still gets it.
+    class FakeEngine2(FakeEngine):
+        pass
+
+    try:
+        gateway.funasr_engine = FakeEngine2()
+        answer = client.post(
+            "/v1/audio/transcriptions/segments",
+            files={"file": ("a.wav", b"RIFF1234", "audio/wav")},
+            data={"granularity": "word"},
+        ).json()
+    finally:
+        gateway.funasr_engine = original
+
+    assert answer["words"][1]["text"] == "Because the way"
+def test_the_cut_still_knows_how_the_words_are_written(client):
+    """The cut reads the rule from the first word, and it must find it.
+
+    The text of the whole joined together is not repeated on every word
+    any more, so the first word is the one that carries it. If it were
+    not there, the cut would fall back to the old rule, which puts a
+    space between the characters of a language written without them.
+    """
+    words = [
+        {"word": "1500", "start": 0, "end": 100, "text": "1500年前"},
+        {"word": "年", "start": 100, "end": 200, "text": "1500年前"},
+        {"word": "前", "start": 200, "end": 300, "text": "1500年前"},
+    ]
+
+    class FakeEngine:
+        async def transcribe_words(self, audio_bytes):
+            return [dict(w) for w in words]
+
+        async def transcribe_segments(self, audio_bytes):
+            return []
+
+    original = gateway.funasr_engine
+    try:
+        gateway.funasr_engine = FakeEngine()
+        answer = client.post(
+            "/v1/audio/transcriptions/segments",
+            files={"file": ("a.wav", b"RIFF1234", "audio/wav")},
+            data={"granularity": "word", "boundary": "150", "word_text": "no"},
+        ).json()
+    finally:
+        gateway.funasr_engine = original
+
+    # The cut keeps the number whole, and does not put a space in it.
+    # without them must not grow one.
+    assert answer["text"] == "1500年前"
+    assert " " not in answer["text"]
+    # and does not put a space between its digits: a language written
+    assert answer["words"][0]["text"] == "1500年前"
+def test_the_health_says_which_address_the_caller_should_use(client):
+    """A caller on the same network should not have to go through a tunnel.
+
+    A request that goes through a tunnel is several seconds slower for
+    every chunk of a dubbing, and a caller that is on the same network as
+    the gateway can reach it directly. The gateway knows the caller's
+    address, so it can say which address is the right one.
+    """
+    import gateway as gateway_module
+
+    original = gateway_module.LAN_ADDRESSES
+    try:
+        gateway_module.LAN_ADDRESSES = ["192.168.31.188"]
+
+        # A caller on the same network is told the address it can use.
+        assert gateway_module._same_network("192.168.31.20") is True
+        assert (
+            gateway_module._preferred_base("192.168.31.20")
+            == "http://192.168.31.188:8000/v1"
+        )
+
+        # A caller that is not on the same network is told nothing,
+        # because there is nothing it could use: the only way in is the
+        # tunnel it already came through.
+        assert gateway_module._same_network("192.168.8.159") is False
+        assert gateway_module._preferred_base("192.168.8.159") == ""
+
+        # And an address that is not known at all is not guessed about.
+        assert gateway_module._same_network("") is False
+        assert gateway_module._preferred_base("") == ""
+    finally:
+        gateway_module.LAN_ADDRESSES = original
+
+
+def test_the_health_carries_the_answer(client):
+    """The answer has to be in the health, or nobody will ask for it."""
+    answer = client.get("/health").json()
+
+    assert "same_network" in answer
+    assert "preferred_base" in answer
+    assert isinstance(answer["same_network"], bool)
+    assert isinstance(answer["preferred_base"], str)

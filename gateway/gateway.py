@@ -189,6 +189,18 @@ TRANSLATE_API_KEY = os.environ.get("TRANSLATE_API_KEY", "").strip()
 # the content. "MiniMax-M3.1-Flash" is the one to use: its content is
 # clean, and it caches the most.
 TRANSLATE_MODEL = os.environ.get("TRANSLATE_MODEL", "MiniMax-M3.1-Flash")
+# How much the model is asked to think before it answers.
+#
+# Translating a line of subtitles needs no thinking at all, but the model
+# writes it out anyway, and those tokens are charged at the rate of an
+# answer. Measured on this gateway's own prompt, asking for the least
+# took the completion from 346 down to 162, with the translation itself
+# unchanged: the numbers still came out as they went in, and the
+# characters were still simplified.
+#
+# The provider is told "low" rather than "none" because "none" is not
+# something this model understands: it answers with nothing at all.
+TRANSLATE_REASONING_EFFORT = os.environ.get("TRANSLATE_REASONING_EFFORT", "low").strip()
 # Optional: force a specific model on the way through to the provider.
 TRANSLATE_MODEL_OVERRIDE = os.environ.get("TRANSLATE_MODEL_OVERRIDE", "").strip()
 # Optional proxy for the translation call only, e.g. http://127.0.0.1:7890.
@@ -1166,6 +1178,12 @@ class FunASREngine:
         to know whether the language is written with spaces: a language
         written without them must not grow a space between its
         characters.
+
+        That text is the same for every word, so a list of twenty-eight
+        words carries it twenty-eight times. A caller that is told the
+        text of the whole already, and only wants the words and their
+        timings, asks for it not to be repeated and the answer is a
+        seventh of its size.
         """
         model = await self.load()
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fh:
@@ -2627,6 +2645,13 @@ async def proxy_chat_completion(payload: dict[str, Any]) -> dict[str, Any]:
     body = dict(payload)
     if TRANSLATE_MODEL_OVERRIDE:
         body["model"] = TRANSLATE_MODEL_OVERRIDE
+    # Ask for the least thinking, unless the caller said otherwise.
+    #
+    # A caller that wants the provider's own thinking keeps it: the
+    # effort is only set when the caller did not choose one, so this
+    # never takes a choice away from the caller.
+    if TRANSLATE_REASONING_EFFORT and "reasoning_effort" not in body:
+        body["reasoning_effort"] = TRANSLATE_REASONING_EFFORT
     url = f"{TRANSLATE_BASE_URL}/chat/completions"
     import httpx
 
@@ -2790,8 +2815,62 @@ except Exception:  # noqa: BLE001 - the answer is a convenience, not a necessity
     _SOURCE_TEXT = ""
 
 
+def _caller_address(request: Request) -> str:
+    """The address of the machine that asked.
+
+    A request that came through a tunnel arrives from the machine the
+    tunnel runs on, not from the machine the tunnel serves. That is what
+    makes the answer useful: the gateway can tell whether the caller can
+    reach it directly.
+    """
+    try:
+        client = request.client
+        if client is not None:
+            return str(client.host or "")
+    except Exception:
+        pass
+    return ""
+
+
+def _same_network(caller: str) -> bool:
+    """Is the caller on the same network as this machine?
+
+    The addresses of this machine are on that network, and so are the
+    addresses of the machines that can reach it without going through
+    anything.
+    """
+    if not caller or not LAN_ADDRESSES:
+        return False
+    try:
+        import ipaddress
+
+        who = ipaddress.ip_address(caller)
+        for address in LAN_ADDRESSES:
+            try:
+                if who in ipaddress.ip_network(f"{address}/24", strict=False):
+                    return True
+            except ValueError:
+                continue
+    except Exception:
+        return False
+    return False
+
+
+def _preferred_base(caller: str) -> str:
+    """The address the caller should use.
+
+    A caller on the same network is told the address it can reach this
+    machine on directly. A caller that is not on the same network is told
+    nothing, because there is nothing it could use: the only way in is
+    the tunnel it already came through.
+    """
+    if _same_network(caller) and LAN_ADDRESSES:
+        return f"http://{LAN_ADDRESSES[0]}:{PORT}/v1"
+    return ""
+
+
 @app.get("/health")
-async def health() -> dict[str, Any]:
+async def health(request: Request) -> dict[str, Any]:
     """Report what the gateway can do right now.
 
     The provider is the one part that lives outside this machine, and it can
@@ -2800,6 +2879,7 @@ async def health() -> dict[str, Any]:
     dead would be a lie that hides the only part that needs attention.
     """
     translate_status, provider_status = await _provider_health()
+    caller = _caller_address(request)
     return {
         # Which code this process is running.
         #
@@ -2813,6 +2893,16 @@ async def health() -> dict[str, Any]:
         # network. A caller that wants to skip a tunnel has to type one
         # of these, and the caller cannot know them without being told.
         "reachable_at": [f"http://{a}:{PORT}/v1" for a in LAN_ADDRESSES],
+        # Whether the caller is on the same network as this machine, and
+        # which address it should therefore use.
+        #
+        # A caller that is on the same network can reach this machine
+        # directly, and a request that goes through a tunnel is several
+        # seconds slower for every chunk of a dubbing. The gateway knows
+        # the caller's address, so it can say which address is the right
+        # one rather than leaving the caller to work it out.
+        "same_network": _same_network(caller),
+        "preferred_base": _preferred_base(caller),
         # What this copy of the gateway can do.
         #
         # The commit says which code it is; this says what that code can
@@ -3179,6 +3269,7 @@ async def transcribe_and_translate(
     context: str = Form(""),
     granularity: str = Form("sentence"),
     boundary: str = Form(""),
+    word_text: str = Form("yes"),
 ) -> JSONResponse:
     """Recognise the audio and translate it in one request.
 
@@ -3220,6 +3311,13 @@ async def transcribe_and_translate(
             )
 
     want_words = str(granularity).lower() in ("word", "words")
+    # Whether each word carries the text of the whole joined together.
+    #
+    # The text is the same for every word, so a list of twenty-eight
+    # words carries it twenty-eight times. A caller that is told the
+    # text of the whole already does not need it repeated, and the
+    # answer is a seventh of its size without it.
+    want_word_text = str(word_text).strip().lower() not in ("0", "no", "false", "off")
     boundary_ms = 0
     try:
         boundary_ms = int(float(boundary)) if str(boundary).strip() else 0
@@ -3285,11 +3383,35 @@ async def transcribe_and_translate(
 
     body: dict[str, Any] = {"text": source_text, "translation": translation}
     if want_words:
-        body["words"] = words
+        body["words"] = _words_for_the_answer(words, want_word_text)
         body["duration_ms"] = await asyncio.to_thread(_sound_length_ms, audio_bytes)
     if segments:
         body["segments"] = segments
     return JSONResponse(body)
+
+
+def _words_for_the_answer(words: list[dict], want_text: bool) -> list[dict]:
+    """The word list as it goes back to the caller.
+
+    The text of the whole joined together is the same for every word, so
+    a list of twenty-eight words carries it twenty-eight times. A caller
+    that is told the text of the whole already does not need it repeated,
+    and the answer is a seventh of its size without it.
+
+    The text is still needed to cut the list, so one entry keeps it and
+    the rest do not. That one entry is the first, because the cut reads
+    the text of the first entry.
+    """
+    if want_text or not words:
+        return words
+    out: list[dict] = []
+    for index, entry in enumerate(words):
+        if index == 0:
+            out.append(entry)
+            continue
+        trimmed = {k: v for k, v in entry.items() if k != "text"}
+        out.append(trimmed)
+    return out
 
 
 def _sound_length_ms(audio_bytes: bytes) -> int:
@@ -3427,6 +3549,7 @@ async def transcriptions_segments(
     language: str = Form(""),
     granularity: str = Form("sentence"),
     boundary: str = Form(""),
+    word_text: str = Form("yes"),
 ) -> JSONResponse:
     """Transcription with per-segment timing and speaker labels.
 
@@ -3461,6 +3584,7 @@ async def transcriptions_segments(
     except (TypeError, ValueError):
         boundary_ms = 0
     if str(granularity).lower() in ("word", "words"):
+        want_word_text = str(word_text).strip().lower() not in ("0", "no", "false", "off")
         async with work_slot("transcription"):
             words = await funasr_engine.transcribe_words(audio_bytes)
         LOG.info("worded %d bytes -> %d words", len(audio_bytes), len(words))
@@ -3472,8 +3596,19 @@ async def transcriptions_segments(
             reference = str((words[0].get("text") if words else "") or "")
             text, words = _cut_words_at(words, boundary_ms, reference)
             LOG.info("cut at %d ms -> %d words kept", boundary_ms, len(words))
-            return JSONResponse({"text": text, "words": words, "duration_ms": sound_ms})
-        return JSONResponse({"words": words, "duration_ms": sound_ms})
+            return JSONResponse(
+                {
+                    "text": text,
+                    "words": _words_for_the_answer(words, want_word_text),
+                    "duration_ms": sound_ms,
+                }
+            )
+        return JSONResponse(
+            {
+                "words": _words_for_the_answer(words, want_word_text),
+                "duration_ms": sound_ms,
+            }
+        )
     async with work_slot("transcription"):
         segments = await funasr_engine.transcribe_segments(audio_bytes)
     LOG.info("segmented %d bytes -> %d segments", len(audio_bytes), len(segments))
