@@ -59,6 +59,23 @@ powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
 Get-Service LumeoDubbingGateway, LumeoAsrService
 ```
 
+### 装完之后就不要再手动启动了
+
+**服务会占着 8000 和 8010 这两个端口。**
+**`run-native.ps1` 不检查端口是不是已经有人占着 ——
+手动再跑一个，第二个进程绑不上端口，报出来的是一个跟「服务好好地在跑」毫不相干的错。**
+
+**装好之后：**
+```powershell
+# 改了代码之后
+cd D:\project\FORai\video-dubbing-gateway
+git pull
+Restart-Service LumeoDubbingGateway     # 不要用 run-native.ps1
+```
+
+**（调试的时候确实要手动跑 —— 那就先把服务停掉：
+`Stop-Service LumeoDubbingGateway`，跑完再 `Start-Service`。）**
+
 脚本会做这些事：
 
 1. **解析 ffmpeg 的绝对路径并写进 `.env` 的 `FFMPEG_DIR`**
