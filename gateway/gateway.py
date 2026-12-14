@@ -3474,11 +3474,14 @@ async def _speech_streaming(
                 )
                 if payload:
                     yield payload
-            # WAV carries its header in front of the samples, but the length
-            # is only known once the last chunk arrived, so the file is
-            # assembled here.
+            # WAV carries its header in front of the samples, and Opus
+            # travels inside an Ogg container; neither can be made of
+            # pieces. The length is only known once the last chunk
+            # arrived, so the file is assembled here.
             if fmt == "wav" and state.get("wav_frames"):
                 yield await asyncio.to_thread(_assemble_wav_stream, state, AUDIO_SAMPLE_RATE)
+            elif fmt == "opus" and state.get("wav_frames"):
+                yield await asyncio.to_thread(_assemble_opus_stream, state, AUDIO_SAMPLE_RATE)
         finally:
             if not producer.done():
                 producer.cancel()
@@ -3564,12 +3567,47 @@ def _encode_stream_chunk(
             return encoded, "audio/mpeg"
         # No encoder at all: fall through to wav.
 
+    if fmt == "opus":
+        # Opus travels inside an Ogg container, and a container cannot be
+        # made of pieces: each piece would carry its own header and no
+        # decoder can read them one after the other. So the frames are
+        # collected and the container is assembled at the end, the same
+        # way a WAV is.
+        #
+        # The extension asks for Opus and it may ask for a stream, so a
+        # stream of Opus that comes back empty is a thing that happens.
+        if state is not None:
+            state.setdefault("wav_frames", []).append(frames)
+            return b"", "audio/ogg;codecs=opus"
+        chunk_wav = _write_wav(rate, 1, frames)
+        encoded = _ffmpeg_encode(chunk_wav, "opus")
+        if encoded is not None:
+            return encoded, "audio/ogg;codecs=opus"
+        return chunk_wav, "audio/wav"
+
     # WAV needs one header for the whole stream, so the frames are collected
     # and the file is assembled at the end.
     if state is not None:
         state.setdefault("wav_frames", []).append(frames)
         return b"", "audio/wav"
     return _write_wav(rate, 1, frames), "audio/wav"
+
+
+def _assemble_opus_stream(state: dict[str, Any], rate: int) -> bytes:
+    """Put the collected frames into one Ogg container.
+
+    Opus cannot travel as a sequence of pieces: each piece would be its
+    own Ogg file. So the whole thing is encoded once, at the end.
+    """
+    frames = b"".join(state.get("wav_frames") or [])
+    if not frames:
+        return b""
+    wav_bytes = _write_wav(rate, 1, frames)
+    encoded = _ffmpeg_encode(wav_bytes, "opus")
+    if encoded is None:
+        LOG.warning("opus encoding unavailable; the stream falls back to WAV")
+        return wav_bytes
+    return encoded
 
 
 def _strip_id3(mp3_bytes: bytes) -> bytes:

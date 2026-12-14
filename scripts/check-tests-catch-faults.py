@@ -65,6 +65,19 @@ FAULTS = [
         "only_one": True,
     },
     {
+        "name": "the stream of Opus carries the container",
+        "file": "gateway.py",
+        # The stream of Opus came back empty, because the path had no
+        # Opus in it and fell through to the one that collects the
+        # frames for the end.
+        # The frames are collected for the end and the container is
+        # assembled there. Without that the stream comes back empty.
+        "find": 'elif fmt == "opus" and state.get("wav_frames"):\n                yield await asyncio.to_thread(_assemble_opus_stream, state, AUDIO_SAMPLE_RATE)',
+        "with": 'elif False:\n                yield await asyncio.to_thread(_assemble_opus_stream, state, AUDIO_SAMPLE_RATE)',
+        "expect": 'elif fmt == "opus" and state.get("wav_frames"):',
+        "count": 0,
+    },
+    {
         "name": "the text that goes with the words is not broken up",
         "file": "gateway.py",
         "find": "joined = _join_words_by_reference(",

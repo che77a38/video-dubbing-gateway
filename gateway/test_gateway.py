@@ -495,6 +495,24 @@ def test_stream_carries_exactly_one_container_header(client, _stub_models):
         assert wf.getnframes() > 0
 
 
+def test_stream_opus_carries_the_container(client, _stub_models):
+    """A stream of Opus must carry the container.
+
+    The extension asks for Opus and it may ask for a stream, and a
+    stream that comes back empty is worse than one that comes back
+    wrong: nothing says what went wrong.
+    """
+    with client.stream(
+        "POST",
+        "/audio/speech",
+        json={"input": "流式 Opus", "voice_id": "zh_female_1", "stream": True, "response_format": "opus"},
+    ) as response:
+        assert response.status_code == 200
+        body = b"".join(response.iter_bytes())
+    assert body, "the Opus stream was empty"
+    assert body[:4] == b"OggS", body[:16]
+
+
 def test_stream_mp3_has_one_id3_tag(client, _stub_models):
     """Only the first chunk of an mp3 stream may carry an ID3 tag."""
     with client.stream(
