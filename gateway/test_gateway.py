@@ -922,6 +922,27 @@ def test_request_without_token_is_rejected(client, secured_gateway):
     assert "token" in response.json()["detail"].lower()
 
 
+def test_every_endpoint_that_takes_audio_needs_the_token(client, secured_gateway):
+    """A token is asked for on every path that carries audio.
+
+    The paths were added one at a time, and a path that was not in the
+    list when the check was written would answer without one. The list is
+    here so that a new path has to be put in it.
+    """
+    wav = _make_wav(b"chunk")
+    for path in (
+        "/audio/transcriptions",
+        "/audio/transcriptions/segments",
+        "/audio/transcribe-and-translate",
+    ):
+        response = client.post(
+            path,
+            files={"file": ("chunk.wav", wav, "audio/wav")},
+        )
+        assert response.status_code == 401, f"{path} answered without a token"
+        assert "token" in response.json()["detail"].lower()
+
+
 def test_request_with_wrong_token_is_rejected(client, secured_gateway):
     response = client.get("/v1/voices", headers={"Authorization": "Bearer wrong"})
     assert response.status_code == 401
@@ -1959,6 +1980,49 @@ def test_words_that_carry_no_spaces_are_joined_by_the_text_alongside_them():
     assert gateway._join_words(["Because", ".", "the"], "Because. the") == (
         "Because. the"
     )
+
+
+def test_the_words_carry_the_times_they_were_heard_at():
+    """The times of the words have to be the times they were heard at.
+
+    A caller that joins two recordings cuts at the times, so a word that
+    is given the wrong time lands on the wrong side of the cut.
+
+    The engine is asked directly, rather than through the endpoint. An
+    endpoint test with a fake engine would only prove that a fake is
+    passed on unchanged, and the times are worked out inside the engine.
+    """
+    import asyncio
+
+    class FakeModel:
+        def generate(self, **kwargs):
+            return [
+                {
+                    "text": "Because the way",
+                    "words": ["Because", "the", "way"],
+                    "timestamp": [[750, 930], [930, 1050], [1100, 1400]],
+                }
+            ]
+
+    engine = gateway.FunASREngine.__new__(gateway.FunASREngine)
+    engine._model = FakeModel()
+    engine._lock = None
+
+    async def fake_load():
+        return engine._model
+
+    engine.load = fake_load
+
+    words = asyncio.get_event_loop().run_until_complete(
+        engine.transcribe_words(b"RIFFfake")
+    )
+
+    times = [(w["word"], w["start"], w["end"]) for w in words]
+    assert times == [
+        ("Because", 750, 930),
+        ("the", 930, 1050),
+        ("way", 1100, 1400),
+    ]
 
 
 def test_the_words_can_be_asked_for_with_their_own_timings(client, monkeypatch):
