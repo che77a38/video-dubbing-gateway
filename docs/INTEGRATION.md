@@ -74,8 +74,26 @@ curl -X POST http://127.0.0.1:8000/audio/transcriptions \
 |---|---|---|---|---|
 | `file` | 文件 | **是** | — | |
 | `language` | string | 否 | 空 | |
-| `granularity` | string | 否 | `sentence` | |
+| `granularity` | string | 否 | `sentence` | `word` 时返回逐词时间戳 |
 | `boundary` | string | 否 | 空 | 在指定的毫秒数处截断 |
+| `word_text` | string | 否 | `yes` | `no` 时每个词不再重复整段文本 |
+
+**`word_text` 为什么存在：**
+
+`granularity=word` 时，每个词都带着一段 `"text"`，那是**所有词拼起来的
+整段话**。二十八个词就是同一段话重复二十八遍 —— 占整个回答的七成，
+而回答要穿过隧道，每一字节都要付钱。
+
+已经拿到了整段文本的调用方（比如扩展，它用的是网关切好的 `text`）不需要
+它重复，可以传 `word_text=no`：
+
+```
+带重复：6368 字节
+不带  ：1535 字节      （省 76%）
+```
+
+**切分不受影响**：整段文本仍然在顶层的 `text` 里，第一个词仍然带着它 ——
+**切的时候要从那里读规则**（这个语言有没有空格、「1500」是一个数还是四个数字）。
 
 **响应**（`start`/`end` 单位是**毫秒**，起点是音频开头）：
 
@@ -108,6 +126,7 @@ curl -X POST http://127.0.0.1:8000/audio/transcriptions \
 | `context` | string | 否 | 空 | 上下文，供消歧 |
 | `granularity` | string | 否 | `sentence` | `word` 时额外返回 `words` |
 | `boundary` | string | 否 | 空 | 翻译前在第 N 毫秒处截断 |
+| `word_text` | string | 否 | `yes` | `no` 时每个词不再重复整段文本 |
 
 **响应**：
 
@@ -117,6 +136,20 @@ curl -X POST http://127.0.0.1:8000/audio/transcriptions \
   "translation": "Hello everyone, today we're going to talk about the differences between fiber-optic networking and broadband."
 }
 ```
+
+### 翻译这一步要花多少
+
+**翻译一行字幕不需要推理，但模型会自己推理一遍，而那些 token 按答案的价算。**
+**实测（本网关自己的提示词）：**
+```
+不加 reasoning_effort：completion 346，推理 317
+加了 reasoning_effort=low：completion 162，推理 132
+```
+**省一半多，而译文没有变**（数字照抄、简体、编号行都在）。
+
+**由 `TRANSLATE_REASONING_EFFORT` 控制，默认 `low`。**
+**只能用 `low`：`none`、`disable`、`off` 这个模型听不懂，会返回空。**
+**调用方自己在请求里指定了的时候，用调用方的 —— 网关是默认，不是强制。**
 
 ## 1.4 `POST /audio/speech` — 配音合成
 
@@ -181,15 +214,58 @@ OpenAI 形状，透传给 MiniMax。
 ```json
 {
   "ok": true,
+  "commit": "0038ed2",
+  "started_at": 1797269820.01753,
+  "reachable_at": ["http://192.168.31.188:8000/v1"],
+  "same_network": true,
+  "preferred_base": "http://192.168.31.188:8000/v1",
+  "can": {
+    "boundary": true, "duration_ms": true, "words_by_reference": true,
+    "numbers_copied": true, "simplified_characters": true
+  },
+  "whisper": {"model": "...", "device": "cuda:0", "compute_type": "float16"},
   "asr": {
     "engine": "funasr",
     "funasr": {"model": "iic/SenseVoiceSmall", "vad_model": "fsmn-vad",
                "punc_model": "ct-punc", "device": "cuda:0"}
   },
   "indextts": {"enabled": true, "version": "2.5"},
-  "translate": {"status": "ok", "provider_status": 200}
+  "concurrency": {"translation": 8},
+  "warmup": {"ready": true},
+  "translate": {"status": "ok", "provider_status": 200},
+  "voices": ["zh_female_1", "..."],
+  "cache_mb": 101.7,
+  "usage": {"plan_exhausted": false, "billed_tokens_estimate": 1432494}
 }
 ```
+
+### 该用哪个地址
+
+| 字段 | 意思 |
+|---|---|
+| `reachable_at` | 这台机器在局域网上能被用到的地址清单 |
+| `same_network` | 问它的那台机器是不是跟它在同一个网段 |
+| `preferred_base` | 它认为该用的地址；不在同一网段时是空字符串 |
+
+**穿隧道过来的请求，来源地址是隧道那台机器的地址 —— 所以网关能判断出
+「问我的这台就在我旁边」。** 一条走隧道的请求比一条直连的慢好几秒，
+而每一块配音都要走一遍。调用方拿到 `preferred_base` 就可以改走直连。
+
+**不在同一个网段时 `preferred_base` 是空的 —— 因为给了也连不上，
+给一个用不了的地址比不给更坏。**
+
+### `usage.plan_exhausted`
+
+**供应商的额度用完时为 `true`。** 供应商的套餐上限是多少，网关不知道
+（它没有查询这个的接口），所以这里报的是供应商自己说的话，而不是一个
+网关算出来的数。额度用完时翻译这一步会返回 **402**，而不是 429 ——
+429 的意思是「等一等可能会好」，而额度用完等多久都没用。
+
+### `can`
+
+**这一份代码能做什么。** `commit` 说「是哪一版」，`can` 说「这一版能做什么」，
+而实测的那一栏说「它实际上做不做得到」。三样都要看：一份自称支持
+其实不支持的服务器，比一个什么都不说的更糟。
 
 ## 1.8 `GET /v1/translate-check` — 翻译链路自检
 

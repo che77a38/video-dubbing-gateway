@@ -2772,3 +2772,43 @@ def test_the_health_carries_the_answer(client):
     assert "preferred_base" in answer
     assert isinstance(answer["same_network"], bool)
     assert isinstance(answer["preferred_base"], str)
+def test_the_health_in_the_manual_names_the_fields_that_are_there(client):
+    """The manual shows a copy of what the health answers.
+
+    A field that is in the manual and not in the answer is a field a
+    caller will wait for and never get. A field that is in the answer and
+    not in the manual is one the caller will not know about.
+    """
+    from pathlib import Path
+
+    doc = Path(__file__).resolve().parent.parent / "docs" / "INTEGRATION.md"
+    text = doc.read_text(encoding="utf-8")
+
+    # The copy of the health that the manual shows.
+    start = text.find("## 1.7")
+    assert start >= 0, "the manual has no section about the health"
+    section = text[start:]
+    end = section.find("\n## ", 1)
+    if end > 0:
+        section = section[:end]
+
+    blocks = re.findall(r"```json\n(.*?)```", section, re.DOTALL)
+    assert blocks, "the manual shows no copy of the health"
+
+    names: set[str] = set()
+    for block in blocks:
+        try:
+            shown = json.loads(block)
+        except ValueError:
+            continue
+        if isinstance(shown, dict):
+            names |= set(shown.keys())
+
+    answer = client.get("/health").json()
+    absent = names - set(answer.keys())
+    assert not absent, f"the manual names these fields but the health does not have them: {sorted(absent)}"
+
+    # And the other way round: a field the caller would want to know
+    # about is missing from the manual.
+    missing = set(answer.keys()) - names
+    assert not missing, f"the health has these fields but the manual does not name them: {sorted(missing)}"
