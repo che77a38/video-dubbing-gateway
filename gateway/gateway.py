@@ -2815,8 +2815,62 @@ except Exception:  # noqa: BLE001 - the answer is a convenience, not a necessity
     _SOURCE_TEXT = ""
 
 
+def _caller_address(request: Request) -> str:
+    """The address of the machine that asked.
+
+    A request that came through a tunnel arrives from the machine the
+    tunnel runs on, not from the machine the tunnel serves. That is what
+    makes the answer useful: the gateway can tell whether the caller can
+    reach it directly.
+    """
+    try:
+        client = request.client
+        if client is not None:
+            return str(client.host or "")
+    except Exception:
+        pass
+    return ""
+
+
+def _same_network(caller: str) -> bool:
+    """Is the caller on the same network as this machine?
+
+    The addresses of this machine are on that network, and so are the
+    addresses of the machines that can reach it without going through
+    anything.
+    """
+    if not caller or not LAN_ADDRESSES:
+        return False
+    try:
+        import ipaddress
+
+        who = ipaddress.ip_address(caller)
+        for address in LAN_ADDRESSES:
+            try:
+                if who in ipaddress.ip_network(f"{address}/24", strict=False):
+                    return True
+            except ValueError:
+                continue
+    except Exception:
+        return False
+    return False
+
+
+def _preferred_base(caller: str) -> str:
+    """The address the caller should use.
+
+    A caller on the same network is told the address it can reach this
+    machine on directly. A caller that is not on the same network is told
+    nothing, because there is nothing it could use: the only way in is
+    the tunnel it already came through.
+    """
+    if _same_network(caller) and LAN_ADDRESSES:
+        return f"http://{LAN_ADDRESSES[0]}:{PORT}/v1"
+    return ""
+
+
 @app.get("/health")
-async def health() -> dict[str, Any]:
+async def health(request: Request) -> dict[str, Any]:
     """Report what the gateway can do right now.
 
     The provider is the one part that lives outside this machine, and it can
@@ -2825,6 +2879,7 @@ async def health() -> dict[str, Any]:
     dead would be a lie that hides the only part that needs attention.
     """
     translate_status, provider_status = await _provider_health()
+    caller = _caller_address(request)
     return {
         # Which code this process is running.
         #
@@ -2838,6 +2893,16 @@ async def health() -> dict[str, Any]:
         # network. A caller that wants to skip a tunnel has to type one
         # of these, and the caller cannot know them without being told.
         "reachable_at": [f"http://{a}:{PORT}/v1" for a in LAN_ADDRESSES],
+        # Whether the caller is on the same network as this machine, and
+        # which address it should therefore use.
+        #
+        # A caller that is on the same network can reach this machine
+        # directly, and a request that goes through a tunnel is several
+        # seconds slower for every chunk of a dubbing. The gateway knows
+        # the caller's address, so it can say which address is the right
+        # one rather than leaving the caller to work it out.
+        "same_network": _same_network(caller),
+        "preferred_base": _preferred_base(caller),
         # What this copy of the gateway can do.
         #
         # The commit says which code it is; this says what that code can

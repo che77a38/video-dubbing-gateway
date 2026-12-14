@@ -2730,3 +2730,45 @@ def test_the_cut_still_knows_how_the_words_are_written(client):
     assert " " not in answer["text"]
     # and does not put a space between its digits: a language written
     assert answer["words"][0]["text"] == "1500年前"
+def test_the_health_says_which_address_the_caller_should_use(client):
+    """A caller on the same network should not have to go through a tunnel.
+
+    A request that goes through a tunnel is several seconds slower for
+    every chunk of a dubbing, and a caller that is on the same network as
+    the gateway can reach it directly. The gateway knows the caller's
+    address, so it can say which address is the right one.
+    """
+    import gateway as gateway_module
+
+    original = gateway_module.LAN_ADDRESSES
+    try:
+        gateway_module.LAN_ADDRESSES = ["192.168.31.188"]
+
+        # A caller on the same network is told the address it can use.
+        assert gateway_module._same_network("192.168.31.20") is True
+        assert (
+            gateway_module._preferred_base("192.168.31.20")
+            == "http://192.168.31.188:8000/v1"
+        )
+
+        # A caller that is not on the same network is told nothing,
+        # because there is nothing it could use: the only way in is the
+        # tunnel it already came through.
+        assert gateway_module._same_network("192.168.8.159") is False
+        assert gateway_module._preferred_base("192.168.8.159") == ""
+
+        # And an address that is not known at all is not guessed about.
+        assert gateway_module._same_network("") is False
+        assert gateway_module._preferred_base("") == ""
+    finally:
+        gateway_module.LAN_ADDRESSES = original
+
+
+def test_the_health_carries_the_answer(client):
+    """The answer has to be in the health, or nobody will ask for it."""
+    answer = client.get("/health").json()
+
+    assert "same_network" in answer
+    assert "preferred_base" in answer
+    assert isinstance(answer["same_network"], bool)
+    assert isinstance(answer["preferred_base"], str)
