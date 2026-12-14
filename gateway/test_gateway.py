@@ -2466,6 +2466,6 @@ def test_the_content_type_matches_the_container_that_was_sent():
     that trusts the header has to work the container out for itself.
     """
     assert gateway.audio_media_type(b"RIFFxxxxWAVEfmt ") == "audio/wav"
-    assert gateway.audio_media_type(b"OggS\x00\x02....") == "audio/ogg"
+    assert gateway.audio_media_type(b"OggS\x00\x02....") == "audio/ogg;codecs=opus"
     assert gateway.audio_media_type(b"ID3\x04\x00\x00") == "audio/mpeg"
     assert gateway.audio_media_type(b"\xff\xfb\x90\x00") == "audio/mpeg"
