@@ -88,6 +88,14 @@ def main() -> int:
 
     findings = []
 
+    # The order below is deliberate.
+    #
+    # The first two are what the server says about itself, and the last
+    # is what it actually does. A server that says it can do something
+    # and cannot is worse than one that says nothing: the one that says
+    # nothing sends a person looking, and the one that says "yes" does
+    # not.
+    #
     # The server says which commit it is running and what that commit has.
     # The health check is at the root, not under the version.
     root = BASE[: -len("/v1")] if BASE.endswith("/v1") else BASE
