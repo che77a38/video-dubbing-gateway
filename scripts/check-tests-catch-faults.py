@@ -35,12 +35,34 @@ FAULTS = [
     {
         "name": "the token is asked for on every path that carries audio",
         "file": "gateway.py",
+        # The token is asked for on every path that carries audio, and
+        # the paths that carry audio are named here. Breaking the call
+        # in every one of them is what shows that the check watches all
+        # of them; breaking the first one in the file would break the
+        # self-check instead, and the test would not notice.
         "find": "await access_guard(request)",
         "with": "pass  # the token is not asked for",
         "expect": "await access_guard(request)",
-        # Every path that carries audio asks for the token, so every one of
-        # them is broken.
-        "count": 0,
+        # The paths that carry audio, and the one before each of them
+        # says which path it is.
+        "only_after": [
+            '@app.post("/audio/transcriptions")',
+            '@app.post("/audio/transcribe-and-translate")',
+            '@app.post("/audio/transcriptions/segments")',
+            '@app.post("/audio/speech")',
+        ],
+    },
+    {
+        "name": "the token is asked for on the path that carries a recording",
+        "file": "gateway.py",
+        # One path, broken on its own. The check above breaks every path
+        # that carries audio at once; this one breaks a single path, so
+        # a path that was left out of the check shows up.
+        "find": "await access_guard(request)",
+        "with": "pass  # the token is not asked for",
+        "expect": "await access_guard(request)",
+        "only_after": ['@app.post("/audio/transcribe-and-translate")'],
+        "only_one": True,
     },
     {
         "name": "the text that goes with the words is not broken up",
@@ -159,8 +181,15 @@ def break_and_check(fault: dict, path: Path, original: str, everywhere: bool) ->
 
     ``everywhere`` says whether every place that matches is broken or
     only the first one.
+
+    ``only_after`` names the places whose call is to be broken, when the
+    call appears in more places than the test watches. Breaking the call
+    in a path the test does not look at shows nothing, and the answer
+    would be about the break rather than about the tests.
     """
-    if everywhere:
+    if fault.get("only_after"):
+        broken = _break_after(original, fault, only_one=fault.get("only_one", False))
+    elif everywhere:
         broken = original.replace(fault["find"], fault["with"])
     else:
         broken = original.replace(fault["find"], fault["with"], 1)
@@ -170,6 +199,22 @@ def break_and_check(fault: dict, path: Path, original: str, everywhere: bool) ->
     finally:
         path.write_text(original, encoding="utf-8")
     return failed
+
+
+def _break_after(original: str, fault: dict, only_one: bool = False) -> str:
+    """Break the call that follows each of the named places."""
+    out = original
+    for marker in fault["only_after"]:
+        at = out.find(marker)
+        if at < 0:
+            continue
+        found = out.find(fault["find"], at)
+        if found < 0:
+            continue
+        out = out[:found] + fault["with"] + out[found + len(fault["find"]):]
+        if only_one:
+            break
+    return out
 
 
 def main() -> int:
