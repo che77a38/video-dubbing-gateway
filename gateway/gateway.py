@@ -1103,8 +1103,16 @@ class FunASREngine:
             # The whole of it, joined the way it belongs, so a caller
             # that cuts the list can put the words back together without
             # having to know whether the language is written with spaces.
+            #
+            # The way it belongs is the way the recording wrote it: a
+            # number that came back one digit at a time is one number.
+            # Joining it any other way would put a space between the
+            # digits, and the words that are cut afterwards would be cut
+            # with that wrong text as their guide.
             if out:
-                joined = _join_words([w["word"] for w in out], reference_text)
+                joined = _join_words_by_reference(
+                    [w["word"] for w in out], reference_text
+                )
                 for entry in out:
                     entry["text"] = joined
         except Exception:  # noqa: BLE001 - a missing field is not a failure

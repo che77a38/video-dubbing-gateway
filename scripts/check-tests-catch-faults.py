@@ -42,6 +42,14 @@ FAULTS = [
         "count": 0,
     },
     {
+        "name": "the text that goes with the words is not broken up",
+        "file": "gateway.py",
+        "find": "joined = _join_words_by_reference(",
+        "with": "joined = _join_words(",
+        "expect": "joined = _join_words_by_reference(",
+        "count": 1,
+    },
+    {
         "name": "the boundary is used to cut the text",
         "file": "gateway.py",
         "find": "kept = [w for w in words if int(w.get(\"end\") or 0) > boundary_ms]",

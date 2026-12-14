@@ -22,6 +22,7 @@ Reference (Lumeo v2.0.9, pipelines/standard.js):
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -31,6 +32,7 @@ import types
 import wave
 from pathlib import Path
 
+import asyncio
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -2223,6 +2225,34 @@ def test_a_number_is_joined_the_way_the_recording_wrote_it(client, monkeypatch):
     assert reply.status_code == 200
     # The number is one number.
     assert "1500" in reply.json()["words"][3]["text"]
+
+
+def test_the_text_of_the_words_is_not_broken_up(client, monkeypatch):
+    """The text that goes with the words is what a later cut uses.
+
+    Every word carries the whole of the recording, and a caller that cuts
+    the list puts the words back together with that text as its guide.
+    If the text itself has the digits of a number written apart from
+    each other, the cut that is guided by it breaks the number too.
+    """
+    whole = "It was built 1500 years ago"
+
+    class FakeModel:
+        def generate(self, **kwargs):
+            return [{
+                "text": whole,
+                "words": ["It", "was", "built", "1", "5", "0", "0", "years", "ago"],
+                "timestamp": [[30, 90], [150, 210], [330, 390], [750, 870],
+                              [870, 930], [1230, 1290], [1470, 1530],
+                              [1650, 1710], [1950, 2070]],
+            }]
+
+    engine = gateway.FunASREngine.__new__(gateway.FunASREngine)
+    engine._model = FakeModel()
+    words = asyncio.run(engine.transcribe_words(b"RIFFfake"))
+    # The number is one number in the text that goes with the words.
+    assert words[0]["text"] == whole
+    assert "1 5 0 0" not in words[0]["text"]
 
 
 def test_a_cut_in_the_middle_of_a_number_keeps_the_number_whole(client, monkeypatch):
