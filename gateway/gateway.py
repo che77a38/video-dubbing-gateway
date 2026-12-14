@@ -3099,7 +3099,14 @@ def _dub_translation_prompt(
         f"user's message into {target_language}. Output ONLY that "
         "translation. No quotes, no commentary, no explanation, no labels. "
         "Do not translate or repeat the previous transcript. Preserve "
-        "names, brand names, and technical terms verbatim."
+        "names, brand names, and technical terms verbatim. "
+        # A number that is written out in words keeps its size but loses
+        # its value: "more than 1500 years" came back as "more than a
+        # hundred years", and the sentence then says something different.
+        # The rule costs a few words, and the prompt is long enough that a
+        # few words do not show in the time taken.
+        "Copy every number exactly as written. Do not change its size "
+        "and do not write it out in words."
     )
     if context.strip():
         fixed = f"{fixed}\nGlossary / user context: {context.strip()}"
