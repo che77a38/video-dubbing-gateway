@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 import sys
 import tempfile
 from pathlib import Path
@@ -230,8 +231,40 @@ def _break_after(original: str, fault: dict, only_one: bool = False) -> str:
     return out
 
 
+# Where the result of the last run is written down.
+#
+# The run takes several minutes and it says whether the tests would notice
+# a broken gateway. What it found last time, and when, is worth keeping:
+# a run that found nothing may mean the code is covered, or it may mean
+# the run was not made at all. Writing it down tells the two apart.
+RESULT_FILE = REPO / "docs" / "fault-check-last.txt"
+
+
+def write_result(lines):
+    """Write down what this run found and when it ran."""
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        RESULT_FILE.write_text(stamp + "\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as exc:
+        print("  (could not write the result down: %s)" % exc)
+
+
+def read_last_result():
+    """What the last run found, or that there was no last run."""
+    try:
+        return RESULT_FILE.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
 def main() -> int:
     print("Checking that the gateway's tests would notice a broken gateway.")
+    last = read_last_result()
+    if last:
+        print("  the last run was:")
+        for line in last.splitlines():
+            print("    " + line)
+    else:
+        print("  (no run has been written down yet)")
     print()
 
     failed, output = run_tests()
@@ -245,12 +278,14 @@ def main() -> int:
 
     not_covered = 0
     too_narrow = 0
+    lines = []
     for fault in FAULTS:
         path = target(fault)
         original = path.read_text(encoding="utf-8")
         occurrences = original.count(fault["find"])
         if occurrences < max(1, fault.get("count", 1)):
             print(f"  SKIP  {fault['name']} — the code it names is not there any more")
+            lines.append(f"SKIP  {fault['name']}")
             not_covered += 1
             continue
 
@@ -265,23 +300,32 @@ def main() -> int:
         if every:
             if one:
                 print(f"  OK    {fault['name']} — a test noticed")
+                lines.append(f"OK    {fault['name']}")
             else:
                 print(f"  NARROW  {fault['name']} — covered, but only when every place is broken")
+                lines.append(f"NARROW {fault['name']}")
                 too_narrow += 1
             continue
         print(f"  MISS  {fault['name']} — nothing noticed it, even when every place was broken")
+        lines.append(f"MISS  {fault['name']}")
         not_covered += 1
 
     print()
+    summary = []
     if not_covered:
-        print(f"{not_covered} of {len(FAULTS)} are not covered. The code they name is not watched.")
+        summary.append(f"{not_covered} of {len(FAULTS)} are not covered. The code they name is not watched.")
+        print(summary[-1])
+        write_result(lines + summary)
         return 1
     if too_narrow:
         # The place is covered, but breaking it in one spot was not
         # enough to show it. That is worth saying, and it is not a
         # failure: the tests are watching the code.
-        print(f"{too_narrow} were covered, but the break was too narrow to show it.")
-    print(f"All {len(FAULTS)} were noticed.")
+        summary.append(f"{too_narrow} were covered, but the break was too narrow to show it.")
+        print(summary[-1])
+    summary.append(f"All {len(FAULTS)} were noticed.")
+    print(summary[-1])
+    write_result(lines + summary)
     return 0
 
 
