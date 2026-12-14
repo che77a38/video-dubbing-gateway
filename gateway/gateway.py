@@ -1882,9 +1882,21 @@ def audio_media_type(audio: bytes) -> str:
     The MP3 encoder is best-effort: without ffmpeg the gateway still serves
     the raw WAV. Declaring "audio/mpeg" for a WAV payload makes clients pick
     the wrong decoder, so sniff the container instead of assuming.
+
+    Opus travels inside an Ogg container, and its first four bytes are the
+    word "OggS". Saying "audio/mpeg" for that makes a client look for a
+    frame header that is not there, which is why the payload has to be
+    looked at rather than guessed from the format that was asked for.
     """
     if audio[:4] == b"RIFF" and audio[8:12] == b"WAVE":
         return "audio/wav"
+    if audio[:4] == b"OggS":
+        # Opus inside an Ogg container. The type says so, because a client
+        # that reads the container needs to be told it is Opus rather than
+        # another codec that also travels in Ogg.
+        return "audio/ogg;codecs=opus"
+    if audio[:3] == b"ID3" or (len(audio) > 1 and audio[0] == 0xFF and audio[1] & 0xE0 == 0xE0):
+        return "audio/mpeg"
     return "audio/mpeg"
 
 
@@ -3397,7 +3409,7 @@ async def _speech_streaming(
 def _stream_content_type(fmt: str) -> str:
     return {
         "mp3": "audio/mpeg",
-        "opus": "audio/opus",
+        "opus": "audio/ogg;codecs=opus",
         "flac": "audio/flac",
         "wav": "audio/wav",
         "pcm": "audio/L16",
