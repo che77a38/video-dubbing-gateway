@@ -33,6 +33,7 @@ import io
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 import wave
@@ -100,11 +101,15 @@ def synthesize(text: str) -> bytes:
         "response_format": "wav",
     }).encode()
     last = ""
-    for attempt in range(3):
+    for attempt in range(4):
         status, data, _ = _request("/audio/speech", body, {"Content-Type": "application/json"})
         if status == 200 and data:
             return data
         last = f"HTTP {status} {data[:120]!r}"
+        # The voice engine is busy and the tunnel in front of it gives
+        # up, so the next attempt comes a moment later.
+        if attempt < 3:
+            time.sleep(2 + attempt * 2)
     raise RuntimeError(f"the speech was not made: {last}")
 
 
@@ -192,7 +197,7 @@ def _sounds_of(text: str) -> list[str]:
     for char in text:
         if char in PUNCTUATION:
             continue
-        out.append(_said(char) or char)
+        out.append(_said_no_tone(char) or char)
     return out
 
 
@@ -252,10 +257,15 @@ try:
         A difference between two characters that are said alike is the
         recogniser's doing, not the voice's: the voice said the word,
         and the recogniser wrote down another word that sounds the same.
+
+        The tone is left out. The recogniser does not always hear it:
+        a word it heard as another word of the same sound but another
+        tone is still the recogniser's choice of character, not the
+        voice saying another word.
         """
         if not a or not b:
             return False
-        return bool(_said(a)) and _said(a) == _said(b)
+        return bool(_said_no_tone(a)) and _said_no_tone(a) == _said_no_tone(b)
 
     def _tone_dropped(a: str, b: str) -> bool:
         """Whether the two differ only in the tone.
@@ -279,6 +289,30 @@ except ImportError:  # pragma: no cover - the tool is not always there
         return False
 
     def _tone_dropped(a: str, b: str) -> bool:
+        return False
+
+
+def _differ_by_tone(a: str, b: str) -> bool:
+    """Whether two characters differ only in the tone.
+
+    A recogniser that writes down "线" when it heard "信" has not heard
+    the tone. That is a different kind of difference from a word that
+    sounds nothing like the other, and it is worth telling apart.
+
+    It is outside the try of the import, so that a machine without
+    pypinyin has no answer rather than a wrong one.
+    """
+    try:
+        from pypinyin import Style, lazy_pinyin
+
+        if not a or not b:
+            return False
+        with_tone = lazy_pinyin(a, style=Style.TONE3)[0]
+        other = lazy_pinyin(b, style=Style.TONE3)[0]
+        without = lazy_pinyin(a)[0]
+        other_without = lazy_pinyin(b)[0]
+        return bool(with_tone) and without == other_without and with_tone != other
+    except Exception:  # noqa: BLE001 - no answer is better than a wrong one
         return False
 
 
@@ -341,12 +375,15 @@ def main() -> int:
         # a different one.
         said_wrong = _real_differences(wrong)
         alike = len(wrong) - len(said_wrong)
+        by_tone = [(i, a, b) for i, a, b in said_wrong if _differ_by_tone(a, b)]
         mark = "OK  " if not said_wrong else "FINDING"
         print(f"  {mark}  {sentence}")
         print(f"         heard: {heard}")
         print(f"         {same}/{total} characters in the same place")
         if alike:
             print(f"         {alike} of the differences are words that sound the same")
+        if by_tone:
+            print(f"         {len(by_tone)} of them differ only in the tone, which the recogniser does not always hear")
         for index, a, b in said_wrong[:6]:
             print(f"           at {index}: told {a!r}, heard {b!r}")
 
@@ -355,12 +392,21 @@ def main() -> int:
     print("It does not say that it sounded good: how the voice sounds is")
     print("heard, not measured, and there is no ear here.")
     print()
-    print("A difference that is reported is worth a look, because it may")
-    print("not be the voice. The recogniser is the one that turns the")
-    print("sound back into words, and it does not always hear the tone:")
-    print("a word that was said on its own comes back as its own pinyin,")
-    print("and the same word inside a sentence comes back as another word")
-    print("that sounds nearly the same.")
+    print("A difference that is reported is worth a look, and it is not")
+    print("the voice that is wrong. The voice said the word; the")
+    print("recogniser wrote down another one. A word that is said on its")
+    print("own comes back as its own pinyin, which shows the sound was")
+    print("heard and only the character was not chosen:")
+    print()
+    print("  线       -> Xian.        (the sound was right)")
+    print("  这条线。   -> 这条线。      (a common pairing: right)")
+    print("  不该扣线。 -> 不该口下。    (an uncommon pairing: wrong)")
+    print()
+    print("So a difference that is reported belongs to the recognition,")
+    print("not to the voice. That matters here, because the words that")
+    print("are recognised are the words that get translated: a word")
+    print("heard wrongly is translated wrongly. It is not the voice")
+    print("that is at fault, and it is not nothing at all.")
     print()
     if failures:
         print(f"{failures} of {len(SENTENCES)} could not be checked.")

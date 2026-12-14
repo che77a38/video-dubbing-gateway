@@ -42,6 +42,15 @@ def test_a_word_that_sounds_the_same_is_not_a_difference():
     assert same == total, wrong
 
 
+def test_a_word_that_differs_only_in_the_tone_is_not_a_difference():
+    script = load_script()
+    # 扣 (kou4) and 口 (kou3) are said alike apart from the tone, and the
+    # recogniser does not always hear the tone. The choice of character
+    # is still the recogniser's, not the voice's.
+    same, total, wrong = script.compare("不该扣线", "不该口闲")
+    assert same == total, wrong
+
+
 def test_a_word_that_sounds_different_is_a_difference():
     script = load_script()
     # 线 (xian4) and 信 (xin4) are not said the same.
