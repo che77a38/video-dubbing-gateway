@@ -4005,10 +4005,40 @@ async def _warm_up_models() -> None:
         LOG.warning("warm-up: the synthesiser did not come up: %s", exc)
 
 
+def _access_log_config() -> Optional[dict[str, Any]]:
+    """The logging setup, with a time on every access line.
+
+    The stock access line carries the client, the request and the status,
+    but not the time. That means the only way to tell when a request
+    happened is to look at what came after it in the file, which is a
+    guess rather than a reading. The time is put back so the log can be
+    read.
+    """
+    try:
+        import copy
+
+        from uvicorn.config import LOGGING_CONFIG
+
+        config = copy.deepcopy(LOGGING_CONFIG)
+        formatter = config["formatters"]["access"]
+        if isinstance(formatter, dict) and "fmt" in formatter:
+            formatter["fmt"] = "%(asctime)s " + formatter["fmt"]
+        return config
+    except Exception:
+        return None
+
+
 def main() -> None:
     import uvicorn
 
-    uvicorn.run(app, host=HOST, port=PORT, log_level=os.environ.get("LOG_LEVEL", "info").lower())
+    uvicorn.run(
+        app,
+        host=HOST,
+        port=PORT,
+        log_level=os.environ.get("LOG_LEVEL", "info").lower(),
+        access_log=os.environ.get("ACCESS_LOG", "true").lower() not in ("0", "false"),
+        log_config=_access_log_config(),
+    )
 
 
 if __name__ == "__main__":
