@@ -37,7 +37,12 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-os.environ.setdefault("VOICES_DIR", str(Path(__file__).resolve().parent / "testdata" / "voices"))
+# The tests speak, so they need voices. The ones beside this file are used
+# whatever the environment says, because a machine that has the voices of a
+# real installation would otherwise be used for the tests, and a checkout
+# without them would fail every test that speaks. The environment may point
+# elsewhere for the gateway itself; the tests bring their own.
+os.environ["VOICES_DIR"] = str(Path(__file__).resolve().parent / "testdata" / "voices")
 os.environ.setdefault("CACHE_DIR", str(Path(__file__).resolve().parent / "testdata" / "cache"))
 os.environ.setdefault("TRANSLATE_API_KEY", "test-key")
 os.environ.setdefault("TRANSLATE_BASE_URL", "https://api.minimaxi.com/v1")
