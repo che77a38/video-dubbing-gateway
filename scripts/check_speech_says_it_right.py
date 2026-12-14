@@ -153,24 +153,84 @@ PUNCTUATION = "，。！？、；：,.!?;:\u3000 \t\r\n"
 
 
 def compare(told: str, heard: str) -> tuple[int, int, list[tuple[int, str, str]]]:
-    """How many characters are in the same place, and which are not.
+    """How much of what was said came back, and what did not.
 
     Only the characters that are spoken are compared. The punctuation is
     left out, because the recogniser decides for itself where to put it.
+
+    The two are lined up by what they have in common, in order, and not
+    by position. A single word that was heard as another word makes
+    everything after it a position off, and a word that was heard as two
+    words pushes the rest along. Comparing by position would call all
+    of that wrong, when in fact the voice said it.
     """
     told_chars = [c for c in told if c not in PUNCTUATION]
     heard_chars = [c for c in heard if c not in PUNCTUATION]
-    same = 0
+    # The two are lined up by how they sound, so that a word the
+    # recogniser heard as another word that sounds the same does not
+    # push everything after it a position off.
+    same, wrong = _align(_sounds_of(told), _sounds_of(heard))
     total = max(len(told_chars), len(heard_chars))
+    # The differences are given back as the characters they were.
+    characters = []
+    for index, a, b in wrong:
+        told_char = told_chars[index] if index < len(told_chars) else ""
+        heard_char = heard_chars[index] if index < len(heard_chars) else ""
+        characters.append((index, told_char, heard_char))
+    return same, total, characters
+
+
+def _sounds_of(text: str) -> list[str]:
+    """The sounds of the words, one for each character.
+
+    Two characters that are said alike are compared as the same thing,
+    so a difference between them does not count. This is done before
+    the comparison, not after, because a difference in the middle makes
+    everything after it a position off.
+    """
+    out = []
+    for char in text:
+        if char in PUNCTUATION:
+            continue
+        out.append(_said(char) or char)
+    return out
+
+
+def _align(a: list[str], b: list[str]) -> tuple[int, list[tuple[int, str, str]]]:
+    """Line two sequences up by what they have in common, in order.
+
+    The longest common subsequence says how much of one is in the
+    other and in the same order. What is left over is what differs.
+    """
+    rows = len(a) + 1
+    cols = len(b) + 1
+    table = [[0] * cols for _ in range(rows)]
+    for i in range(len(a) - 1, -1, -1):
+        for j in range(len(b) - 1, -1, -1):
+            if a[i] == b[j]:
+                table[i][j] = table[i + 1][j + 1] + 1
+            else:
+                table[i][j] = max(table[i + 1][j], table[i][j + 1])
+    same = table[0][0]
     wrong = []
-    for index in range(total):
-        a = told_chars[index] if index < len(told_chars) else ""
-        b = heard_chars[index] if index < len(heard_chars) else ""
-        if a == b:
-            same += 1
+    i = j = 0
+    while i < len(a) and j < len(b):
+        if a[i] == b[j]:
+            i += 1
+            j += 1
+        elif table[i + 1][j] >= table[i][j + 1]:
+            wrong.append((i, a[i], ""))
+            i += 1
         else:
-            wrong.append((index, a, b))
-    return same, total, wrong
+            wrong.append((i, "", b[j]))
+            j += 1
+    while i < len(a):
+        wrong.append((i, a[i], ""))
+        i += 1
+    while j < len(b):
+        wrong.append((i, "", b[j]))
+        j += 1
+    return same, wrong
 
 
 try:
@@ -222,6 +282,42 @@ except ImportError:  # pragma: no cover - the tool is not always there
         return False
 
 
+def _real_differences(wrong: list[tuple[int, str, str]]) -> list[tuple[int, str, str]]:
+    """The differences that are not two words that sound the same.
+
+    The alignment says a character was left out and another one was put
+    in its place. Those two are one difference: the voice said the
+    first and the recogniser wrote down the second. When the two are
+    said alike, it is the recogniser writing down another word, and the
+    voice said it right.
+    """
+    out = []
+    index = 0
+    while index < len(wrong):
+        here = wrong[index]
+        # A character that was left out, and one that took its place.
+        if here[1] and not here[2]:
+            partner = None
+            for ahead in range(index + 1, min(index + 3, len(wrong))):
+                if not wrong[ahead][1] and wrong[ahead][2]:
+                    partner = wrong[ahead]
+                    break
+            if partner is not None and _sounds_alike(here[1], partner[2]):
+                index += 1
+                continue
+            out.append(here)
+            index += 1
+            continue
+        # A character that was put in where there was none.
+        if not here[1] and here[2]:
+            out.append(here)
+            index += 1
+            continue
+        out.append(here)
+        index += 1
+    return out
+
+
 def main() -> int:
     if not TOKEN:
         print("GATEWAY_TOKEN is needed.")
@@ -243,7 +339,7 @@ def main() -> int:
         # A difference between two characters that are said alike is the
         # recogniser writing down a different word, not the voice saying
         # a different one.
-        said_wrong = [(i, a, b) for i, a, b in wrong if not _sounds_alike(a, b)]
+        said_wrong = _real_differences(wrong)
         alike = len(wrong) - len(said_wrong)
         mark = "OK  " if not said_wrong else "FINDING"
         print(f"  {mark}  {sentence}")
@@ -258,6 +354,13 @@ def main() -> int:
     print("This says that the voice said the words it was given.")
     print("It does not say that it sounded good: how the voice sounds is")
     print("heard, not measured, and there is no ear here.")
+    print()
+    print("A difference that is reported is worth a look, because it may")
+    print("not be the voice. The recogniser is the one that turns the")
+    print("sound back into words, and it does not always hear the tone:")
+    print("a word that was said on its own comes back as its own pinyin,")
+    print("and the same word inside a sentence comes back as another word")
+    print("that sounds nearly the same.")
     print()
     if failures:
         print(f"{failures} of {len(SENTENCES)} could not be checked.")
