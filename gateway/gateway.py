@@ -3267,6 +3267,12 @@ async def transcribe_and_translate(
                         "model": TRANSLATE_MODEL,
                         "messages": prompt,
                         "temperature": 0.2,
+                        # Translating a line needs no thinking, and the
+                        # thinking is what the money goes on: of every
+                        # hundred tokens the model writes, ninety-four
+                        # were it talking to itself about what to
+                        # translate.
+                        "reasoning_effort": "low",
                     }
                 )
                 translation = _first_message_text(result)
