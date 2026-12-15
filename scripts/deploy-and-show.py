@@ -102,9 +102,24 @@ def the_server_processes() -> list[int]:
     """The pids of the gateway, if it is running here."""
     found: list[int] = []
     if IS_WINDOWS:
-        # On Windows the command line of another process is not readable
-        # the same way, and the service is started by a script that knows
-        # its own pid.
+        # On Windows the command line of another process is read with WMI.
+        # It can be read there, and the process that holds the port is
+        # found this way as well, because the gateway starts a child.
+        try:
+            done = subprocess.run(
+                [
+                    "powershell", "-NoProfile", "-Command",
+                    "Get-CimInstance Win32_Process | "
+                    "Where-Object { $_.CommandLine -match 'gateway[\\\\/]gateway\\.py' } | "
+                    "ForEach-Object { $_.ProcessId }",
+                ],
+                capture_output=True, timeout=60,
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            return found
+        for line in done.stdout.decode("utf-8", errors="replace").split():
+            if line.strip().isdigit():
+                found.append(int(line.strip()))
         return found
     try:
         out = subprocess.run(
@@ -118,7 +133,7 @@ def the_server_processes() -> list[int]:
     return found
 
 
-def stop_the_gateway() -> None:
+def stop_the_gateway(port: int = 8000) -> None:
     pids = the_server_processes()
     for pid in pids:
         try:
@@ -128,6 +143,28 @@ def stop_the_gateway() -> None:
             pass
     if pids:
         time.sleep(5)
+
+    # The gateway starts a child, and the child is the one that holds the
+    # port. Stopping the parent alone leaves the port busy, and the next
+    # one that is started cannot take it, so it looks as though the
+    # restart did not happen.
+    if IS_WINDOWS:
+        try:
+            done = subprocess.run(
+                [
+                    "powershell", "-NoProfile", "-Command",
+                    "Get-NetTCPConnection -LocalPort $env:LUMEO_PORT -State Listen "
+                    "-ErrorAction SilentlyContinue | "
+                    "ForEach-Object { Stop-Process -Id $_.OwningProcess -Force "
+                    "-ErrorAction SilentlyContinue }",
+                ],
+                capture_output=True, timeout=60,
+                env={**os.environ, "LUMEO_PORT": str(port)},
+            )
+            del done
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(3)
 
 
 def start_the_gateway() -> None:
@@ -193,7 +230,7 @@ def main() -> int:
         return 1
 
     step("stopping the running gateway")
-    stop_the_gateway()
+    stop_the_gateway(args.port)
 
     step("starting it")
     start_the_gateway()
