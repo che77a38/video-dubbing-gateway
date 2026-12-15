@@ -2365,6 +2365,23 @@ _session_usage: dict[str, int] = {"requests": 0, "prompt": 0, "completion": 0, "
 _PROCESS_STARTED_AT = time.time()
 
 
+def _readable_time(when: float) -> str:
+    """A time a person can read, in the time of the machine.
+
+    A number of seconds since 1970 is a number without a unit that a
+    person has to work out. The same time written out can be read.
+    """
+    try:
+        import datetime
+
+        return datetime.datetime.fromtimestamp(when).astimezone().strftime(
+            "%Y-%m-%d %H:%M:%S %Z"
+        )
+    except Exception:
+        return ""
+
+
+
 def _read_git_commit() -> str:
     """The commit this process was started from.
 
@@ -3002,6 +3019,9 @@ async def health(request: Request) -> dict[str, Any]:
         # running?" should be read, not guessed.
         "commit": _GIT_COMMIT,
         "started_at": _PROCESS_STARTED_AT,
+        # The same time written out, so that a person reading it does not
+        # have to work out what a number of seconds means.
+        "started_at_readable": _readable_time(_PROCESS_STARTED_AT),
         # Where this machine can be reached from a machine on the same
         # network. A caller that wants to skip a tunnel has to type one
         # of these, and the caller cannot know them without being told.
