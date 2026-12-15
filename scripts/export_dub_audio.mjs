@@ -19,8 +19,20 @@ const VIDEO = process.env.LUMEO_VIDEO || "BV18iyjzZEV8";   // No subtitles: it h
 const GATEWAY = process.env.GATEWAY_BASE || "https://voice.lingzixv.site/v1";
 const TOKEN = process.env.GATEWAY_TOKEN || "";
 const WAIT_MS = Number(process.env.LUMEO_DUB_WAIT_MS) || 90000;
-const EXTENSION_DIR = process.env.LUMEO_EXTENSION_DIR
-  || "/Users/zeroko/Documents/草稿/lumeo-selfhost/lumeo/dist/chrome";
+// Where the extension lives on this machine.
+//
+// The path is not written here: it is one machine's path, and a script
+// that carries it fails on every other machine in a way that looks like
+// the extension is missing.
+const EXTENSION_DIR = process.env.LUMEO_EXTENSION_DIR || "";
+if (!EXTENSION_DIR) {
+  console.error(
+    "The extension's folder is not known. Set LUMEO_EXTENSION_DIR to the folder"
+    + " that holds manifest.json, for example:"
+  );
+  console.error("  LUMEO_EXTENSION_DIR=~/path/to/chrome node scripts/export_dub_audio.mjs --out ./out");
+  process.exit(2);
+}
 // The export never touches the browser the owner uses. See the note in
 // scripts/bilibili_real_dub_test.mjs for what happens when the profile
 // folder is handed to a browser as if it were the whole data folder.

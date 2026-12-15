@@ -23,9 +23,11 @@ SOURCE="${ROOT}/extension"
 
 # The folder Chrome loads. It is the built extension of the upstream
 # project, so it holds a copy of the same files this script writes.
-DEFAULT_TARGET="/Users/zeroko/Documents/草稿/lumeo-selfhost/lumeo/dist/chrome"
-
-TARGET="${DEFAULT_TARGET}"
+#
+# The path is not written here: it is one machine's path, and a script
+# that carries it writes to the wrong place on every other machine. The
+# environment says where it is, and the --to option says it for once.
+TARGET="${LUMEO_EXTENSION_DIR:-}"
 DRY_RUN=0
 
 while [ $# -gt 0 ]; do
@@ -40,6 +42,12 @@ done
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m!!\033[0m %s\n' "$*" >&2; }
 die() { warn "$*"; exit 1; }
+
+if [ -z "$TARGET" ]; then
+  warn "The folder Chrome loads is not known."
+  warn "Set LUMEO_EXTENSION_DIR to it, or say --to <folder> for once."
+  exit 2
+fi
 
 [ -d "$SOURCE" ] || die "The extension source is missing: $SOURCE"
 [ -f "${SOURCE}/manifest.json" ] || die "That folder is not the extension: $SOURCE"
