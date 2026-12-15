@@ -95,6 +95,28 @@ curl -X POST http://127.0.0.1:8000/audio/transcriptions \
 **切分不受影响**：整段文本仍然在顶层的 `text` 里，第一个词仍然带着它 ——
 **切的时候要从那里读规则**（这个语言有没有空格、「1500」是一个数还是四个数字）。
 
+**⚠️ 顶层的 `text` 只有在给了 `boundary` 的时候才有。**
+**没有 `boundary` 时，顶层没有 `text` 这个字段（不是空的，是没有）——
+**因为那时候没有切，任何一个词都没被切过，调用方要的「整段文字」
+**只能从词里自己拼。**
+
+```
+boundary=1250  ->  {"text": "切掉之后剩下的整段", "words": [...], "duration_ms": ...}
+没有 boundary   ->  {"words": [...], "duration_ms": ...}
+```
+
+**（`word_text` 的意思跟这个是两件事：`word_text` 说的是「每个词要不要重复整段文字」，
+**而顶层 `text` 说的是「有没有被切过」。**）
+
+**⚠️ 两个端点在这一条上不一样：**
+`
+/audio/transcriptions/segments    ->  顶层 text 只在有 boundary 时才有
+/audio/transcribe-and-translate   ->  顶层 text 一直都在（有没 boundary 都在）
+`
+
+**（插件用的是后者，所以它读 text 一直读得到。**
+**而用前者的人要知道：不给 boundary，就没有 text。）**
+
 **响应**（`start`/`end` 单位是**毫秒**，起点是音频开头）：
 
 ```json
