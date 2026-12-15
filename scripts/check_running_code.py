@@ -33,11 +33,10 @@ def commit_on_disk() -> str:
         result = subprocess.run(
             ["git", "-C", str(REPO), "rev-parse", "--short", "HEAD"],
             capture_output=True,
-            text=True,
             timeout=30,
         )
-        if result.returncode == 0 and result.stdout.strip():
-            return result.stdout.strip()
+        if result.returncode == 0 and result.stdout.decode("utf-8", errors="replace").strip():
+            return result.stdout.decode("utf-8", errors="replace").strip()
     except Exception:  # noqa: BLE001 - the answer is a convenience, not a necessity
         pass
     return ""

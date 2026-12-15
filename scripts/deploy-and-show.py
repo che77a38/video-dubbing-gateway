@@ -53,20 +53,26 @@ def run(cmd: list[str], cwd: Path | None = None, quiet: bool = False) -> tuple[i
 
     A program that writes to stderr is not failing, so the two streams
     are put in one place and the exit code is read separately.
+
+    The output is read as bytes and decoded here. A program on Windows
+    writes its output in the encoding of the console, which is not
+    always the one Python assumes, and decoding it with the wrong one
+    raises before anything is printed.
     """
     try:
         done = subprocess.run(
-            cmd, cwd=str(cwd or ROOT), capture_output=True, text=True, timeout=1800
+            cmd, cwd=str(cwd or ROOT), capture_output=True, timeout=1800
         )
     except FileNotFoundError:
         return 127, f"{cmd[0]} was not found"
     except subprocess.TimeoutExpired:
         return 124, f"{cmd[0]} took too long"
-    out = (done.stdout or "") + (done.stderr or "")
+    out = (done.stdout or b"") + (done.stderr or b"")
+    text = out.decode("utf-8", errors="replace")
     if not quiet:
-        for line in out.splitlines():
+        for line in text.splitlines():
             note(line)
-    return done.returncode, out
+    return done.returncode, text
 
 
 def find_python() -> str:
@@ -102,8 +108,8 @@ def the_server_processes() -> list[int]:
         return found
     try:
         out = subprocess.run(
-            ["pgrep", "-f", "gateway/gateway.py"], capture_output=True, text=True
-        ).stdout
+            ["pgrep", "-f", "gateway/gateway.py"], capture_output=True
+        ).stdout.decode("utf-8", errors="replace")
     except FileNotFoundError:
         return found
     for line in out.split():
@@ -218,9 +224,9 @@ def main() -> int:
         test_env.setdefault("PYTHONIOENCODING", "utf-8")
         done = subprocess.run(
             [python, "-m", "pytest", "gateway/test_gateway.py", "-q"],
-            cwd=str(ROOT), capture_output=True, text=True, env=test_env,
+            cwd=str(ROOT), capture_output=True, env=test_env,
         )
-        lines = ((done.stdout or "") + (done.stderr or "")).splitlines()
+        lines = ((done.stdout or b"") + (done.stderr or b"")).decode("utf-8", errors="replace").splitlines()
         for line in lines[-2:]:
             note(line)
         if done.returncode != 0:
