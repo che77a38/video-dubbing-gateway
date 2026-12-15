@@ -186,6 +186,56 @@ the sound is found in the cache                -> three to four seconds saved pe
 
 ---
 
+## The gateway stopped at 16:35, and nobody knows why
+
+**At 16:35 both the gateway and the recogniser stopped together. Nothing
+was in the logs. The machine did not restart, there was no event in the
+log about the processes being stopped, the memory was free, and the last
+line of the log was a normal answer.**
+
+```
+16:35:23  192.168.31.188  GET /health  200
+16:35:24  192.168.31.20   GET /health  200
+---------  both processes gone ---------
+```
+
+**The tunnel on the other machine saw a 502, which looks exactly like a
+broken gateway, because the request never reached this machine.**
+
+**It was brought back within a minute and it has not happened again, but
+nothing says what did it.** The two processes are started by a script, and
+a process started that way lives only as long as the session that started
+it.
+
+**Three things came out of it:**
+```
+a watchdog that checks every minute and starts what is not answering
+   (scripts/keep-the-gateway-up.py)
+a script that deploys and then shows what is running, in one command
+   (scripts/deploy-and-show.py) — it is not "it says it worked", it is
+   the commit the server says it is running next to the commit on the disk
+and the knowledge that installing the two as services needs an
+   administrator, which is the one thing that has not been done
+```
+
+**The watchdog itself was started the wrong way twice, and each time it
+looked fine: a child that inherits the parent's handles dies with the
+parent, and a child whose output nobody reads stops when its buffer is
+full. "It is running" and "it is doing something" look the same.**
+
+---
+
+## What is waiting for a person
+
+**Three things, in `docs/WHAT-NEEDS-A-HUMAN.md`:**
+```
+install the two services as services  (needs an administrator)
+turn over the MiniMax key             (it is in plain text, and in a chat)
+get a key for the international site  (only if the first one runs out)
+```
+
+---
+
 ## What was written down
 
 **`docs/TESTING.md` has the pitfalls, one by one. The ones from today
