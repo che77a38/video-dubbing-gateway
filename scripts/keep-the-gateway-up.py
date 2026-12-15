@@ -110,6 +110,11 @@ def main() -> int:
                         help="how many seconds between checks in the loop")
     parser.add_argument("--gateway", default="http://127.0.0.1:8000/health")
     parser.add_argument("--asr", default="http://127.0.0.1:8010/health")
+    parser.add_argument("--check-only", action="store_true",
+                        help="say what is down but do not start it. This is what "
+                             "is wanted once the services are installed: a "
+                             "watchdog that starts things by hand would fight "
+                             "the service for the port")
     args = parser.parse_args()
 
     started_at = {"gateway": 0.0, "ASR service": 0.0}
@@ -128,6 +133,10 @@ def main() -> int:
             say(f"    the {name} is still loading (it was started "
                 f"{int(time.time() - since)} seconds ago)")
             return True
+        if args.check_only:
+            say(f"    the {name} is not answering ({code}) — not starting it "
+                f"(it is a service now, and the service manager does that)")
+            return False
         say(f"    the {name} is not answering ({code}) — starting it")
         try:
             starter()
