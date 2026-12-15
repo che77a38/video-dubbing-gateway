@@ -2853,6 +2853,44 @@ def test_the_health_says_which_address_the_caller_should_use(client):
         gateway_module.LAN_ADDRESSES = original
 
 
+def test_the_address_given_is_one_the_caller_can_reach():
+    """The address handed to a caller has to be one that caller can use.
+
+    This machine has more than one address. One of them belongs to a
+    virtual network of its own and answers here and nowhere else, and a
+    caller that is not in that network cannot use it.
+
+    Handing it out anyway is the kind of thing that works when it is
+    tested here — the machine running the test can reach its own address
+    — and does not work for anybody else. That is how it stayed: the
+    test set the list of addresses to one, so there was only ever one
+    answer to give.
+    """
+    import gateway as gateway_module
+
+    original = gateway_module.LAN_ADDRESSES
+    try:
+        # The order matters: the address that answers only inside its own
+        # virtual network comes first, which is how it happened.
+        gateway_module.LAN_ADDRESSES = ["100.66.132.24", "192.168.31.188"]
+
+        # The caller on the network is given the address on that network,
+        # not the one that answers only inside the virtual network.
+        assert (
+            gateway_module._preferred_base("192.168.31.20")
+            == "http://192.168.31.188:8000/v1"
+        )
+
+        # A caller that is inside the virtual network is given the address
+        # of it, because that is the one it can reach.
+        assert (
+            gateway_module._preferred_base("100.66.132.30")
+            == "http://100.66.132.24:8000/v1"
+        )
+    finally:
+        gateway_module.LAN_ADDRESSES = original
+
+
 def test_the_health_carries_the_answer(client):
     """The answer has to be in the health, or nobody will ask for it."""
     answer = client.get("/health").json()

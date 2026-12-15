@@ -2941,6 +2941,33 @@ def _same_network(caller: str) -> bool:
     return False
 
 
+def _the_address_on_the_same_network(caller: str) -> str:
+    """The address of this machine that the caller can reach directly.
+
+    Not just any address of this machine: one that the caller can reach
+    without going through anything. An address that only works inside a
+    virtual network of its own — a VPN of some kind — answers here and
+    nowhere else, and handing it to a caller that is not in that network
+    gives it something that cannot be used.
+    """
+    if not caller:
+        return ""
+    try:
+        import ipaddress
+
+        who = ipaddress.ip_address(caller)
+    except ValueError:
+        return ""
+    for address in LAN_ADDRESSES:
+        try:
+            network = ipaddress.ip_network(f"{address}/24", strict=False)
+        except ValueError:
+            continue
+        if who in network:
+            return address
+    return ""
+
+
 def _preferred_base(caller: str) -> str:
     """The address the caller should use.
 
@@ -2949,8 +2976,9 @@ def _preferred_base(caller: str) -> str:
     nothing, because there is nothing it could use: the only way in is
     the tunnel it already came through.
     """
-    if _same_network(caller) and LAN_ADDRESSES:
-        return f"http://{LAN_ADDRESSES[0]}:{PORT}/v1"
+    address = _the_address_on_the_same_network(caller)
+    if address:
+        return f"http://{address}:{PORT}/v1"
     return ""
 
 
