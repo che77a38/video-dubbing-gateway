@@ -170,12 +170,18 @@ def stop_the_gateway(port: int = 8000) -> None:
 def start_the_gateway() -> None:
     if IS_WINDOWS:
         script = ROOT / "scripts" / "run-native.ps1"
-        subprocess.run(
+        done = subprocess.run(
             ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Background"],
             cwd=str(ROOT),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        if done.returncode != 0:
+            # The launcher writes what went wrong into its own log. The
+            # reason is there and nowhere else, so it is put here rather
+            # than left for the reader to find.
+            say(f"    the launcher failed (exit {done.returncode})."
+                f" The log: {ROOT / 'gateway-native.err.log'}")
         return
     # On this machine the gateway is run by hand, and the log it writes is
     # the one that says what it is doing.
@@ -268,6 +274,11 @@ def main() -> int:
     if not up:
         say(f"    it did not answer within {args.wait} seconds")
         say(f"    the log: {ROOT / 'gateway-native.err.log'}")
+        if (ROOT / "gateway-native.err.log").exists():
+            lines = (ROOT / "gateway-native.err.log").read_text(
+                encoding="utf-8", errors="replace").splitlines()
+            for line in lines[-8:]:
+                note(f"    | {line}")
         return 1
 
     if not args.skip_tests:
