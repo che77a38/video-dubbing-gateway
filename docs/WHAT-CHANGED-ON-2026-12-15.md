@@ -1,6 +1,6 @@
 # What changed on 2026-12-15
 
-**Forty-seven commits, two machines, one repository.**
+**Fifty-three commits, two machines, one repository.**
 
 **This is the day that the gateway stopped guessing and started saying.**
 **Before it, the gateway answered "yes" to most things and the person
@@ -114,6 +114,47 @@ else.
 **Both were found because the access log says which address the request
 came from and when it came. Before that it said neither, and every
 number in it was a number without a unit.**
+
+### 7. The gateway told the caller to use an address it could not reach
+
+**Found by me, by asking what the machine's own addresses are.**
+
+This machine has more than one: the one on the network, and one that
+belongs to a virtual network of its own and answers here and nowhere
+else. The address handed to the caller was the first one in a list, and
+the list was a set, so which one came first was not decided by
+anything. On this day it happened to be the one that only works inside
+the virtual network.
+
+```
+a caller on the network was told: 100.66.132.24   (it cannot reach it)
+a caller inside the virtual network was told it   (correct)
+```
+
+**It answered here when it was tested, because this machine is inside
+that virtual network. It was right for the tester and wrong for
+everybody else.**
+
+**The test that covered it had set the list of addresses to one, so
+there was only ever one answer to give and the wrong one was never
+reachable.** The address is now the one on the caller's own network,
+and there is a test that fails when the old way is put back.
+
+### 8. The watchdog and the deploy took the same port
+
+**Found by me, by looking at two scripts that had each been tested on
+their own.**
+
+The round of deploying stops the gateway and starts it again. The
+watchdog starts whatever is not answering. A watchdog that checks in
+between stops it and starts it, and then the one the deploy starts
+cannot take the port because the watchdog's one holds it.
+
+**The result looks like a successful deploy that is running the old
+code, which is the one thing the round is meant to rule out.**
+
+**It had not happened. It had not happened by luck: the window was
+five seconds wide and the checks are sixty seconds apart.**
 
 ---
 
