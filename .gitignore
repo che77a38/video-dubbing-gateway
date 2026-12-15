@@ -35,3 +35,6 @@ gateway/matplotlib-*/
 .env
 .env.bak*
 .env.*.bak
+
+# Things that are made, not written
+build/
