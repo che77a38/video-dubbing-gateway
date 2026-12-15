@@ -29,6 +29,7 @@ import os
 import re
 import sys
 import types
+import uuid
 import wave
 from pathlib import Path
 
@@ -1000,10 +1001,17 @@ def test_a_rendering_that_was_never_looked_for_is_not_a_miss(client, _stub_model
     monkeypatch.setattr(gateway, "_TTS_CACHE_MISSES", 0)
     monkeypatch.setattr(gateway, "_TTS_CACHE_NOT_APPLICABLE", 0)
 
+    # The cache is on the disk, and the disk is not emptied between runs.
+    # A sentence that was asked for once is in there for ever after, so a
+    # sentence that is used here has to be one that has never been used.
+    # Otherwise the second run of this test finds the sentence and reports
+    # a hit where the test means to report a miss.
+    sentence = "不在缓存里的一句" + uuid.uuid4().hex
+
     # At the default speed and pitch: the cache is looked for.
     client.post(
         "/audio/speech",
-        json={"input": "不在缓存里的一句", "voice_id": "zh_female_1", "response_format": "opus"},
+        json={"input": sentence, "voice_id": "zh_female_1", "response_format": "opus"},
     )
     assert gateway._TTS_CACHE_MISSES == 1
     assert gateway._TTS_CACHE_NOT_APPLICABLE == 0
@@ -2893,3 +2901,35 @@ def test_the_health_in_the_manual_names_the_fields_that_are_there(client):
     # about is missing from the manual.
     missing = set(answer.keys()) - names
     assert not missing, f"the health has these fields but the manual does not name them: {sorted(missing)}"
+def test_the_cut_works_in_a_language_written_without_spaces():
+    """The boundary must cut in Chinese as well.
+
+    A language written without spaces puts nothing between its words, and
+    every character is its own word. When the cut thought that two
+    characters written next to each other were one word that had been
+    split, it walked all the way back to the first character and the
+    boundary gave nothing back at all.
+
+    The recording that showed it said "this is a good day" and the cut
+    was asked to keep what comes after half a second. Half of it is
+    "this is", and what comes after that is "a good day".
+    """
+    words = [
+        {"word": "今", "start": 150, "end": 210},
+        {"word": "天", "start": 330, "end": 390},
+        {"word": "天", "start": 450, "end": 510},
+        {"word": "气", "start": 510, "end": 630},
+        {"word": "很", "start": 630, "end": 690},
+        {"word": "好", "start": 750, "end": 810},
+    ]
+    reference = "今天天气很好"
+
+    kept = [w for w in words if int(w["end"]) > 570]
+    whole = gateway._keep_whole_words(words, kept, reference)
+
+    # The words that come after the cut, and only those.
+    assert [w["word"] for w in whole] == ["气", "很", "好"]
+    # And the text of them is put together the way the language writes it.
+    assert gateway._join_words_by_reference(
+        [w["word"] for w in whole], reference
+    ) == "气很好"

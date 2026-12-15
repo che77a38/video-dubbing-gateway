@@ -1262,6 +1262,31 @@ class FunASREngine:
         return out
 
 
+def _is_part_of_one_word(texts: list[str]) -> bool:
+    """Are these words written next to each other part of one word?
+
+    A language written with spaces puts a space between its words, so two
+    words that are written next to each other there are one word that the
+    recogniser split in two: "1500" comes back as "1", "5", "0", "0".
+
+    A language written without spaces puts nothing between its words, and
+    there every character is its own word. Two characters written next to
+    each other there are two words, not one that was split, and treating
+    them as one would make the cut give nothing back at all: it walks
+    back to the first character and the boundary keeps everything.
+
+    So a run of words written next to each other belongs together when
+    something in it is written with letters or digits. A number or an
+    English word can be split by the recogniser, and the pieces belong
+    together. A Chinese character cannot be split, so a run made only of
+    them is a run of separate words.
+    """
+    joined = "".join(texts)
+    if not joined:
+        return False
+    return any(ch.isdigit() or ("a" <= ch.lower() <= "z") for ch in joined)
+
+
 def _keep_whole_words(all_words: list[dict], kept: list[dict], reference: str) -> list[dict]:
     """Keep the words that were kept and the ones they are part of.
 
@@ -1310,7 +1335,11 @@ def _keep_whole_words(all_words: list[dict], kept: list[dict], reference: str) -
                     if gap:
                         break
                     back -= 1
-                if back < first_kept:
+                # The words that are written next to each other are only one
+                # word if they are digits of a number or letters of a word.
+                # In a language written without spaces every character stands
+                # on its own, and they are not one word that was split.
+                if _is_part_of_one_word(text[back:index + 1]) and back < first_kept:
                     first_kept = back
     if first_kept is None:
         return kept
