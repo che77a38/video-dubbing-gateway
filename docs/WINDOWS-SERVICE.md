@@ -59,6 +59,34 @@ powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
 Get-Service LumeoDubbingGateway, LumeoAsrService
 ```
 
+### 装完之后：把看门狗换成「只看不启动」
+
+**装服务之前，这台机器上跑着一个看门狗
+（`scripts\keep-the-gateway-up.py`），它每 60 秒查一次，
+**不在的那个就把它手动起起来。**
+
+**装成服务之后，这个看门狗必须换成「只看不启动」：**
+```
+因为服务停了（为了重启、为了改代码）的时候，
+看门狗会手动把它起起来 -> 然后服务绑不上端口 ->
+服务管理器看到「服务没起来」-> 再重启 -> 再绑不上 -> 循环
+```
+
+**所以装完之后，把看门狗重新起成这个样子：**
+```powershell
+# 先停掉现在那个
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "keep-the-gateway-up" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+# 用「只看不启动」的重新起
+cd D:\project\FORai\video-dubbing-gateway
+$cmd = 'cd /d "D:\project\FORai\video-dubbing-gateway" && "D:\project\FORai\IndexTTS\.venv\Scripts\python.exe" "D:\project\FORai\video-dubbing-gateway\scripts\keep-the-gateway-up.py" --loop --every 60 --check-only >> "D:\project\FORai\build\watchdog.log" 2>> "D:\project\FORai\build\watchdog.err.log"'
+Start-Process -FilePath "cmd.exe" -ArgumentList "/c","start","/b","/min","cmd.exe","/c",$cmd -WindowStyle Hidden
+```
+
+**（装完服务之后，那个看门狗就只是一个「报信的」了 ——
+**它发现服务没了，会在日志里写一行，但不去抢着起它。）**
+
 ### 装完之后就不要再手动启动了
 
 **服务会占着 8000 和 8010 这两个端口。**
