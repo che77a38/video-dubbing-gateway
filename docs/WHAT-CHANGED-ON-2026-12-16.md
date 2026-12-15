@@ -70,6 +70,38 @@ today that test caught exactly that.**
 
 ---
 
+## The clone, and what it found
+
+**Everything was tested in this machine's checkout. A fresh clone is a
+different thing, and it is the thing a person setting a machine up gets.**
+
+**So a clean clone was made and the scripts were run from it. Three
+things came out of that:**
+
+`
+the scripts work from a clone: the paths they use are worked out from
+where the script itself is, so a clone knows about the clone and not
+about this machine
+
+five one-off probes were in the root of the repository, where the files
+that are meant to be run are. They point at one machine and they are
+used by nothing. They are now in a folder of their own, with a note.
+
+and the setup scripts told a person to start the two services by hand
+and said nothing about what that means: a process started by hand lives
+only as long as the session that started it. So a machine set up from
+the README got a service that was gone after a restart.
+`
+
+**The lesson is the one of the day, in a new shape:**
+> **Everything was tested in this machine's checkout. A fresh clone is a
+> different thing.**
+
+**And it is the same as the shape of the two bugs found in the evening:
+> right for the tester, wrong for everybody else.**
+
+---
+
 ## What was not done, and why
 
 **Two things were left for a person, and both need an administrator:**
