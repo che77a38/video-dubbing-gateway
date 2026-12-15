@@ -229,21 +229,42 @@ def main() -> int:
         say("    the pull did not go through.")
         return 1
 
-    step("stopping the running gateway")
-    stop_the_gateway(args.port)
+    # The watchdog on this machine starts whatever is not answering. A
+    # watchdog that checks in between the stopping and the starting takes
+    # the port first, and then the one started here cannot take it, and
+    # the result looks like a successful deploy that is running the old
+    # code — which is the one thing this round is meant to rule out.
+    #
+    # The file says "something else is starting it, keep your hands off".
+    # It is removed when the round is over, whatever happened.
+    pause = ROOT / "build" / "deploying"
+    try:
+        pause.parent.mkdir(parents=True, exist_ok=True)
+        pause.write_text(str(time.time()), encoding="utf-8")
+    except OSError:
+        pause = None
+    try:
+        step("stopping the running gateway")
+        stop_the_gateway(args.port)
 
-    step("starting it")
-    start_the_gateway()
+        step("starting it")
+        start_the_gateway()
 
-    step("waiting for it to answer (the models take a while to load)")
-    local = f"http://127.0.0.1:{args.port}"
-    up = False
-    for waited in range(5, args.wait + 1, 5):
-        time.sleep(5)
-        if health_code(local) == "200":
-            up = True
-            note(f"it answers after {waited} seconds")
-            break
+        step("waiting for it to answer (the models take a while to load)")
+        local = f"http://127.0.0.1:{args.port}"
+        up = False
+        for waited in range(5, args.wait + 1, 5):
+            time.sleep(5)
+            if health_code(local) == "200":
+                up = True
+                note(f"it answers after {waited} seconds")
+                break
+    finally:
+        if pause is not None:
+            try:
+                pause.unlink()
+            except OSError:
+                pass
     if not up:
         say(f"    it did not answer within {args.wait} seconds")
         say(f"    the log: {ROOT / 'gateway-native.err.log'}")

@@ -115,9 +115,28 @@ def main() -> int:
                              "is wanted once the services are installed: a "
                              "watchdog that starts things by hand would fight "
                              "the service for the port")
+    parser.add_argument("--pause-file", default=str(ROOT / "build" / "deploying"),
+                        help="a file that, while it is there, means something "
+                             "else is being started on purpose and the "
+                             "watchdog should keep its hands off")
     args = parser.parse_args()
 
     started_at = {"gateway": 0.0, "ASR service": 0.0}
+
+    def something_else_is_starting_it() -> bool:
+        """Whether the file that says so is there.
+
+        The round of deploying stops the gateway and starts it again. A
+        watchdog that checks in between stops it and starts it, and then
+        the deploy starts one that cannot take the port because the
+        watchdog's one holds it. The result looks like a successful
+        deploy that is running the old code, which is the one thing the
+        deploy is meant to rule out.
+        """
+        try:
+            return Path(args.pause_file).exists()
+        except OSError:
+            return False
 
     def check(name: str, address: str, starter) -> bool:
         code = health_code(address)
@@ -133,6 +152,10 @@ def main() -> int:
             say(f"    the {name} is still loading (it was started "
                 f"{int(time.time() - since)} seconds ago)")
             return True
+        if something_else_is_starting_it():
+            say(f"    the {name} is not answering ({code}) — but something "
+                f"else is starting it, so the hands are off")
+            return False
         if args.check_only:
             say(f"    the {name} is not answering ({code}) — not starting it "
                 f"(it is a service now, and the service manager does that)")
