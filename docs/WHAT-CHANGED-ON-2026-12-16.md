@@ -102,6 +102,31 @@ the README got a service that was gone after a restart.
 
 ---
 
+## The marker, in the field
+
+**The fix for the watchdog taking the port during a deploy was made at
+21:40 on the 2025-12-15 and had not been tried against a real deploy
+until 03:36 on the 2025-12-16.**
+
+`
+03:36  the gateway was deployed. The watchdog had been running for
+       three and a half hours and had not taken the port.
+`
+
+**Nothing was reported, because nothing went wrong. A fix that is
+never tried is a fix that is only a belief, and this one had been a
+belief for six hours.**
+
+**And the three things that are running were checked by hand:**
+`
+the ASR service   started 17:07
+the watchdog      started 00:05
+the gateway       started 03:36
+`
+**One of each, and nothing extra.**
+
+---
+
 ## A number without the reason next to it
 
 **The round of deploying said "the gateway did not answer", and left the
