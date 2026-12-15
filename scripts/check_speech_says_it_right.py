@@ -119,6 +119,11 @@ def recognize(audio: bytes) -> str:
     It is asked three times. The recogniser is not always the same twice
     in a row, and a difference that comes and goes is its noise, not the
     voice's. So the answer that came back most often is the answer.
+
+    The sound that is given here is the same every time, so what comes
+    back different between two runs is the voice and not the
+    recogniser. The voice is made again for every sentence, and what it
+    makes is a little different each time.
     """
     payload, content_type = _multipart({"granularity": "word"}, "said.wav", audio)
     answers = []
@@ -397,6 +402,12 @@ def main() -> int:
     print("recogniser wrote down another one. A word that is said on its")
     print("own comes back as its own pinyin, which shows the sound was")
     print("heard and only the character was not chosen:")
+    print()
+    print("Two things are told apart here. The sound made from the same")
+    print("words is a little different every time, and the same sound")
+    print("recognised twice gives the same words. So a difference that")
+    print("comes and goes is the voice, and one that stays is the")
+    print("recogniser.")
     print()
     print("  线       -> Xian.        (the sound was right)")
     print("  这条线。   -> 这条线。      (a common pairing: right)")

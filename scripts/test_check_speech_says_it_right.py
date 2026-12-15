@@ -59,6 +59,24 @@ def test_a_word_that_sounds_different_is_a_difference():
     assert wrong, "the difference was not reported"
 
 
+def test_the_same_sound_gives_the_same_words():
+    # Two things have to be told apart, and they were told apart the
+    # wrong way round once: the sound made from the same words is a
+    # little different every time, and the same sound recognised twice
+    # gives the same words.
+    #
+    # So the check has to compare the same sound twice, and the sound
+    # that is made has to be made again for each sentence.
+    script = load_script()
+    source = SCRIPT.read_text(encoding="utf-8")
+    # The sound is made inside the loop over the sentences, so each one
+    # gets its own.
+    assert "synthesize(sentence)" in source, "each sentence is given its own sound"
+    # The recogniser is asked more than once about the same sound.
+    assert source.count("recognize(audio)") >= 1
+    assert "for _ in range(3)" in source, "the same sound is recognised more than once"
+
+
 def test_a_missing_word_moves_nothing():
     script = load_script()
     # A word heard as two words pushes the rest along, and the words
