@@ -1809,6 +1809,12 @@ def tts_cache_key(voice_id: str, text: str) -> str:
 # and that cannot be told from the size alone.
 _TTS_CACHE_HITS = 0
 _TTS_CACHE_MISSES = 0
+# A miss that is not a miss: a rendering at another speed or another
+# pitch was asked for, and the rule keeps those out of the cache. Those
+# are not renderings that could have been found, and counting them as
+# misses says the cache is not working when it is behaving as it was
+# told to.
+_TTS_CACHE_NOT_APPLICABLE = 0
 
 
 def cache_size_mb() -> float:
@@ -2095,6 +2101,16 @@ def _ffmpeg_encode(wav_bytes: bytes, fmt: str, bitrate_kbps: int = 0) -> Optiona
             )
             return None
         return out_path.read_bytes()
+
+
+def _cache_applies(speed: float, pitch: float) -> bool:
+    """Whether a rendering of this speed and pitch is looked for at all.
+
+    The cache holds a rendering at the default speed and the default
+    pitch. One at another speed is made again, and that is the rule
+    working, not the cache failing.
+    """
+    return abs(speed - 1.0) < 1e-3 and abs(pitch) < 1e-3
 
 
 def _why_the_cache_was_not_used(speed: float, pitch: float, fmt: str) -> str:
@@ -3006,6 +3022,10 @@ async def health(request: Request) -> dict[str, Any]:
         # kept; these say how much of it is found.
         "cache_hits": _TTS_CACHE_HITS,
         "cache_misses": _TTS_CACHE_MISSES,
+        # The renderings that were never looked for, because they were
+        # at another speed or another pitch. They are not misses: the
+        # rule keeps them out of the cache on purpose.
+        "cache_not_applicable": _TTS_CACHE_NOT_APPLICABLE,
         # A small Token Plan runs out after a few dozen translations and the
         # provider does not say how much is left, it just stops answering.
         # This makes the burn visible before that happens.
@@ -3807,14 +3827,22 @@ async def speech(request: Request) -> Response:
 
     audio, content_type = await asyncio.to_thread(encode_audio, wav_bytes, fmt, speed, AUDIO_SAMPLE_RATE, bitrate_kbps)
     global _TTS_CACHE_MISSES
-    _TTS_CACHE_MISSES += 1
-    # A miss is written down as well as a hit. When something is not
-    # found, the reason it was not found is what is worth knowing, and
-    # the count of misses says only that it was not found.
-    LOG.info(
-        "tts cache miss %s (%s)",
-        cache_key[:12], _why_the_cache_was_not_used(speed, pitch, fmt),
-    )
+    if _cache_applies(speed, pitch):
+        _TTS_CACHE_MISSES += 1
+        # A miss is written down as well as a hit. When something is not
+        # found, the reason it was not found is what is worth knowing,
+        # and the count of misses says only that it was not found.
+        LOG.info(
+            "tts cache miss %s (%s)",
+            cache_key[:12], _why_the_cache_was_not_used(speed, pitch, fmt),
+        )
+    else:
+        global _TTS_CACHE_NOT_APPLICABLE
+        _TTS_CACHE_NOT_APPLICABLE += 1
+        LOG.info(
+            "tts cache not used %s (%s)",
+            cache_key[:12], _why_the_cache_was_not_used(speed, pitch, fmt),
+        )
     if abs(speed - 1.0) < 1e-3 and abs(pitch) < 1e-3:
         # Cache the default rendering under the extension it really has, so a
         # machine without ffmpeg does not store a WAV under a .mp3 name.

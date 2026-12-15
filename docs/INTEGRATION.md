@@ -237,6 +237,7 @@ OpenAI 形状，透传给 MiniMax。
   "cache_mb": 101.7,
   "cache_hits": 120,
   "cache_misses": 45,
+  "cache_not_applicable": 8,
   "usage": {"plan_exhausted": false, "billed_tokens_estimate": 1432494}
 }
 ```
@@ -289,10 +290,19 @@ OpenAI 形状，透传给 MiniMax。
 |---|---|
 | `cache_mb` | 缓存里存了多少东西 |
 | `cache_hits` | 有多少次是从缓存里拿的 |
-| `cache_misses` | 有多少次是重新做的 |
+| `cache_misses` | 有多少次是重新做的，而且本来是可以从缓存里拿的 |
+| `cache_not_applicable` | 有多少次是重新做的，而那本来就不在缓存的范围内 |
 
 **`cache_mb` 只说存了多少，不说有没有被找到。**
 **一个从来不会被找到的缓存占着地方却什么都不省 —— 那从大小看不出来。**
+
+**`cache_misses` 和 `cache_not_applicable` 分开，是因为它们不是一回事：**
+```
+cache_misses          找过，没找到 -> 要查
+cache_not_applicable  根本没找    -> 规则照着做，不是问题
+```
+**（带倍速或带音高的渲染本来就不进缓存 —— 那是规则在照着做，
+**不是缓存不好使。所以把它们算成 miss，是把一件正常的事说成了毛病。）**
 
 ### 该用哪个地址
 

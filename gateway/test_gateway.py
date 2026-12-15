@@ -989,6 +989,35 @@ def test_the_reason_a_rendering_was_not_cached_is_said():
     assert "not in the cache" in gateway._why_the_cache_was_not_used(1.0, 0.0, "opus")
 
 
+def test_a_rendering_that_was_never_looked_for_is_not_a_miss(client, _stub_models, monkeypatch):
+    """A rendering at another speed is made again by the rule.
+
+    Counting that as a miss says the cache is not working when it is
+    behaving as it was told to, and a number that reads as a fault when
+    nothing is wrong sends people looking for a fault that is not there.
+    """
+    monkeypatch.setattr(gateway, "_TTS_CACHE_HITS", 0)
+    monkeypatch.setattr(gateway, "_TTS_CACHE_MISSES", 0)
+    monkeypatch.setattr(gateway, "_TTS_CACHE_NOT_APPLICABLE", 0)
+
+    # At the default speed and pitch: the cache is looked for.
+    client.post(
+        "/audio/speech",
+        json={"input": "不在缓存里的一句", "voice_id": "zh_female_1", "response_format": "opus"},
+    )
+    assert gateway._TTS_CACHE_MISSES == 1
+    assert gateway._TTS_CACHE_NOT_APPLICABLE == 0
+
+    # At another speed: the cache is not looked for, and that is the rule.
+    client.post(
+        "/audio/speech",
+        json={"input": "带倍速的一句", "voice_id": "zh_female_1",
+              "response_format": "opus", "speed": 1.5},
+    )
+    assert gateway._TTS_CACHE_MISSES == 1
+    assert gateway._TTS_CACHE_NOT_APPLICABLE == 1
+
+
 def test_health_says_what_this_copy_can_do(client):
     """What the server supports should be read, not remembered.
 
