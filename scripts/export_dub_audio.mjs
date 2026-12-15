@@ -203,7 +203,11 @@ try {
       `${number} | ${start}-${end}`
       + ` | ${timing ? `${timing.spokenSeconds}s of ${timing.slotSeconds}s` : "?"}`
       + ` | ${line.text}`
-      + (notes.length ? ` | ${notes.join(", ")}` : ""),
+      + (notes.length ? ` | ${notes.join(", ")}` : "")
+      // The words of the recording, so that what was said twice can be
+      // seen. The translation is what is spoken, and the translation of
+      // the repeated words is not the same text twice.
+      + ` | ${String(line.sourceText || "").replace(/\s+/g, " ").trim()}`,
     );
     console.log(`  ${name}  ${line.text.slice(0, 36)}`);
   }
@@ -212,6 +216,37 @@ try {
   console.log();
   console.log(`Written to ${outDir}`);
   console.log(`  ${lines.length} files and index.txt`);
+  console.log();
+  // How much of the recording is said twice.
+  //
+  // Every chunk carries the tail of the one before it, and the gateway
+  // cuts that tail off at the boundary, so the words that were said
+  // twice are not in the answer twice. The number of chunks that still
+  // share a piece of text is what says whether the cache is of use on a
+  // first hearing.
+  let repeated = 0;
+  for (let i = 1; i < lines.length; i += 1) {
+    const before = String(lines[i - 1].sourceText || "");
+    const now = String(lines[i].sourceText || "");
+    if (!before || !now) continue;
+    // The longest tail of the earlier chunk that is in this one.
+    let tail = "";
+    for (let cut = Math.min(before.length, now.length); cut > 0; cut -= 1) {
+      if (before.slice(before.length - cut) === now.slice(0, cut)) {
+        tail = before.slice(before.length - cut);
+        break;
+      }
+    }
+    if (tail) repeated += 1;
+  }
+  if (lines.length > 1) {
+    console.log();
+    console.log(
+      `  ${repeated} of ${lines.length - 1} chunks share a piece of text with the one`
+      + ` before, so ${repeated} of them can come from the cache.`,
+    );
+  }
+
   console.log();
   console.log("To check them without an ear:");
   console.log(`  python scripts/check_dub_audio.py ${outDir}`);
