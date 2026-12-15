@@ -976,6 +976,19 @@ def test_the_sound_of_opus_is_cached_like_the_others(client, _stub_models, tmp_p
     assert made["count"] == 0, "the sound was made again instead of being read"
 
 
+def test_the_reason_a_rendering_was_not_cached_is_said():
+    """A count of misses says that something was not found.
+
+    The reason it was not found is what makes the count mean something.
+    """
+    # The speed is not the default one, so the cache is not used.
+    assert "speed" in gateway._why_the_cache_was_not_used(1.5, 0.0, "opus")
+    # The pitch is not the default one, so the cache is not used.
+    assert "pitch" in gateway._why_the_cache_was_not_used(1.0, 0.5, "opus")
+    # Both are the default ones, so it was simply not there.
+    assert "not in the cache" in gateway._why_the_cache_was_not_used(1.0, 0.0, "opus")
+
+
 def test_health_says_what_this_copy_can_do(client):
     """What the server supports should be read, not remembered.
 

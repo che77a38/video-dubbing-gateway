@@ -2097,6 +2097,19 @@ def _ffmpeg_encode(wav_bytes: bytes, fmt: str, bitrate_kbps: int = 0) -> Optiona
         return out_path.read_bytes()
 
 
+def _why_the_cache_was_not_used(speed: float, pitch: float, fmt: str) -> str:
+    """Why this rendering was not taken from the cache.
+
+    The count of misses says that something was not found. The reason it
+    was not found is what makes the count mean something.
+    """
+    if abs(speed - 1.0) >= 1e-3:
+        return f"the speed is {speed:.3f}, not 1"
+    if abs(pitch) >= 1e-3:
+        return f"the pitch is {pitch:.3f}, not 0"
+    return "it was not in the cache"
+
+
 def _cache_suffix(fmt: str, content_type: str = "") -> str:
     """The name a rendering of this format is kept under.
 
@@ -3795,6 +3808,13 @@ async def speech(request: Request) -> Response:
     audio, content_type = await asyncio.to_thread(encode_audio, wav_bytes, fmt, speed, AUDIO_SAMPLE_RATE, bitrate_kbps)
     global _TTS_CACHE_MISSES
     _TTS_CACHE_MISSES += 1
+    # A miss is written down as well as a hit. When something is not
+    # found, the reason it was not found is what is worth knowing, and
+    # the count of misses says only that it was not found.
+    LOG.info(
+        "tts cache miss %s (%s)",
+        cache_key[:12], _why_the_cache_was_not_used(speed, pitch, fmt),
+    )
     if abs(speed - 1.0) < 1e-3 and abs(pitch) < 1e-3:
         # Cache the default rendering under the extension it really has, so a
         # machine without ffmpeg does not store a WAV under a .mp3 name.
