@@ -157,6 +157,18 @@ FAULTS = [
         "with": '"same_network": true, "a_field_that_is_not_there": 1,',
         "expect": '"same_network": true,',
         "count": 1,
+    },    {
+        "name": "the cut works in a language written without spaces",
+        "file": "gateway.py",
+        # The cut keeps a word whole when the words around it are written
+        # next to each other, because that is what a split number looks
+        # like. In a language written without spaces every character is
+        # written next to every other one, so the cut walked all the way
+        # back to the first character and the boundary gave nothing back.
+        "find": "if _is_part_of_one_word(text[back:index + 1]) and back < first_kept:",
+        "with": "if back < first_kept:",
+        "expect": "if _is_part_of_one_word(text[back:index + 1]) and back < first_kept:",
+        "count": 1,
     },
 ]
 
