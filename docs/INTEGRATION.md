@@ -235,9 +235,22 @@ OpenAI 形状，透传给 MiniMax。
   "translate": {"status": "ok", "provider_status": 200},
   "voices": ["zh_female_1", "..."],
   "cache_mb": 101.7,
+  "cache_hits": 120,
+  "cache_misses": 45,
   "usage": {"plan_exhausted": false, "billed_tokens_estimate": 1432494}
 }
 ```
+
+### 缓存有没有在用
+
+| 字段 | 意思 |
+|---|---|
+| `cache_mb` | 缓存里存了多少东西 |
+| `cache_hits` | 有多少次是从缓存里拿的 |
+| `cache_misses` | 有多少次是重新做的 |
+
+**`cache_mb` 只说存了多少，不说有没有被找到。**
+**一个从来不会被找到的缓存占着地方却什么都不省 —— 那从大小看不出来。**
 
 ### 该用哪个地址
 

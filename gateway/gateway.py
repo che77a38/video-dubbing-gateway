@@ -1802,6 +1802,15 @@ def tts_cache_key(voice_id: str, text: str) -> str:
     return digest
 
 
+# How often the cache was of use, and how often it was not.
+#
+# The size of the cache says how much is kept, not whether any of it is
+# found. A cache that is never found takes up room and saves nothing,
+# and that cannot be told from the size alone.
+_TTS_CACHE_HITS = 0
+_TTS_CACHE_MISSES = 0
+
+
 def cache_size_mb() -> float:
     total = 0
     if not TTS_CACHE_DIR.exists():
@@ -2980,6 +2989,10 @@ async def health(request: Request) -> dict[str, Any]:
         },
         "voices": list_voices(),
         "cache_mb": round(cache_size_mb(), 1),
+        # Whether the cache is of any use. The size says how much is
+        # kept; these say how much of it is found.
+        "cache_hits": _TTS_CACHE_HITS,
+        "cache_misses": _TTS_CACHE_MISSES,
         # A small Token Plan runs out after a few dozen translations and the
         # provider does not say how much is left, it just stops answering.
         # This makes the burn visible before that happens.
@@ -3742,6 +3755,8 @@ async def speech(request: Request) -> Response:
         # slow part.
         cached = TTS_CACHE_DIR / f"{cache_key}.{_cache_suffix(fmt)}"
         if cached.exists():
+            global _TTS_CACHE_HITS
+            _TTS_CACHE_HITS += 1
             LOG.info("tts cache hit %s", cache_key[:12])
             payload_bytes = cached.read_bytes()
             return Response(payload_bytes, media_type=audio_media_type(payload_bytes))
@@ -3775,6 +3790,8 @@ async def speech(request: Request) -> Response:
         raise HTTPException(status_code=500, detail=f"IndexTTS failed: {exc}")
 
     audio, content_type = await asyncio.to_thread(encode_audio, wav_bytes, fmt, speed, AUDIO_SAMPLE_RATE, bitrate_kbps)
+    global _TTS_CACHE_MISSES
+    _TTS_CACHE_MISSES += 1
     if abs(speed - 1.0) < 1e-3 and abs(pitch) < 1e-3:
         # Cache the default rendering under the extension it really has, so a
         # machine without ffmpeg does not store a WAV under a .mp3 name.
