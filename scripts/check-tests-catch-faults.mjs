@@ -54,6 +54,16 @@ const FAULTS = [
     expect: 'formData.append("granularity", "word")',
   },
   {
+    name: "the text is not asked for on every word",
+    file: "pipelines/standard.js",
+    // The text of the whole is the same for every word, so a list of
+    // twenty-eight words carried it twenty-eight times: seven parts in
+    // every ten of the answer. The extension does not need it repeated.
+    find: 'formData.append("word_text", "no")',
+    with: 'formData.append("word_text", "yes")',
+    expect: 'formData.append("word_text", "no")',
+  },
+  {
     name: "the words are joined the way the recording wrote them",
     file: "pipelines/standard.js",
     find: "const words = Array.isArray(transcription.words) ? transcription.words : null;",

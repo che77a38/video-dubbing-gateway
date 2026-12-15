@@ -1689,6 +1689,9 @@ describe("pipelines/standard.js", () => {
         }
         return { ok: true, json: async () => ({ text: "hello", translation: "你好" }) };
       }
+      if (url.endsWith("/audio/speech")) {
+        return { ok: true, arrayBuffer: async () => new ArrayBuffer(8), headers: { get: () => "audio/opus" } };
+      }
       throw new Error("unexpected url");
     });
     const context = {
