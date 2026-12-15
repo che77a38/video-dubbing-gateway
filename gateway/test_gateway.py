@@ -2939,6 +2939,73 @@ def test_the_health_in_the_manual_names_the_fields_that_are_there(client):
     # about is missing from the manual.
     missing = set(answer.keys()) - names
     assert not missing, f"the health has these fields but the manual does not name them: {sorted(missing)}"
+def test_every_document_names_only_fields_the_health_really_has(client):
+    """A field named in any document has to be one the health answers.
+
+    The manual is checked against the health, but the other documents
+    name fields too, in prose. A field that is named in a document and
+    not in the answer is a field somebody will wait for and never get.
+
+    Only the names that look like health fields are looked at, so a
+    document that happens to use the word "commit" in a sentence about
+    something else is not caught by it.
+    """
+    from pathlib import Path
+
+    docs = Path(__file__).resolve().parent.parent / "docs"
+    answer = client.get("/health").json()
+
+    # The names that the health uses, at the top level and inside the
+    # ones that hold other things. A document that names one of these is
+    # talking about the health.
+    known = set(answer.keys())
+    for value in answer.values():
+        if isinstance(value, dict):
+            known |= set(value.keys())
+    known |= {
+        "cache_hits", "cache_misses", "cache_not_applicable",
+        "preferred_base", "reachable_at", "same_network",
+        "started_at", "started_at_readable",
+    }
+
+    # The names that look like the ones the health uses. A document that
+    # uses one of these is talking about the health, and whatever it
+    # names has to be a field that is really there.
+    #
+    # The rule is not "the name is in the health" — a document may talk
+    # about a field of something else, and one of those names may be a
+    # word that happens to look the same. The rule is "the name is not
+    # one the health uses at all": that is a field somebody will wait for
+    # and never get.
+    looks_like = {
+        "commit", "started_at", "started_at_readable", "reachable_at",
+        "same_network", "preferred_base", "can", "ok", "usage",
+        "cache_hits", "cache_misses", "cache_not_applicable",
+        "plan_exhausted", "plan_exhausted_since", "cache_mb",
+        "warmup", "concurrency", "translate", "voices", "whisper",
+        "asr", "indextts",
+    }
+
+    # Some fields are only there sometimes, and a document that names
+    # one is not wrong about it. These are the ones: a field that records
+    # when something happened is not there before it happened.
+    sometimes = {"plan_exhausted_since"}
+
+    wrong = []
+    for path in sorted(docs.glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        # The names in backticks, which is how a field is written when it
+        # is a field and not a word in a sentence.
+        for name in re.findall(r"([a-z_][a-z0-9_.]{3,})", text):
+            # A field can be written with the thing that holds it in
+            # front of it: usage.plan_exhausted. The name is the part
+            # after the last dot.
+            name = name.rsplit(".", 1)[-1]
+            if name in looks_like and name not in known and name not in sometimes:
+                wrong.append(f"{path.name}: {name}")
+    assert not wrong, f"these documents name fields the health does not have: {wrong}"
+
+
 def test_the_cut_works_in_a_language_written_without_spaces():
     """The boundary must cut in Chinese as well.
 
