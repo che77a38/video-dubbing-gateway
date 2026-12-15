@@ -33,11 +33,48 @@
 
 **需要管理员权限**。当前会话没有提权，所以这一步要你手动跑一次。
 
+> **⚠️ 在这一步跑之前，这台机器重启之后网关不会自己起来。**
+>
+> **现在跑着的是手动启动的进程（`scripts\run-native.ps1` 拉起来的）。**
+> **隧道那台机器每 30 分钟通过公网地址查一次 `/health` ——
+> 重启之后它会一直报失败，直到有人手动把网关重新拉起来。**
+>
+> **而且它报的是「隧道那一层 502」（`error code: 502`），不是「网关不在」——
+> **因为请求在隧道那里就断了，从来没有到过这台机器。**
+> **所以从公网看，那跟「网关坏了」长得一模一样。**
+
+**装完之后：**
+- 两个服务 `SERVICE_AUTO_START`，开机自己起来
+- 崩溃自动重启
+- 网关不再依赖「有人记得跑一次 `run-native.ps1`」
+
 ```powershell
 # 右键 PowerShell -> 以管理员身份运行
 cd D:\project\FORai\video-dubbing-gateway
 powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
 ```
+
+**装完可以用这个确认它真的起来了：**
+```powershell
+Get-Service LumeoDubbingGateway, LumeoAsrService
+```
+
+### 装完之后就不要再手动启动了
+
+**服务会占着 8000 和 8010 这两个端口。**
+**`run-native.ps1` 不检查端口是不是已经有人占着 ——
+手动再跑一个，第二个进程绑不上端口，报出来的是一个跟「服务好好地在跑」毫不相干的错。**
+
+**装好之后：**
+```powershell
+# 改了代码之后
+cd D:\project\FORai\video-dubbing-gateway
+git pull
+Restart-Service LumeoDubbingGateway     # 不要用 run-native.ps1
+```
+
+**（调试的时候确实要手动跑 —— 那就先把服务停掉：
+`Stop-Service LumeoDubbingGateway`，跑完再 `Start-Service`。）**
 
 脚本会做这些事：
 

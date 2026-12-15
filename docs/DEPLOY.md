@@ -1,5 +1,25 @@
 # Lumeo 自建配音网关 —— 完整部署手册
 
+> **⚠️ 这份文档是项目开始时的部署手册（Docker 路线）。它记录的是「当时是怎么做的」，不是「现在是什么样」。**
+>
+> **现在的实际情况跟它不一样的地方：**
+>
+> | | 这份文档写的 | 现在的 |
+> |---|---|---|
+> | 怎么跑 | Docker | 原生 Windows（`scripts\run-native.ps1`），因为 IndexTTS 的权重在这台机器上 |
+> | 语音识别 | faster-whisper large-v3 | 词级那部分用 FunASR（SenseVoiceSmall），快 8~9 倍且给得出逐词时间 |
+> | 怎么从外面访问 | 局域网 | 局域网 + Cloudflare 隧道（`https://voice.lingzixv.site`） |
+> | 端点 | 三个 | 六个（多了 segments 和 transcribe-and-translate） |
+>
+> **要看现在的样子：**
+> - **怎么用这些端点** → `docs/INTEGRATION.md`
+> - **怎么部署、怎么通过隧道暴露** → `docs/REMOTE-AGENT-HANDOFF.md`
+> - **这台机器的窗口服务怎么装** → `docs/WINDOWS-SERVICE.md`
+> - **写测试时容易踩的坑** → `docs/TESTING.md`
+>
+> **这份文档仍然有用的地方：第 0.5 节（安全）、第 3 节（插件怎么装）、第 4 节（怎么用）、第 6 节（排错）的大多数条目。**
+> **照着第 2 节（Docker 部署）做会走不通 —— 用原生那套。**
+
 **目标**：在 5070Ti Windows 机器上用 Docker 跑一套本地推理网关（faster-whisper 语音识别 + IndexTTS-2.5 配音 + 云端 LLM 翻译），Mac 上的 Chrome 通过局域网调用它，改造版 Lumeo 插件在 YouTube / B站 / 本地视频上输出**中文配音 + 中文字幕**。
 
 | 组件 | 位置 | 作用 |
@@ -1004,6 +1024,15 @@ provider 不会告诉你套餐还剩多少，它只会突然不回答。但套�
 ```ini
 PLAN_TOKEN_LIMIT=15000
 ```
+
+> **⚠️ 上面这个数是错的 —— 不要照着填。**
+>
+> **它不是一个查出来的上限，是最早调试时自己编的一个数。**
+> **provider 没有查询这个的接口**（`/v1/query/token_plan` 和 `/v1/token_plan` 都是 404），
+> **所以网关算出来的「离上限还有多远」是假的。**
+>
+> **留空（默认 0）网关就不报这些 —— 网关不知道额度，就不会假装知道。**
+> **要知道额度用没用完，看 `usage.plan_exhausted`：那是 provider 自己说的话。**
 
 之后 `/health` 会多报这几项：
 

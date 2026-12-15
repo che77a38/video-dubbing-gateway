@@ -31,13 +31,21 @@ Verified end to end from the LAN address on 2026-12-08: health 200, voices 200,
 unauthenticated voices 401, ASR → translate → TTS → ASR round trip preserved the
 content exactly.
 
-### Current state of the three endpoints
+### Current state of the endpoints
 
 | Endpoint | Status | Notes |
 |---|---|---|
-| `/v1/audio/speech` | working | Fully local (IndexTTS-2.5 on the local GPU). Returns a real MP3: 22050 Hz, mono, 128 kb/s, `Content-Type: audio/mpeg`. Takes `response_format` (mp3/wav/opus/flac/pcm), `speed` (0.5-2.0), `pitch` (+/-12 semitones) and `stream` (true streams the synthesis as it is produced). |
+| `/v1/audio/speech` | working | Fully local (IndexTTS-2.5 on the local GPU). Returns a real MP3: 22050 Hz, mono, 128 kb/s, `Content-Type: audio/mpeg`. Takes `response_format` (mp3/wav/opus/flac/pcm), `speed` (0.5-2.0), `pitch` (+/-12 semitones) and `stream` (true streams the synthesis as it is produced). **Opus streaming carries a container** — the frames are collected and one Ogg is written at the end, because a container cannot be made of pieces. |
 | `/v1/audio/transcriptions` | working | Fully local (faster-whisper large-v3 on the local GPU). |
 | `/v1/chat/completions` | working | The provider is reached and answers normally. It was broken between 2026-12-08 and 2026-12-10 — see "Translation was unreachable" below for what caused it and what to do if it comes back. |
+| `/v1/audio/transcriptions/segments` | working | Adds per-word timings, and `boundary` to cut the text on a word. `word_text=no` stops the whole text being repeated on every word. |
+| `/v1/audio/transcribe-and-translate` | working | Recognition and translation in one request. On a slow link this halves the fixed cost, because every request is paid for twice: once for the handshake and once for the body. |
+| `/health` | working | See section 2 for what it answers and why it has to be public. |
+
+**The recogniser is FunASR (`iic/SenseVoiceSmall`), not faster-whisper, for
+the word-level work** — it is eight to nine times quicker and it gives
+per-word timings. `faster-whisper` is still there for the plain
+transcription path.
 
 ### Translation was unreachable (2026-12-08 → 2026-12-10, fixed)
 
@@ -258,17 +266,54 @@ remote agent should know:
 
 ---
 
-## 2. The three endpoints the tunnel must expose
+## 2. The endpoints the tunnel must expose
 
 | Path | Method | Purpose |
 |---|---|---|
 | `/v1/audio/transcriptions` | POST | speech → text |
 | `/v1/chat/completions` | POST | translation |
 | `/v1/audio/speech` | POST | text → speech |
+| `/v1/audio/transcriptions/segments` | POST | speech → text with per-word timings |
+| `/v1/audio/transcribe-and-translate` | POST | speech → text → translation, one request |
+| `/health` | GET | status — **and it is how the tunnel machine finds out it is alive** |
 
 Both `/v1/<path>` and `/<path>` work — the gateway accepts either prefix.
 
-`/health` is **not** needed publicly. Block it at the tunnel level.
+### `/health` is needed publicly
+
+**An earlier version of this document said to block `/health` at the tunnel
+level. That was right when nothing outside was using it. It is not right
+now: the machine that runs the tunnel checks the gateway's health through
+the public URL every thirty minutes, and that check is how a broken
+tunnel is noticed.**
+
+**Blocking it would leave that machine unable to tell a broken tunnel from
+a working one.**
+
+**What `/health` answers is worth reading before changing it:**
+
+| Field | What it is for |
+|---|---|
+| `ok` | the provider is answering, so the whole pipeline works |
+| `commit` | which code this process is running |
+| `can` | what that code can do (the fields above) |
+| `reachable_at` | the addresses this machine can be reached on from the same network |
+| `same_network` | whether the machine that asked is on the same network |
+| `preferred_base` | the address that machine should use instead of the tunnel |
+| `translate.status` | `ok`, or `quota exhausted (the plan has run out)` |
+| `usage.plan_exhausted` | what the provider itself said about the plan |
+
+**`preferred_base` exists because a request that goes through a tunnel is
+several seconds slower for every chunk of a dubbing, and a machine on the
+same network can reach the gateway directly.** The gateway can see the
+address of whoever asked — a request that came through the tunnel arrives
+from the tunnel's own machine — so it can say which address is the right
+one rather than leaving each caller to work it out.
+
+**`translate.status` is `quota exhausted` when the provider's plan has run
+out, and the translation then answers **402**, not 429.** 429 means "wait
+a moment, this might clear"; a plan that has run out does not clear until
+it is topped up, so waiting for it is wasted.
 
 ---
 
@@ -405,6 +450,38 @@ powershell -ExecutionPolicy Bypass -File scripts\run-native.ps1 -Background
 
 `run-native.ps1` reads `.env` into the process environment, so a new variable
 in `.env` takes effect without touching the script.
+
+### Check that the running code is the code on the disk
+
+**Pulling and restarting is not the same as running what was pulled.**
+
+**A change that is on the disk but not in the running process looks exactly
+like a change that does not work, and the two send the search in opposite
+directions.** This has happened on this box twice: once because a restart
+was missed, and once because what was deployed was one person's commit
+rather than the newest one.
+
+**The health answer says which commit is running, and there is a script
+that compares it with the disk:**
+
+```powershell
+cd D:\project\FORai\video-dubbing-gateway
+& "D:\project\FORai\IndexTTS\.venv\Scripts\python.exe" scripts\check_running_code.py "https://voice.lingzixv.site"
+```
+
+```
+the server is running 542fcfc
+the disk has           542fcfc
+they are the same
+```
+
+**`run-native.ps1` prints the commit it started with, and warns when the
+one on the disk is different.**
+
+**Do not judge a change by the answer of a test that runs against the
+process — check the commit first.** The two together answer different
+questions: the commit says *which* code is running, and the test says
+whether *that* code does what it should.
 
 ### Voices
 
