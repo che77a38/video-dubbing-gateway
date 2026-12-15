@@ -102,6 +102,27 @@ the README got a service that was gone after a restart.
 
 ---
 
+## A number without the reason next to it
+
+**The round of deploying said "the gateway did not answer", and left the
+reason in the log where it had to be looked for. The launcher can also
+fail outright, and that was not noticed at all, because the exit code
+was thrown away.**
+
+**It is a shape of the rule of the day, turned the other way round:**
+> **A number that cannot be worked out is not reported. And a number that
+> is reported without the reason next to it is half a report.**
+
+**Now the round says the launcher's exit code, and when the gateway
+does not come up it shows the last lines of the log with it.**
+
+**And the pull failing does not stop the service: the round returns
+before it touches anything that is running.** That was checked by
+leaving a change uncommitted on purpose, and the round stopped where it
+should.
+
+---
+
 ## What was not done, and why
 
 **Two things were left for a person, and both need an administrator:**
