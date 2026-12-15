@@ -2088,6 +2088,24 @@ def _ffmpeg_encode(wav_bytes: bytes, fmt: str, bitrate_kbps: int = 0) -> Optiona
         return out_path.read_bytes()
 
 
+def _cache_suffix(fmt: str, content_type: str = "") -> str:
+    """The name a rendering of this format is kept under.
+
+    The name says what the bytes really are, so that a machine without
+    ffmpeg does not store a WAV under a .mp3 name, and so that the one
+    that is asked for is the one that is found.
+    """
+    if fmt == "mp3" or content_type == "audio/mpeg":
+        return "mp3"
+    if fmt == "opus" or content_type == "audio/ogg;codecs=opus":
+        return "opus"
+    if fmt == "flac" or content_type == "audio/flac":
+        return "flac"
+    if fmt == "wav" or content_type == "audio/wav":
+        return "wav"
+    return "wav"
+
+
 def encode_audio(
     wav_bytes: bytes,
     fmt: str = "mp3",
@@ -3715,8 +3733,14 @@ async def speech(request: Request) -> Response:
     # An emotion reference changes the result, so it takes part in the key.
     if emotion_path:
         cache_key = tts_cache_key(f"{voice_id}+{emotion_id}@{emotion_alpha:.2f}", text)
-    if fmt == "mp3" and abs(speed - 1.0) < 1e-3 and abs(pitch) < 1e-3:
-        cached = TTS_CACHE_DIR / f"{cache_key}.mp3"
+    if abs(speed - 1.0) < 1e-3 and abs(pitch) < 1e-3:
+        # Every format has its own file, so the one that is asked for is
+        # the one that is found.
+        #
+        # The extension asks for Opus, and Opus was not cached before: the
+        # sound was made again for every line, and the making is the
+        # slow part.
+        cached = TTS_CACHE_DIR / f"{cache_key}.{_cache_suffix(fmt)}"
         if cached.exists():
             LOG.info("tts cache hit %s", cache_key[:12])
             payload_bytes = cached.read_bytes()
@@ -3754,8 +3778,7 @@ async def speech(request: Request) -> Response:
     if abs(speed - 1.0) < 1e-3 and abs(pitch) < 1e-3:
         # Cache the default rendering under the extension it really has, so a
         # machine without ffmpeg does not store a WAV under a .mp3 name.
-        suffix = "mp3" if content_type == "audio/mpeg" else "wav"
-        cached = TTS_CACHE_DIR / f"{cache_key}.{suffix}"
+        cached = TTS_CACHE_DIR / f"{cache_key}.{_cache_suffix(fmt, content_type)}"
         try:
             cached.write_bytes(audio)
             prune_cache()

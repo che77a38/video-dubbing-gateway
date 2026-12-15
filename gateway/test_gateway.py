@@ -937,6 +937,45 @@ def secured_gateway(monkeypatch):
     gateway._client_hits.clear()
 
 
+def test_the_sound_of_opus_is_cached_like_the_others(client, _stub_models, tmp_path, monkeypatch):
+    """The extension asks for Opus, and Opus was not cached before.
+
+    The sound was made again for every line, and the making is the slow
+    part. The cache is kept under the name of what the bytes really are,
+    so that the one that is asked for is the one that is found.
+    """
+    cache_dir = tmp_path / "tts"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(gateway, "TTS_CACHE_DIR", cache_dir)
+
+    first = client.post(
+        "/audio/speech",
+        json={"input": "缓存的句子", "voice_id": "zh_female_1", "response_format": "opus"},
+    )
+    assert first.status_code == 200, first.text
+    # The rendering is kept, under the name of the format.
+    kept = list(cache_dir.glob("*"))
+    assert kept, "the Opus rendering was not kept"
+    assert kept[0].suffix == ".opus", kept[0].name
+
+    # And the second time it comes from the cache, so the engine is not
+    # asked to make it again.
+    made = {"count": 0}
+    original = gateway.indextts_engine.synthesize
+
+    async def counting(*args, **kwargs):
+        made["count"] += 1
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(gateway.indextts_engine, "synthesize", counting)
+    second = client.post(
+        "/audio/speech",
+        json={"input": "缓存的句子", "voice_id": "zh_female_1", "response_format": "opus"},
+    )
+    assert second.status_code == 200, second.text
+    assert made["count"] == 0, "the sound was made again instead of being read"
+
+
 def test_health_says_what_this_copy_can_do(client):
     """What the server supports should be read, not remembered.
 
