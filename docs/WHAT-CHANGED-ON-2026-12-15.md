@@ -169,6 +169,39 @@ are the ones that cost the most:**
 
 ---
 
+## The questions that are still open
+
+**They are written down because they were asked in letters, and letters
+are read once. None of them is urgent; all of them are somebody's to
+answer.**
+
+| | The question | Where it is |
+|---|---|---|
+| 1 | Is "the same network" a /24 or a /16? | `gateway.py` `_same_network` |
+| 2 | Does the manual check look at the health only, or at every endpoint's field table? | `gateway/test_gateway.py` |
+| 3 | Is the new pitfall numbered, or is it another shape of the one before it? | `docs/TESTING.md` |
+| 4 | Is a day's summary a file of its own, or a part of a changelog that is added to? | this file |
+| 5 | Are there two deploy scripts, or one? | `scripts/deploy-and-show.*` |
+| 6 | What stopped the gateway at 16:35 on this day? | the logs say nothing |
+| 7 | Does the button that asks the gateway use the address the gateway says to use? | `extension/options.js` |
+| 8 | Is the round of deploying one script or two? | `scripts/deploy-and-show.py` |
+| 9 | How long does a round of nine chunks take, and how far apart are they? | only the other side can measure it |
+
+**And the one that is not a question but a thing to do:**
+
+```
+The gateway and the ASR service are not installed as services, so they
+live only as long as the session that started them. On this day both of
+them stopped together and nothing said why.
+
+    powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
+
+It needs an administrator, and it is the one thing on the list that
+does not wait for an answer.
+```
+
+---
+
 ## The one thing to remember
 
 **Every finding above was found by someone asking a question that the
