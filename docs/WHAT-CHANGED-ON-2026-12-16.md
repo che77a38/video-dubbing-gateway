@@ -1,0 +1,99 @@
+# What changed on 2026-12-16
+
+**The day after. The gateway was checked across the midnight and one
+thing was found, and one thing was made clearer.**
+
+---
+
+## The check across the midnight
+
+**The first thing after a day is to check that what was sealed away is
+still there, because a thing that was running yesterday is a thing that
+was running yesterday's code.**
+
+```
+the running code and the code on the disk : the same
+what runs (gateway/, extension/)           : not one byte different
+the watchdog                               : a copy of today's code
+```
+
+**It was all right, and not by luck:**
+```
+The watchdog that was running had been started before the marker was
+added, so it did not know about the marker. It was restarted, and the
+new one knows.
+```
+
+**That is the same thing the gateway has with its commit, and it is
+worth remembering in both places: a running process runs the code it was
+started with, not the code on the disk.**
+
+---
+
+## The count in the sealed day was wrong
+
+**The summary of the 2025-12-15 said fifty-three commits. It was
+sixty-two.**
+
+**Not because the commits were not there — the number was written down
+at nine in the evening and nine more were made after it.**
+
+**A number that is written down goes out of date, and a number that is
+out of date is worse than no number, because whoever reads it does not
+know that what they are reading is old.**
+
+**The number now says that it is the number at the end of that day.**
+
+---
+
+## One field that a person can read
+
+**The health said when the gateway started, and it said it as a number
+of seconds since 1970.**
+
+```
+"started_at": 1797340610.7092
+```
+
+**A number without a unit is not a number. Nobody reading it knows
+whether it is seconds, milliseconds, or something else, and getting it
+wrong is invisible.**
+
+**Now there is the same time written out next to it:**
+```
+"started_at_readable": "2025-12-15 21:16:50 CST"
+```
+
+**And the test that compares the manual with what the health answers
+caught that the manual had not been changed — which is the third time
+today that test caught exactly that.**
+
+---
+
+## What was not done, and why
+
+**Two things were left for a person, and both need an administrator:**
+```
+install the two services as services
+start the watchdog when the machine starts
+```
+
+**They are written down in `docs/WINDOWS-SERVICE.md` and
+`docs/WHAT-NEEDS-A-HUMAN.md`.**
+
+---
+
+## The one thing to remember
+
+**The other side of this project was sent fourteen letters in nine hours
+on the 2025-12-15, and answered one.**
+
+**The rule that came out of that:**
+```
+A letter is sent when this side did something that changes what the
+other side sees. Everything else goes into the repository, where it can
+be read whenever there is a reason to.
+```
+
+**A finding that is written down is read once and can be found again.
+A finding that is sent in a letter is read once and then it is gone.**
