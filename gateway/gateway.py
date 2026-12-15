@@ -3739,9 +3739,12 @@ async def speech(request: Request) -> Response:
     voice_path = voice_path_for(voice_id)
     emotion_path = emotion_path_for(emotion_id)
 
-    # The cache only holds the default mp3 rendering, because that is what
-    # everyone asked for before. Any other format or speed has to be produced
-    # again - the cache key includes them so they do not collide.
+    # The cache is found by the voice and the words.
+    #
+    # The speed and the pitch are not part of the key. They are kept out
+    # of the cache by the test below: only a rendering at the default
+    # speed and the default pitch is looked for, and only one is kept.
+    # A rendering at another speed is made again.
     cache_key = tts_cache_key(voice_id, text)
     # An emotion reference changes the result, so it takes part in the key.
     if emotion_path:
