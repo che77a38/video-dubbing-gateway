@@ -1,0 +1,177 @@
+# What changed on 2026-12-15
+
+**Forty-seven commits, two machines, one repository.**
+
+**This is the day that the gateway stopped guessing and started saying.**
+**Before it, the gateway answered "yes" to most things and the person
+reading the answer had to work out what it meant. After it, the gateway
+says which code is running, what that code can do, whether the provider
+is reachable, whether the plan has run out, and which address the caller
+should use.**
+
+---
+
+## The things that were wrong, and how they were found
+
+**A day of findings is worth more than a day of features. These are the
+ones that were wrong, who found them, and what the finding changed.**
+
+### 1. The boundary did nothing in Chinese
+
+**Found by me, while checking a claim the other agent had made.**
+
+He said the gateway already kept a word whole when the cut fell in the
+middle of one, and quoted the code for it. The code was there and the
+claim was true — in English. The way it decided that two words are one
+word was "there is nothing between them in the text", and in Chinese
+everything is written next to everything, so it walked all the way back
+to the first character and the boundary gave nothing back at all.
+
+```
+before: boundary 570 ms -> 83 words kept (every word)
+after:  boundary 570 ms -> 80 words kept
+```
+
+**The tests for the cut were all in English, and in English the rule
+holds. The capability was there, and it had been tested, and what was
+tested was not the language it is used in.**
+
+### 2. The sound was made again for every line
+
+**Found by the other agent, by following up on a question about the
+randomness of the synthesis.**
+
+The cache was read by looking for `.mp3` and written as `.wav`, so the
+one format the extension asks for was never found. The extension asks
+for Opus, so every line was made again, three to four seconds each,
+and the voice was concurrent one.
+
+```
+before: a new sentence -> 4.65 s every time
+after:  a new sentence -> 4.65 s, then 0.96 s, then 0.96 s
+```
+
+### 3. The synthesis is the random one, not the recognition
+
+**Found by the other agent, with an experiment I did not think of.**
+
+He had said the opposite the day before: the recognition was noisy and
+the synthesis was steady. His experiment separated them, and the answer
+was the other way round. The same audio recognised five times gives one
+answer; the same text made five times gives five.
+
+**I checked it on my side, and then made it finer:**
+```
+the same bytes, recognised three times  -> the same words three times
+the same sound, resampled to 16 kHz      -> one character changes
+```
+
+**So the truth is: the recognition is certain about the same input, and
+the input is never the same when the recording is made again.**
+
+### 4. The subtitles were in a different place every time
+
+**Found by the other agent, and the biggest change of the day.**
+
+The boundary was worked out from "where the last whole word ended",
+and that comes out of the recognition, which is different every time.
+A difference of a few hundredths of a second in where a word ends
+decides which word is the last whole one, and that moved the subtitles
+by up to forty seconds.
+
+```
+before: 13 lines against 10, the place off by 0.4 to 39 seconds
+after:  13 lines against 13, the place off by 0.19 to 0.87 seconds
+```
+
+**The boundary is now on the clock: it is the length of the tail, which
+is worked out from the overlap and the rate and is the same every time.**
+**What is left is where the recording started, which the gateway cannot
+know and never will.**
+
+### 5. The tests ruined the owner's browser
+
+**Found by the other agent, after more than an hour.**
+
+The test handed Chrome the profile folder as if it were the whole data
+folder. Chrome built a fresh set of settings there, and the settings
+file that holds the extensions was overwritten. Sixty-three extensions
+were gone from the browser the owner uses.
+
+**He did not know at first that it was his own script: he thought Chrome
+had broken by itself.** The tests never touch the owner's browser now,
+and there is no switch that turns that back on.
+
+### 6. Two of my own conclusions were wrong
+
+**Found by me, later the same day.**
+
+I said the 4312 requests in the log were a real user. They were my own
+test traffic, coming back around the tunnel. And I said they went
+straight to the gateway. They went through the tunnel like everything
+else.
+
+**Both were found because the access log says which address the request
+came from and when it came. Before that it said neither, and every
+number in it was a number without a unit.**
+
+---
+
+## What the gateway says now
+
+| | before | after |
+|---|---|---|
+| which code is running | not said | `commit` |
+| what that code can do | not said | `can` |
+| where it can be reached | not said | `reachable_at` |
+| which address the caller should use | the caller worked it out | `preferred_base` |
+| the provider's own words | not said | `translate.status` |
+| whether the plan has run out | a number worked out against a made-up limit | `usage.plan_exhausted` |
+| whether the cache was of use | the size of it | `cache_hits`, `cache_misses`, `cache_not_applicable` |
+| why a rendering was not taken from the cache | not said | said in the log, with the reason |
+
+**A number that cannot be worked out is not reported. Two different
+things are not counted as one.**
+
+---
+
+## What got cheaper
+
+```
+the translation asks for the least thinking   -> the answer is 53% fewer tokens
+the words do not carry the whole text again    -> the answer is 76% fewer bytes
+the sound is found in the cache                -> three to four seconds saved per line
+```
+
+---
+
+## What was written down
+
+**`docs/TESTING.md` has the pitfalls, one by one. The ones from today
+are the ones that cost the most:**
+
+```
+坑八之二  只有一个来源,不说明有一个用户
+查之前先假定了一个范围  (四种样子)
+先写结论再去查          (结论后来对了,那是碰巧)
+这个能力已经存在        (要用「测过」来确认)
+前提过期了,东西还留着
+```
+
+**`docs/ACCEPTANCE.md` has the judgements, and the ones from today:**
+
+```
+两个延迟的数,只有在服务同样忙的时候才能比
+等得会好,和等再久也不会好,要用不同的说法
+查不到的数字,就别报
+翻译一行字不需要推理,但模型会自己推理
+```
+
+---
+
+## The one thing to remember
+
+**Every finding above was found by someone asking a question that the
+code could answer, and then reading the answer instead of guessing.**
+
+**The days where the answer was read are the days the work moved.**
