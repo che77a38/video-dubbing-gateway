@@ -133,10 +133,17 @@ async function main() {
   // writes are the only ones in it. It can also run on the profile the
   // owner uses, where the extension is already installed and the settings
   // are already there; that is the way the extension is really used.
-  const userProfile = process.env.LUMEO_USE_USER_PROFILE === "1";
-  const userDataDir = userProfile
-    ? path.join(os.homedir(), "Library/Application Support/Google/Chrome/Default")
-    : fs.mkdtempSync(path.join(os.tmpdir(), "lumeo-dub-"));
+  // The tests never touch the browser the owner uses.
+  //
+  // Chrome's data folder is ".../Chrome", and "Default" inside it is one
+  // profile of that browser. Handing the profile folder to a browser as
+  // if it were the whole data folder makes the browser build a fresh
+  // set of settings there, and the extensions that were registered in
+  // it are lost — the settings file that holds them is overwritten.
+  //
+  // The owner was left with a browser that had no extensions in it.
+  const userProfile = false;
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "lumeo-dub-"));
   // Chrome does not watch the folder an unpacked extension lives in: it
   // keeps serving the files it read when the extension was loaded. The
   // extension is reloaded here, so the test runs against what is on disk

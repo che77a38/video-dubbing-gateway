@@ -21,7 +21,10 @@ const TOKEN = process.env.GATEWAY_TOKEN || "";
 const WAIT_MS = Number(process.env.LUMEO_DUB_WAIT_MS) || 90000;
 const EXTENSION_DIR = process.env.LUMEO_EXTENSION_DIR
   || "/Users/zeroko/Documents/草稿/lumeo-selfhost/lumeo/dist/chrome";
-const USER_PROFILE = process.env.LUMEO_USE_USER_PROFILE === "1";
+// The export never touches the browser the owner uses. See the note in
+// scripts/bilibili_real_dub_test.mjs for what happens when the profile
+// folder is handed to a browser as if it were the whole data folder.
+const USER_PROFILE = false;
 const PROFILE = USER_PROFILE
   ? `${process.env.HOME}/Library/Application Support/Google/Chrome/Default`
   : fs.mkdtempSync(path.join(os.tmpdir(), "lumeo-dub-"));
