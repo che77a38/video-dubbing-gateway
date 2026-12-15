@@ -1714,6 +1714,26 @@ describe("pipelines/standard.js", () => {
     expect(asked).toBe(2);
   });
 
+  it("puts the cut on the clock and not on the words", async () => {
+    // The recognition is different every time, because the recording is
+    // different every time. The place of the cut was decided by which
+    // word was the last whole one, and that moved the subtitles by up
+    // to forty seconds.
+    //
+    // The cut is put on the clock instead, and the clock is the same
+    // every time.
+    const blob = { __lumeoAudioMs: 2000, __lumeoTailMs: 1000 };
+
+    const api = await setup();
+
+    // The boundary on the clock is the length of the tail, and that is
+    // a length and not a word, so it is the same every time.
+    expect(api.boundaryOnTheClock(blob)).toBe(1000);
+    expect(api.boundaryOnTheClock(blob)).toBe(1000);
+    // A chunk with no tail has no boundary on the clock.
+    expect(api.boundaryOnTheClock({})).toBe(0);
+  });
+
   it("counts only the failures in a row", async () => {
     // A count that only goes up reads as "it has been broken all along",
     // when it is really "it was broken a moment ago". Only failures in a

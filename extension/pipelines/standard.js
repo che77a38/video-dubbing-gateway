@@ -70,6 +70,18 @@
     return true;
   }
 
+  /**
+   * Where the cut falls, measured in the sound of the next chunk.
+   *
+   * The next chunk begins with the tail of this one, so the end of this
+   * chunk is the length of that tail. It is the same every time, because
+   * the tail is a length and not a word.
+   */
+  function boundaryOnTheClock(blob) {
+    const tailMs = Number(blob?.__lumeoTailMs) || 0;
+    return tailMs > 0 ? tailMs : 0;
+  }
+
   function pickRecorderMime(audioUtils = window.LumeoAudioUtils) {
     return audioUtils?.pickRecorderMime?.(RECORDER_MIMES) || "";
   }
@@ -1321,6 +1333,24 @@
         }
       }
     }
+    // Where the cut falls, when it is put on the clock instead of on the
+    // words.
+    //
+    // The chunks are cut on the wall clock, so every chunk ends at the
+    // same moment of the video every time. The words that were said
+    // there are not known the same way: the recognition is different
+    // every time the recording is made, and a difference of a few
+    // hundredths of a second in where a word ends decides which word is
+    // the last whole one — and that decided the place of the cut, which
+    // moved the subtitles by up to forty seconds.
+    //
+    // So the cut is put on the clock. The words that reach past it are
+    // this chunk's own, and the gateway keeps such a word whole, so
+    // both chunks have whole words in them.
+    const onTheClock = boundaryOnTheClock(blob);
+    if (onTheClock > 0) {
+      sessionRef.nextBoundaryMs = Math.round(onTheClock);
+    }
     // This chunk's tail is what the next chunk repeats.
     if (blob?.__lumeoTail) sessionRef.pendingTail = blob.__lumeoTail;
     // The recogniser writes a note when it hears music in the background.
@@ -2146,6 +2176,7 @@
 
   window.LumeoStandardPipeline = {
     __loaded: true,
+    boundaryOnTheClock,
     DEFAULT_CHUNK_MS,
     FIRST_CHUNK_MS,
     MIN_CHUNK_BYTES,
