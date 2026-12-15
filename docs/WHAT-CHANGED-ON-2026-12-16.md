@@ -148,6 +148,40 @@ should.
 
 ---
 
+## A rule in a document, and then a check for it
+
+**The rules of the day were written into the two documents where the
+rules live. A rule that is only written down goes soft: nothing says
+that it is still there.**
+
+**So a check was written for one of them: every document names fields
+the health really has. It found two things at once —**
+`
+a paragraph that was in a document twice
+a field that records when the plan ran out, which is only there after
+  it has run out. A document that names such a field is not wrong about
+  it, but it has to say that the field is sometimes there.
+`
+
+**And the check itself was checked, and it took three tries before it
+noticed anything:**
+`
+the first three times it passed, and each time because the thing that
+was changed did not change the file: the shell ate the backticks, so
+what went into the file was a character that is not a backtick
+then because the rule was looking for a name inside backticks with
+  nothing else in them, and the documents write usage.plan_exhausted
+then because the rule was looking for "the health has it and the
+  document does not", and not for "the document names one it does not
+  have"
+`
+
+**That is the shape of the day, one more time:**
+> **A test that passed because the change did not happen is not a test
+> that passed.**
+
+---
+
 ## What was not done, and why
 
 **Two things were left for a person, and both need an administrator:**
