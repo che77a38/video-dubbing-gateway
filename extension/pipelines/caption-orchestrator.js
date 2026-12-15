@@ -935,6 +935,10 @@
     },
 
     isManualSpeed(settings = {}) {
+      // The question of whether the speed is the user's own is asked in
+      // one place, because two places used to ask it in two ways.
+      const shared = window.LumeoAudioUtils?.isManualSpeechSpeed;
+      if (typeof shared === "function") return shared(settings);
       const legacy = Number(settings.ttsRate);
       return settings.ttsSpeedMode === "manual"
         || (!settings.ttsSpeedMode && Number.isFinite(legacy) && legacy > 0);

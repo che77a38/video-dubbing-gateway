@@ -331,10 +331,40 @@
     }
   }
 
+  /**
+   * Whether the speed is the user's own.
+   *
+   * The old setting was a number on its own, and it is a manual speed
+   * when it is there and no mode was chosen. Two places used to ask
+   * this question in two ways, and they did not always agree.
+   */
+  function isManualSpeechSpeed(settings = {}) {
+    const legacy = Number(settings.ttsRate);
+    return settings.ttsSpeedMode === "manual"
+      || (!settings.ttsSpeedMode && Number.isFinite(legacy) && legacy > 0);
+  }
+
+  /**
+   * The speed that reaches the gateway, or nothing.
+   *
+   * Only a manual speed reaches it. In the automatic mode the speed is
+   * decided per line when it is played, and putting it into the
+   * synthesis would throw the cache away for every line.
+   */
+  function manualSpeechSpeed(settings = {}) {
+    if (!isManualSpeechSpeed(settings)) return 0;
+    const legacy = Number(settings.ttsRate);
+    const manual = Number(settings.ttsSpeed) > 0 ? Number(settings.ttsSpeed) : legacy;
+    if (!Number.isFinite(manual) || manual <= 0) return 0;
+    return Math.min(2, Math.max(0.5, manual));
+  }
+
   window.LumeoAudioUtils = {
     __loaded: true,
     DEFAULT_RECORDER_MIMES,
     MIN_PLAYBACK_RATE,
+    isManualSpeechSpeed,
+    manualSpeechSpeed,
     createCompressedStream,
     setPlaybackRate,
     createSampleCounter,

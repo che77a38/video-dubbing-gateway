@@ -1477,12 +1477,13 @@
     // Only a manual speed reaches the gateway. In "auto" mode the speed is
     // decided per line when it is played, and baking it into the synthesis
     // would throw the cache away for every line.
+    //
+    // The question of whether the speed is the user's own is asked in one
+    // place, because two places used to ask it in two ways.
     const voiceSettings = context.getSettings?.() || {};
-    const manualSpeed = voiceSettings.ttsSpeedMode === "manual"
-      ? Number(voiceSettings.ttsSpeed)
-      : Number(voiceSettings.ttsRate);
-    if (Number.isFinite(manualSpeed) && manualSpeed > 0) {
-      speechBody.speed = Math.min(2, Math.max(0.5, manualSpeed));
+    const manualSpeed = window.LumeoAudioUtils?.manualSpeechSpeed?.(voiceSettings) || 0;
+    if (manualSpeed > 0) {
+      speechBody.speed = manualSpeed;
     }
     if (context.getSettings?.()?.gatewayStreaming === true) {
       speechBody.stream = true;
