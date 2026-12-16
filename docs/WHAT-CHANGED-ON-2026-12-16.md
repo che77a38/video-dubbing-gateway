@@ -442,6 +442,38 @@ lumeo/ and not copied over would not be noticed by it.**
 
 ---
 
+## One place where the number does not say what it means
+
+**The health endpoint reports:**
+`
+"billed_tokens_estimate": fresh_prompt + completion + reasoning
+`
+**And the name says "billed tokens", but the number is the one where the
+cached tokens are counted at the full price instead of the price they
+were actually charged at.**
+
+**—— Is that right? It depends on what the provider's allowance
+counts, and this side does not know that:**
+`
+if the allowance is a number of tokens -> the cached ones are tokens
+  too, and this number is right
+if the allowance is money -> the cached ones were charged at a tenth,
+  and this number overstates what was used
+`
+
+**So the number is written down with its reason next to it, and the
+reason says that the question is open. It is not changed, because
+changing it in the wrong direction would make the remaining balance
+look bigger than it is.**
+
+**—— And this is what the rule about a tool that can only judge half
+of what it is asked about looks like when it is about a number and not
+about a tool:**
+> **A number that depends on something nobody checked has to say so
+> next to it.**
+
+---
+
 ## The things that are worth taking away
 
 **The day was mostly small things. These are the ones that changed how
