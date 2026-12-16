@@ -294,6 +294,45 @@ built now. Both were checked by putting the fault back in.**
 
 ---
 
+## How the cache actually counts, measured against the real provider
+
+**The fix was made on the reasoning that the system message has to be
+byte-identical from one chunk to the next. That reasoning was right,
+and it was not the whole truth either, and the difference was found by
+asking the provider and reading what it said back.**
+
+`
+the same request twice, the context in the system message:
+  the 1st time: prompt=503  cached=128
+  the 2nd time: prompt=503  cached=448
+  the 3rd time, with a different context: prompt=503  cached=189
+
+the same request twice, the context in the user message:
+  the 1st time: prompt=497  cached=128
+  the 2nd time: prompt=497  cached=496
+  the 3rd time, with a different context: prompt=497  cached=128
+`
+
+**So the provider counts a prefix, and the prefix starts at the front.**
+**Whatever changes before the end of the line takes the rest of the line
+with it, and whatever changes at the end only takes the end.**
+
+**And a number that came out of this: the gateway's own default system
+message is about 119 tokens, and the provider's cache needs about 128.
+**So the gateway on its own never reaches the threshold — it is a few
+tokens short. The one the extension sends is longer, and it does.**
+
+**—— So the fix stands, and there is something else on top of it that
+is worth a decision of its own: making the gateway's own message long
+enough to be worth caching.**
+
+**—— And the lesson of the measurement:**
+> **A rule about what has to stay the same is right, and the amount it
+> saves depends on where the changing part is and how long the fixed
+> part is. Neither of those is in the rule.**
+
+---
+
 ## The four things that are worth taking away
 
 **The day was mostly small things. These are the ones that changed how
