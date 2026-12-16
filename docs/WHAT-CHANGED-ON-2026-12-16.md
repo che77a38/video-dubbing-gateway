@@ -225,6 +225,41 @@ that cannot be worked out is not reported":**
 
 ---
 
+## The published extension was five days old, and nobody knew
+
+**The check for that was written because of the button.** The button
+was found in the repository and not in the zip that the other machine
+runs, and following that thread turned up the whole of it.
+
+`
+the published zip: built on the 10th
+forty files, thirty-six of them different from the ones in the
+  repository, and two that the repository has and it does not
+the changelog of the extension: says "Unreleased"
+the build metadata: gave a version and a checksum, and both were true,
+  and neither said how far behind the published thing was
+`
+
+**So the other machine was running an extension without the Bilibili
+support, without the caption work, without the new gateway client,
+and without the button.**
+
+**And nothing said so. That is the shape of the day again:**
+> **What was tested was this machine's checkout. What was published was
+> something else, and the two are not the same thing.**
+
+**The build still works — a zip was made here and it has two more files
+than the published one — so the gap was not a broken build. It was a
+build that was not run again.**
+
+**So there is a check now:**
+`
+python scripts/check_the_release_is_current.py
+`
+**and it is part of the one command that runs everything.**
+
+---
+
 ## The four things that are worth taking away
 
 **The day was mostly small things. These are the ones that changed how
