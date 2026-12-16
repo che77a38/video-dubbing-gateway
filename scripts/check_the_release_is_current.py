@@ -91,11 +91,17 @@ def main() -> int:
 
     if different or new_files:
         print()
-        print("  The published one is not the one that is in the repository.")
-        print("  Whatever it is published as, it is not this.")
+        print("  The zip in release/ is not the one that is in the repository.")
+        print("  It is the one a person unpacks when they install the extension")
+        print("  for the first time, and it is a copy that")
+        print("  scripts/build-extension.sh refreshes. It is not what the other")
+        print("  machine runs: that one builds its own dist/chrome from the")
+        print("  source, and it matches the repository.")
+        print()
+        print("  To refresh it: bash scripts/build-extension.sh")
         return 1
 
-    print("  The published one is the one that is in the repository.")
+    print("  The zip in release/ is the one that is in the repository.")
     return 0
 
 
