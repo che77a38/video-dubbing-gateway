@@ -680,6 +680,36 @@ scheduled task」。**
 
 ---
 
+## 十三、一条命令跑所有检查
+
+`
+python scripts/run-every-check.py
+`
+
+**It runs the gateway's tests, the tests of the scripts, and the fault
+injection, and it says how many each part had.**
+
+**它 exists because of a particular thing that happened on the
+2026-12-16:**
+`
+The gateway's tests were quoted every day as a hundred and twenty-one.
+The fault injection was quoted as thirteen. Both numbers were true and
+neither of them said what they covered.
+
+There were twenty-one more tests, in scripts/, and nothing had ever
+run them. Two of them failed, and the reason was worth more than the
+failures: a library was not installed, so the tool that used it ran
+anyway and gave an answer, and only half of that answer was a real
+judgement.
+
+Twenty-one tests sat there the whole time, waiting for something to run
+them.
+`
+
+**—— 而一个数字不带它测的是什么，就不能说清它证明了什么。**
+
+---
+
 ## 十二、一句话
 
 **一个测试只有在「代码错了它会失败」的时候才有用。**

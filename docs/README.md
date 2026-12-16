@@ -27,6 +27,19 @@
 
 ---
 
+## I want to check that everything still works
+
+`
+python scripts/run-every-check.py
+`
+
+**It runs the gateway's tests, the scripts' tests and the fault
+injection, and says how many each part had.** Nothing else runs
+everything, and a number without the name of the part next to it does
+not say what was run.
+
+---
+
 ## I want to know what changed, and what is wrong
 
 | | |
