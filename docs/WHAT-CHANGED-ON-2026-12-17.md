@@ -16,6 +16,20 @@ and a page that gets long is split, with a line at the top saying where
 the rest is
 ```
 
+**—— And "long" is a number, not a feeling. It is taken from the
+documents that are already there:**
+```
+the page for the 2025-12-15:  322 lines
+the page for the 2025-12-16:  661 lines
+the pages that are always there:  from 41 to 1192 lines
+```
+
+**—— So a day's page that goes past about 700 lines is split.**
+**—— The two long documents that are not a day's account — the testing
+one and the deployment one — are 886 and 1192 lines, and they are the
+ones a person goes to when they want to know how to do something, not
+the ones a person reads to find out what happened.**
+
 **—— Because a thing that grows without a limit is the same shape as a
 number that goes out of date: it is right when it is written and it is
 not right later, and the reader has no way of knowing.**
