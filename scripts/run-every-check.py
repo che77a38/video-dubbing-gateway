@@ -112,6 +112,28 @@ def main() -> int:
                 if "FAILED" in line:
                     print(f"    {line.strip()}")
 
+    # And whether the published extension is the one in the repository.
+    # It was not, for a long time, and nobody said so.
+    print()
+    checker = ROOT / "scripts" / "check_the_release_is_current.py"
+    if checker.exists():
+        done = subprocess.run(
+            [sys.executable, str(checker)],
+            cwd=str(ROOT), env=env, capture_output=True, timeout=600,
+        )
+        out = done.stdout.decode("utf-8", "replace")
+        behind = "0"
+        for line in out.splitlines():
+            if "behind:" in line:
+                behind = line.split("behind:")[1].strip().split()[0]
+        print(f"  the published extension: {behind} files behind")
+        if done.returncode != 0:
+            broken += 1
+            print("    it is not the one that is in the repository")
+            for line in out.splitlines():
+                if "not in it at all" in line or "say something different" in line:
+                    print(f"    {line.strip()}")
+
     # And the fault injection: the one that says whether the tests
     # would notice a broken gateway.
     print()
