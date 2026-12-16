@@ -327,10 +327,36 @@ what the provider actually counted: 287 prompt tokens, 128 of them cached
 the cache. **The provider caches in blocks of 128, so the fixed part
 that fits in one block is cached and the rest is not.**
 
-**—— And the caller that sends a longer one caches more of it: 448
-against 128. So the length of the fixed part decides how much of it is
+**—— And the caller that sends a longer one caches more of it: 408
+against 256. So the length of the fixed part decides how much of it is
 cached, and the rule about what has to stay the same does not say
 anything about that.**
+
+**—— And then the numbers stopped being reliable, and that is worth
+saying as much as the numbers were:**
+`
+the same request, asked three times with a context that grows:
+  the context at the end of the system message:  128, 256, 189
+  the context at the start of the user message:  128, 256, 256
+  the context at the end of the user message:    189, 128, 189
+`
+**The same shape of request gave a different answer each time. So how
+much is cached is not decided by the shape of the request alone — the
+provider's own blocks and what it keeps decide it.**
+
+**Which leaves the one thing that is certain:**
+> **The system message has to stay the same from one chunk to the next.
+> That part is not a guess: a system message that changes every chunk
+> cannot be cached at all, whatever the provider does with the rest.**
+
+**And the number that came out of this — that the gateway's own message
+is 287 tokens and not the 119 it was guessed to be — was itself a guess
+that was corrected by asking the provider.**
+
+**—— So the shape of the day, one more time, and now about numbers:**
+> **A number that comes from a provider is not the same as a number that
+> comes from a formula, and a number that comes from a formula about a
+> provider is not a number at all.**
 
 **—— So the fix stands, and there is something else on top of it that
 is worth a decision of its own: making the gateway's own message long
