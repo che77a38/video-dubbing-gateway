@@ -68,6 +68,10 @@ and one that came out of the 2025-12-16:
 answers on 192.168.31.188:8000 and through the tunnel, the recogniser
 answers on 8010, and the code that is running is the code on the disk.
 
+**—— And the work that happened after the midnight was put into the
+page for the day before, because that is the day it happened on. This
+page holds only what is still open.**
+
 **—— And the thing that was learned the day before is the thing to
 carry over:**
 > **The thing that was checked was not the thing that mattered.**
