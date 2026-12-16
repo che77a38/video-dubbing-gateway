@@ -1,0 +1,25 @@
+diff --git a/extension/options.js b/extension/options.js
+index c4a43a4..c27a284 100644
+--- a/extension/options.js
++++ b/extension/options.js
+@@ -846,6 +846,20 @@
+           const res = await fetch(health, { headers, cache: "no-store" });
+           if (!res.ok) throw new Error(`网关返回 ${res.status}`);
+           const body = await res.json().catch(() => ({}));
++
++          const sameNetwork = body?.same_network === true;
++          const preferred = typeof body?.preferred_base === "string" ? body.preferred_base : "";
++          if (sameNetwork && preferred) {
++            gatewayFallbackBaseUrlInput.value = preferred;
++            msg = "网关说你在同一个网络里，用这个地址更快，不用绕隧道。已经填进备用地址。";
++            return;
++          }
++
++          if (!sameNetwork) {
++            msg = "网关说你不在它的同一个网络里，只能走隧道那条路。（局域网上的地址在这里连不上，所以没有填备用地址。）";
++            return;
++          }
++
+           const addresses = Array.isArray(body?.reachable_at) ? body.reachable_at : [];
+           if (!addresses.length) {
+             throw new Error("网关没有说哪些地址能走到它");
