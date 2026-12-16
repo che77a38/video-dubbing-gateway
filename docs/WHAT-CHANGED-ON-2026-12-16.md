@@ -195,6 +195,44 @@ start the watchdog when the machine starts
 
 ---
 
+## The four things that are worth taking away
+
+**The day was mostly small things. These are the ones that changed how
+the work is done, and each of them is in the document where that kind
+of thing lives.**
+
+`
+1. 报了一个数,就要把原因放在旁边
+   ACCEPTANCE.md 十一
+   A number that is reported without the reason next to it is half a
+   report, and half a report looks like a conclusion.
+
+2. 写下来的数会过期
+   ACCEPTANCE.md 十二
+   An out of date number is worse than no number, because whoever reads
+   it does not know it is old.
+
+3. 你测的是「这台机器上的这个目录」,不是「那个东西」
+   TESTING.md
+   A fresh clone is what a person setting a machine up gets, and it is
+   not the same as this machine's checkout.
+
+4. 一个没被试过的修复,只是一个信念
+   (this page, above)
+   The fix for the watchdog taking the port was made at 21:40 and the
+   next real deploy was at 03:36. For six hours it was a belief.
+`
+
+**And the shape they all have:**
+> **They are all the same sentence: the thing that was checked was not
+> the thing that mattered.**
+>
+> The number was there but not the reason. The number was there but
+> stale. The test was there but in the wrong place. The fix was there
+> but never tried.
+
+---
+
 ## The one thing to remember
 
 **The other side of this project was sent fourteen letters in nine hours
