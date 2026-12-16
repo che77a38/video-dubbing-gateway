@@ -412,6 +412,36 @@ and the hook said python, and python here is a Python 2.7, so the
 
 ---
 
+## Two copies of the same source, and nothing that keeps them in step
+
+**The extension lives in two places:**
+`
+the upstream clone on the machine that builds it:  lumeo/
+the copy in this repository:                       extension/
+`
+**And they are kept in step by hand. scripts/build-extension.sh builds
+from the first and copies the zip into 
+elease/; nothing checks that
+the two trees are the same.**
+
+**This was checked for today's change, and it was complete:**
+`
+lib/audio-utils.js   askAnAddress()        there
+options.js           the button using it   there
+tests/audio-utils.test.mjs  the test for it there
+`
+
+**—— But the check that was done on the other machine does not catch
+this: it compares the repository's copy with the build that machine
+made, and both of those are on that machine. A change that was made in
+lumeo/ and not copied over would not be noticed by it.**
+
+**—— So the shape of the day, one more time:**
+> **What was compared was not the thing that mattered. The two things
+> that were compared were both on one side of the gap.**
+
+---
+
 ## The four things that are worth taking away
 
 **The day was mostly small things. These are the ones that changed how
