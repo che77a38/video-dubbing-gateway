@@ -62,6 +62,41 @@ and one that came out of the 2025-12-16:
 
 ---
 
+## The one command was a check too, and it had never been checked
+
+**The command that runs everything is a check. And a check that has
+never been tried is a belief.**
+
+**So it was tried, on the 2025-12-17 morning:**
+`
+a file was put in scripts/ that was named like a check and was not one
+-> the one command said 2 parts did not come out whole
+-> and the check for the checks named the file and said why
+`
+
+**—— And it is all whole now, except the one line that is a true
+fact:**
+`
+the gateway:              122 passed, 0 failed
+the scripts:               23 passed, 0 failed
+the published extension:   36 files behind     <- true, and it should say so
+the live extension test:   Tests  3 passed (3)
+the faults:                All 13 were noticed.
+check_owner_is_left_alone: it passed
+check_running_code:        it passed
+`
+
+**—— And the running-code check was made quieter on the way:**
+`
+it said the server had to be put on again after any commit, and most
+commits only move a paragraph. The server runs the code, not the words
+about the code. So it compares gateway/ — between the two commits and
+in the working tree — and when the commits are different but no code
+is, it says that, and it passes.
+`
+
+---
+
 ## The one thing to remember
 
 **Nothing has changed on the services since the midnight.** The gateway
