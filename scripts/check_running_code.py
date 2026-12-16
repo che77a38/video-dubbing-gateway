@@ -42,6 +42,50 @@ def commit_on_disk() -> str:
     return ""
 
 
+def code_changed_between(first: str, second: str) -> bool:
+    """Whether the code changed between two commits, or in the working tree.
+
+    A commit that only touches the documents does not have to be put on
+    the server: the server runs the code, not the words about the code.
+
+    So this asks whether anything that the server runs is different. A
+    check that says "restart the server" after a commit that only moved
+    a paragraph is crying wolf, and a check that cries wolf is worse
+    than no check.
+
+    The working tree counts too, because a change that is on the disk
+    and not committed is on the disk.
+    """
+    if not first or not second:
+        return True
+    # Only the thing the server runs. The scripts and the extension are
+    # on the disk, but the server is not running them, so a change in
+    # them does not mean the server has to be put on again.
+    paths = ["gateway/"]
+    try:
+        # Between the two commits.
+        result = subprocess.run(
+            ["git", "-C", str(REPO), "diff", "--name-only", first, second, "--", *paths],
+            capture_output=True,
+            timeout=60,
+        )
+        if result.returncode != 0:
+            return True
+        if result.stdout.decode("utf-8", errors="replace").strip():
+            return True
+        # And what is not committed yet.
+        result = subprocess.run(
+            ["git", "-C", str(REPO), "status", "--porcelain", "--", *paths],
+            capture_output=True,
+            timeout=60,
+        )
+        if result.returncode != 0:
+            return True
+        return bool(result.stdout.decode("utf-8", errors="replace").strip())
+    except Exception:  # noqa: BLE001 - the answer is a convenience, not a necessity
+        return True
+
+
 def running_commit(url: str) -> str:
     """The commit the server says it is running."""
     base = url.rstrip("/")
@@ -75,8 +119,14 @@ def main(argv: list[str]) -> int:
     if on_disk:
         print(f"the disk has           {on_disk}")
     if on_disk and running != on_disk:
-        print("they are not the same — the change is on the disk but not in the server")
-        return 1
+        if code_changed_between(running, on_disk):
+            print("they are not the same — the change is on the disk but not in the server")
+            return 1
+        # The commits are different but nothing the server runs is, so
+        # there is nothing to put on it.
+        print("the commits are different but no code is — the server does not need to be put on again")
+        print("they are the same as far as what runs")
+        return 0
     print("they are the same")
     return 0
 
