@@ -177,6 +177,29 @@ a belief.**
 
 **—— And the one command now runs all of them without being told to:
 a new check does not have to be added to a list to be run.**
+
+**—— And that is the third thing the morning changed, and it is the
+smallest one and the one that pays the most:**
+
+`
+before:  the one command had a list of the checks it ran
+after:   it looks for the checks that are there
+`
+
+**—— Because a list has to be changed every time a check is added, and
+the person who adds the check is not always the person who changes the
+list. And the list was changed twice on the 2025-12-16, and both times
+by finding out afterwards that something had not been run.**
+
+**—— So the three things the morning changed are all the same shape:**
+`
+1. a number has to say where it came from
+2. a check has to say that it ran
+3. a list of what to run has to find it instead of naming it
+`
+**—— And the shape of them is:**
+> **Every one of them is about the difference between a thing that is
+> there and a thing that is known to be there.**
 `
 the gateway:              122 passed, 0 failed
 the scripts:               26 passed, 0 failed
