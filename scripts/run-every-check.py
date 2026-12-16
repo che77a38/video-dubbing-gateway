@@ -145,10 +145,24 @@ def main() -> int:
             cwd=str(ROOT), env=env, capture_output=True, timeout=2400,
         )
         out = done.stdout.decode("utf-8", "replace")
+        # The count is read out of the other script's words and then
+        # written in this script's own sentence, for the same reason as
+        # the faults below.
+        live_number = None
+        live_failed = False
         for line in out.splitlines():
             if "Tests" in line and ("passed" in line or "failed" in line):
-                print(f"  the live extension test: {line.strip()}")
+                for word in line.replace(",", " ").split():
+                    if word.isdigit():
+                        live_number = int(word)
+                live_failed = "failed" in line
                 break
+        if live_number is not None:
+            if live_failed:
+                broken += 1
+                print(f"  the live extension test: {live_number} of them failed")
+            else:
+                print(f"  the live extension test: {live_number} passed")
         else:
             broken += 1
             print("  the live extension test: it did not say")
@@ -167,10 +181,26 @@ def main() -> int:
             cwd=str(ROOT), env=env, capture_output=True, timeout=3600,
         )
         out = done.stdout.decode("utf-8", "replace")
+        # The number is read out of the other script's words, and then
+        # written in this script's own sentence. Carrying the other
+        # script's line over as it is means the terminal decides what it
+        # looks like, and a terminal has been seen to swallow parts of a
+        # line — so the line that said "All 13 were noticed" came out as
+        # "All 13 were." on one of them.
+        #
+        # A number that is read and then written here is a number this
+        # script stands behind.
+        faults = None
         for line in out.splitlines():
-            if "All" in line and "noticed" in line:
-                print(f"  the faults: {line.strip()}")
+            if "noticed" in line and "All" in line:
+                for word in line.replace(",", " ").split():
+                    if word.isdigit():
+                        faults = int(word)
+                        break
+            if faults is not None:
                 break
+        if faults is not None:
+            print(f"  the faults: {faults} of them were noticed")
         else:
             broken += 1
             print("  the faults: it did not say that all of them were noticed")
