@@ -41,6 +41,8 @@ behaviour.
 ```
 git apply suggestions-for-the-other-side/the-button-that-asks-the-gateway.patch
 ```
+**It was checked: it applies cleanly to a copy of the file as it is now,
+and the file that comes out of it parses.**
 **And it has not been applied here, on purpose** — the file belongs to
 the other side, and a change to it that the other side did not make is
 a change that the other side does not know about.**
