@@ -333,6 +333,49 @@ enough to be worth caching.**
 
 ---
 
+## What the other machine changed, and what it taught
+
+**He answered, and he was right about two things that I had wrong.**
+
+`
+what he runs: not the zip in release/, but a dist/chrome he built
+  himself from the source, and it matches the repository byte for byte.
+  The zip in release/ is the one a person unpacks when they install
+  for the first time. Both are real. I took one for the other.
+
+and the button's bug was real after all: I was wrong that it was not
+on his machine.
+`
+
+**And he found the deeper thing, which was not what I had:**
+> **The gateway judges by the address it sees, and a request through the
+> tunnel looks like it came from the tunnel.**
+
+**So same_network says something about the connection and not about
+the person who asked. And the fix he made is the right way round: ask
+each address whether it answers, and say out loud which ones cannot be
+reached.**
+
+**—— And the suggestion this side had written — "believe same_network" —
+is the wrong way round, so it was removed.**
+
+**And two of the guards he wrote did not work here:**
+`
+the escape hatch said LUMEO_ALLOW_BIG_DELETION=1 and the script never
+  looked at that variable, so a deletion that was meant could not get
+  through at all
+and the hook said python, and python here is a Python 2.7, so the
+  guard could not run — and a commit went through a guard that was not
+  there. To git it looked the same as a guard that had stopped it.
+`
+
+**—— And that last one is the shape of the day once more:**
+> **A guard that stops a commit and a guard that is broken look the
+> same from the outside. The difference is only visible when it is
+> tried.**
+
+---
+
 ## The four things that are worth taking away
 
 **The day was mostly small things. These are the ones that changed how
