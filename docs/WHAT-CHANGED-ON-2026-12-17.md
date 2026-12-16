@@ -4,6 +4,22 @@
 from the day before, so that nothing is left half-remembered across the
 midnight.**
 
+**—— And this page has a size. The page for the 2025-12-16 is 661
+lines, and it has nineteen sections. That is a lot of reading for one
+day, and a page that grows without a limit stops being a day's account
+and becomes a pile.**
+**—— So the rule is:**
+```
+a day's page holds that day
+the days are separate
+and a page that gets long is split, with a line at the top saying where
+the rest is
+```
+
+**—— Because a thing that grows without a limit is the same shape as a
+number that goes out of date: it is right when it is written and it is
+not right later, and the reader has no way of knowing.**
+
 ---
 
 ## What was waiting for an answer when the day turned over
