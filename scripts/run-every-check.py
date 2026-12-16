@@ -207,6 +207,15 @@ def main() -> int:
             "it asks the provider eight times, and this command runs every day"
         ),
     }
+    # And the ones that need to be told where to look.
+    #
+    # The running-code check was run without an address, so it printed
+    # its own help and left with a non-zero code. That is not the same
+    # as failing, and it is not the same as having run either — it is
+    # the third thing, and nothing said so.
+    with_an_address = {
+        "check_running_code.py": "http://192.168.31.188:8000",
+    }
     print()
     others = sorted(
         p for p in (ROOT / "scripts").glob("check_*.py")
@@ -214,8 +223,12 @@ def main() -> int:
     )
     if others:
         for checker in others:
+            address = with_an_address.get(checker.name)
+            command = [sys.executable, str(checker)]
+            if address:
+                command.append(address)
             done = subprocess.run(
-                [sys.executable, str(checker)],
+                command,
                 cwd=str(ROOT), env=env, capture_output=True, timeout=1800,
             )
             name = checker.stem
