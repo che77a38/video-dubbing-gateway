@@ -197,9 +197,11 @@ start the watchdog when the machine starts
 
 ## Twenty tests that had never been run
 
-**The gateway has 121 tests and the fault injection says 13 of them
-notice a fault. The numbers looked complete. But there are twenty more
-tests in scripts/, and they had never been run by anything.**
+**The gateway had 121 tests at the time (it has one more now — the
+number is not written down here on purpose, the command is at the end
+of this section), and the fault injection says 13 of them notice a
+fault. The numbers looked complete. But there were twenty more tests
+in scripts/, and they had never been run by anything.**
 
 **Two of them failed, and the reason was worth more than the failures:**
 `
@@ -222,6 +224,12 @@ again.
 that cannot be worked out is not reported":**
 > **A tool that can only judge half of what it is asked about has to
 > say that, rather than looking like it knows.**
+
+**—— And the count itself is not written down, because it changes
+when a test is added. The command is:**
+```
+python scripts/run-every-check.py
+```
 
 ---
 
@@ -655,7 +663,7 @@ because the reader takes the first letter as true and acts on it.**
 as the test of the first kind:**
 > **Does the other side see something different because of it?**
 >
-> On the 2025-12-16 three of the five were corrections, and two of
+> On the 2025-12-16 three of the letters were corrections, and two of
 > those were about the same thing: the other side was told a bug was on
 > their machine when it was not, and then was told it was after all.
 > Both changed what they would do about it.**

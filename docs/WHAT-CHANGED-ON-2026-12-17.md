@@ -43,7 +43,8 @@ the other side has not answered since 07:51 on the 2025-12-16
   (that was the letter that said the premise was the wrong way round,
    and that the button's bug was real on his machine)
 
-six letters went out on the 2025-12-16, at
+letters went out on the 2025-12-16, at
+  00:35, 04:36, 06:05  the earlier ones, before the day turned over
   08:09  the two mistakes in one of my earlier letters, and his deeper cause
   08:38  his guard did not run here; two things were wrong with it
   12:05  the one command that runs everything; the red line explained;
@@ -54,8 +55,17 @@ six letters went out on the 2025-12-16, at
          tokens or in money
 ```
 
-**So there are five things waiting for his answer, and the last one
-changes a number in the health endpoint.**
+**How many that is: do not write it down, count it.**
+```
+agently-cli message +list --dir sent --limit 12
+```
+
+**—— Because this side wrote "five" on one page and "six" on another
+on the same morning, and both were wrong. A number that is counted by
+hand goes out of date the moment one more is sent.**
+
+**So: the last one changes a number in the health endpoint, and the
+others change what he would do about the things they are about.**
 
 ---
 
