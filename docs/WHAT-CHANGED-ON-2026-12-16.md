@@ -498,6 +498,66 @@ mixing up what runs where and who wrote what:**
 
 ---
 
+## The last three of the day, which happened after midnight
+
+**—— The day turned over while the work was going on, and the work
+belongs to the day before, because that is when it happened.**
+
+### One check was written and never ran
+
+`
+scripts/test_the_measured_numbers_say_when.py
+it was put in the folder pytest runs in
+-> pytest collected it and found no test in it
+`
+
+**—— And it looked like it was running, because its name was in the
+list of what ran.**
+
+### The one command now finds the checks instead of naming them
+
+`
+a new check does not have to be added to a list to be run
+`
+
+**—— And running them that way showed four things that were not known
+before:**
+`
+the running-code check needs an address, and without one it prints its
+  own help — and the words inside that help read like a finding
+the simplified check needs OpenCC, which is not installed here
+the speech check needs a key and a file
+the cache check asks the provider eight times, and this command runs
+  every day
+`
+
+**—— The first one was given the address it needs. The other three say
+why they are left out, because a check that cries wolf is worse than no
+check.**
+
+**—— And the one that was given the address found a real thing: a
+change that was on the disk and not in the server, from this side's own
+work. That is what it is for, and it had never been given the chance.**
+
+### And then a check for the checks
+
+`
+scripts/test_the_checks_are_really_run.py
+`
+
+**—— It looks for the two shapes: a file that pytest collects with no
+test in it, and a check that is run without the thing it needs.**
+
+**—— The first time it ran it found two things: one rule of this side's
+that was too strict, and the change that was not deployed. The first
+was dropped and the second was deployed.**
+
+**—— And the three things that are not the same:**
+> **A check was found. A check was run. A check was run and it said what
+> it saw. The third one looks like the first one.**
+
+---
+
 ## The things that are worth taking away
 
 **The day was mostly small things. These are the ones that changed how
