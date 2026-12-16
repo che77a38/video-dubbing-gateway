@@ -1,0 +1,79 @@
+# What changed on 2025-12-17
+
+**The day has just started. What is written here is what is still open
+from the day before, so that nothing is left half-remembered across the
+midnight.**
+
+---
+
+## What was waiting for an answer when the day turned over
+
+```
+the other side has not answered since 07:51 on the 2025-12-16
+  (that was the letter that said the premise was the wrong way round,
+   and that the button's bug was real on his machine)
+
+six letters went out on the 2025-12-16, at
+  08:09  the two mistakes in one of my earlier letters, and his deeper cause
+  08:38  his guard did not run here; two things were wrong with it
+  12:05  the one command that runs everything; the red line explained;
+         the cache measured
+  12:36  the extension's source lives in two trees and nothing checks
+         they match
+  14:35  one question only he can answer: is the allowance counted in
+         tokens or in money
+```
+
+**So there are five things waiting for his answer, and the last one
+changes a number in the health endpoint.**
+
+---
+
+## The two things that were waiting for a person, and still are
+
+```
+1. install the two services as services (needs an administrator)
+   powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
+2. replace the MiniMax key, and revoke the Kaggle token
+```
+
+**Neither of them is urgent. The gateway has been up, with a watchdog
+checking it every 60 seconds, since the 2025-12-15 morning.**
+
+---
+
+## The questions that are still open
+
+**Ten were asked. Six have answers. Four do not:**
+
+```
+6.  what stopped the gateway at 16:35 on the 2025-12-15 — the logs say
+    nothing, and a watchdog came after it so it cannot happen unseen again
+9.  how long a round of nine chunks takes, and how far apart they are —
+    only the other side can measure it
+10. is the provider's allowance counted in tokens or in money — asked on
+    the 2025-12-16, and it changes a number the health endpoint reports
+and one that came out of the 2025-12-16:
+    the extension's source lives in two trees (the upstream clone on the
+    machine that builds it, and the copy in this repository), they are
+    kept in step by hand, and the check that was done compares two things
+    that are both on one side of the gap
+```
+
+---
+
+## The one thing to remember
+
+**Nothing has changed on the services since the midnight.** The gateway
+answers on 192.168.31.188:8000 and through the tunnel, the recogniser
+answers on 8010, and the code that is running is the code on the disk.
+
+**—— And the thing that was learned the day before is the thing to
+carry over:**
+> **The thing that was checked was not the thing that mattered.**
+>
+> It was a number without a reason, a number that went out of date, a
+> test in the wrong place, a check looking at nothing, a fix that was
+> never tried, a guard that was broken instead of working, two sources of
+> truth on two machines, and a comparison that stayed on one side of the
+> gap.
