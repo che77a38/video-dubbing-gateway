@@ -852,12 +852,34 @@
           }
           // The one that is already in the box is not news.
           const fresh = addresses.filter((a) => a && a !== base);
-          if (fresh.length) {
-            gatewayFallbackBaseUrlInput.value = fresh[0];
-            msg = `网关说能走到它的地址是：${fresh.join("、")}，已经填进备用地址。`
-              + "点「测速」看看在你这里哪条更快。";
-          } else {
+          if (!fresh.length) {
             msg = `网关说能走到它的地址是：${addresses.join("、")}（跟主地址一样）`;
+          } else {
+          // The gateway says which addresses exist. It does not say which
+          // of them can be reached from here: it answers the question by
+          // the network it sees the caller in, and a request that came
+          // through the tunnel looks like it came from the tunnel.
+          //
+          // So each address is asked, and the one that answers is the one
+          // that is put in the box. An address that is out of reach is
+          // said out loud, because it is in the list and it looks usable.
+          const reachable = [];
+          const silent = [];
+          for (const address of fresh) {
+            const outcome = await window.LumeoAudioUtils?.askAnAddress?.(address, headers)
+              || { answers: false, why: "问不了" };
+            if (outcome.answers) reachable.push(address);
+            else silent.push(`${address}（${outcome.why}）`);
+          }
+          if (reachable.length) {
+            gatewayFallbackBaseUrlInput.value = reachable[0];
+            msg = `在你这里能连上的网关地址是：${reachable.join("、")}，已经填进备用地址。`
+              + (silent.length ? ` 连不上的：${silent.join("、")}。` : "")
+              + "点「测速」看看哪条更快。";
+          } else {
+            msg = `网关给的地址在这里一个都连不上：${silent.join("、")}。`
+              + "这说明它们在别的网络里 —— 留在主地址上就好。";
+          }
           }
         } else if (provider === "gateway-fallback") {
           // The two addresses of the gateway are asked at the same time,

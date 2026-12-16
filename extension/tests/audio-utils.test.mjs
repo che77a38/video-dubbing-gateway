@@ -20,6 +20,51 @@ describe("lib/audio-utils.js — pure helpers", () => {
     expect(typeof api.pickRecorderMime).toBe("function");
   });
 
+  it("asks in one place whether the speed is the user's own", () => {
+    // The gateway is told how fast the speech should be. Whether that
+    // speed is the user's own or the one the session picked is one
+    // question, and it is asked in one place, so that the answer cannot
+    // be one thing in the options page and another in the pipeline.
+    expect(typeof api.isManualSpeechSpeed).toBe("function");
+    expect(typeof api.manualSpeechSpeed).toBe("function");
+
+    // Auto: the session's own speed, and the gateway is told nothing
+    // about a speed the user did not choose.
+    expect(api.isManualSpeechSpeed({ ttsSpeedMode: "auto" })).toBe(false);
+    expect(api.manualSpeechSpeed({ ttsSpeedMode: "auto", ttsSpeed: 1.5 })).toBe(0);
+
+    // Manual: the user's number, held inside the range a voice can take.
+    expect(api.isManualSpeechSpeed({ ttsSpeedMode: "manual" })).toBe(true);
+    expect(api.manualSpeechSpeed({ ttsSpeedMode: "manual", ttsSpeed: 1.5 })).toBe(1.5);
+    expect(api.manualSpeechSpeed({ ttsSpeedMode: "manual", ttsSpeed: 0.1 })).toBe(0.5);
+    expect(api.manualSpeechSpeed({ ttsSpeedMode: "manual", ttsSpeed: 9 })).toBe(2);
+  });
+
+  it("asks an address whether it answers, and says why when it does not", async () => {
+    // The gateway says which addresses exist. It does not say which of
+    // them can be reached from here: it answers that question by the
+    // network it sees the caller in, and a request that came through the
+    // tunnel looks like it came from the tunnel.
+    const asked = [];
+    const fake = async (url) => {
+      asked.push(url);
+      if (url.includes("192.168.31.188")) return { ok: true, status: 200 };
+      if (url.includes("100.66.132.24")) return { ok: false, status: 403 };
+      throw new Error("连不上");
+    };
+    expect(await api.askAnAddress("http://192.168.31.188:8000/v1", {}, fake)).toEqual({
+      answers: true, why: "",
+    });
+    expect(await api.askAnAddress("http://100.66.132.24:8000/v1", {}, fake)).toEqual({
+      answers: false, why: "返回 403",
+    });
+    expect(await api.askAnAddress("http://10.0.0.1:8000/v1", {}, fake)).toEqual({
+      answers: false, why: "连不上",
+    });
+    // The address is asked at its health, not at its root.
+    expect(asked[0]).toContain("/health");
+  });
+
   it("holds the picture back even when the browser refuses the rate", () => {
     // Chrome refuses a playback rate below 0.0625 and throws when one is
     // asked for. The picture must still be held back: if the rate is

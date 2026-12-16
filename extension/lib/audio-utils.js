@@ -359,7 +359,36 @@
     return Math.min(2, Math.max(0.5, manual));
   }
 
+  /**
+   * Ask one address of the gateway whether it answers.
+   *
+   * The gateway says which addresses exist. It does not say which of
+   * them can be reached from here: it answers that question by the
+   * network it sees the caller in, and a request that came through the
+   * tunnel looks like it came from the tunnel.
+   *
+   * So the address is asked. An address that does not answer is out of
+   * reach from here, whatever the list of the gateway says.
+   */
+  async function askAnAddress(address, headers = {}, fetchImpl = null) {
+    const health = address.endsWith("/health") ? address : `${address.replace(/\/v1$/, "")}/health`;
+    const doFetch = fetchImpl || (typeof fetch === "function" ? fetch : null);
+    if (!doFetch) return { answers: false, why: "问不了" };
+    try {
+      const response = await doFetch(health, {
+        headers,
+        cache: "no-store",
+        signal: typeof AbortSignal !== "undefined" ? AbortSignal.timeout(4000) : undefined,
+      });
+      if (response.ok) return { answers: true, why: "" };
+      return { answers: false, why: `返回 ${response.status}` };
+    } catch {
+      return { answers: false, why: "连不上" };
+    }
+  }
+
   window.LumeoAudioUtils = {
+    askAnAddress,
     __loaded: true,
     DEFAULT_RECORDER_MIMES,
     MIN_PLAYBACK_RATE,

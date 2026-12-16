@@ -36,10 +36,14 @@ if (!EXTENSION_DIR) {
 // The export never touches the browser the owner uses. See the note in
 // scripts/bilibili_real_dub_test.mjs for what happens when the profile
 // folder is handed to a browser as if it were the whole data folder.
-const USER_PROFILE = false;
-const PROFILE = USER_PROFILE
-  ? `${process.env.HOME}/Library/Application Support/Google/Chrome/Default`
-  : fs.mkdtempSync(path.join(os.tmpdir(), "lumeo-dub-"));
+//
+// The browser the owner uses is never opened. The folder where the
+// owner's browser keeps its things is not named here either, because a
+// script that names it will sooner or later be given it, and the
+// browser will build a fresh set of settings over the top of it.
+//
+// There is a check that says so: scripts/check_owner_is_left_alone.py
+const PROFILE = fs.mkdtempSync(path.join(os.tmpdir(), "lumeo-dub-"));
 
 function parseArgs() {
   const args = { out: "./dub-audio" };
