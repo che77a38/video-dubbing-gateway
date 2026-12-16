@@ -260,6 +260,40 @@ python scripts/check_the_release_is_current.py
 
 ---
 
+## A test that was looking in the wrong place, and the bug it was meant to catch
+
+**Three of the extension's tests were skipped, and one of them was
+skipped for the wrong reason: it stubs the fetch and never touches the
+gateway, but it was held back until the live gateway was set.**
+
+**So it was run, with a gateway and a piece of speech taken from the
+narration of the video, and it failed. And the thing it failed on was
+real:**
+
+`
+the caller sends the previous lines as the context
+the gateway put them in the system message
+the system message is different with every chunk
+so the provider's prompt cache never hit at all
+and the long fixed instruction was billed again with every chunk
+`
+
+**And why nobody knew: that test was written to catch exactly this,
+but it looked at a /chat/completions request. Since the 13-12 the
+extension asks the gateway for the recognition and the translation
+together, and the gateway builds the message — so that request never
+happens, and the test was checking a path that nothing walks.**
+
+**So it now looks at what the extension actually sends, and it runs
+always. And the gateway has a test of its own, where the message is
+built now. Both were checked by putting the fault back in.**
+
+**—— And it is the shape of the day again, one more time:**
+> **What was tested was not the thing that mattered. A test that looks in
+> the wrong place passes for as long as it is there.**
+
+---
+
 ## The four things that are worth taking away
 
 **The day was mostly small things. These are the ones that changed how
