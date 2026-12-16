@@ -137,6 +137,59 @@ is, it says that, and it passes.
 
 ---
 
+## What the morning of the 2025-12-17 found
+
+**Five checks were added, and all of them found something.**
+
+`
+test_the_measured_numbers_say_when.py
+  a number that was measured has to say when it was measured and how
+  it found: two places in the rule documents that said "today" instead
+  of the date
+
+test_the_checks_are_really_run.py
+  a check that was found, a check that was run, and a check that was
+  run and said what it saw — the third one looks like the first
+  it found: a file pytest collected and ran nothing in, and a check
+  run without the thing it needs
+
+test_the_days_pages_have_a_size.py
+  a page of a day goes past 700 lines, it is split, and the top says
+  where the rest is
+  the number was taken from the pages that are already there
+
+test_the_documents_do_not_hold_counts.py
+  a count that changes on its own does not belong in a document
+  it found: five letters on one page and six on another, both wrong,
+  and 121 tests where there were 122
+
+test_the_two_lists_of_things_agree.py
+  the list in the repository and the one on the owner's machine have to
+  be the same length, numbered in order, and named after how many
+  things they hold
+  it found: the Chinese one had the fourth thing in front of the third
+  and was still called "three things"
+`
+
+**—— And each of them was checked by putting the thing it looks for
+back in and watching it be found. A check that has never been tried is
+a belief.**
+
+**—— And the one command now runs all of them without being told to:
+a new check does not have to be added to a list to be run.**
+`
+the gateway:              122 passed, 0 failed
+the scripts:               26 passed, 0 failed
+the live extension test:   3 passed
+the faults:                13 of them were noticed
+`
+
+**—— And the one line that is red is a true fact: the zip in release/
+is 36 files behind, and it is the one a person unpacks when they
+install for the first time, and it is not what the other machine runs.**
+
+---
+
 ## The one thing to remember
 
 **Nothing has changed on the services since the midnight.** The gateway
