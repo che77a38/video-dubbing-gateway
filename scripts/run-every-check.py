@@ -134,6 +134,29 @@ def main() -> int:
                 if "not in it at all" in line or "say something different" in line:
                     print(f"    {line.strip()}")
 
+    # And the live one: the extension against the real gateway, with
+    # real speech. It was skipped, and a skipped test is a test that
+    # nobody knows anything about.
+    print()
+    live = ROOT / "scripts" / "run-the-live-extension-test.py"
+    if live.exists():
+        done = subprocess.run(
+            [sys.executable, str(live)],
+            cwd=str(ROOT), env=env, capture_output=True, timeout=2400,
+        )
+        out = done.stdout.decode("utf-8", "replace")
+        for line in out.splitlines():
+            if "Tests" in line and ("passed" in line or "failed" in line):
+                print(f"  the live extension test: {line.strip()}")
+                break
+        else:
+            broken += 1
+            print("  the live extension test: it did not say")
+        if done.returncode != 0:
+            broken += 1
+            for line in out.splitlines()[-6:]:
+                print(f"    {line.rstrip()}")
+
     # And the fault injection: the one that says whether the tests
     # would notice a broken gateway.
     print()
