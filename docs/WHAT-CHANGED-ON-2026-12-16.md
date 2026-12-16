@@ -474,6 +474,30 @@ about a tool:**
 
 ---
 
+## The name in the commit is not always the person
+
+**The commits of the 2025-12-16, by author:**
+`
+42  che77a38   this side
+ 2  DSH Agent   this side too, under another name
+ 2  ZEROKO14    the other side, and both of them are merges
+`
+
+**And the three extension files with the button that asks each address
+whether it answers — those were written by the other side, under the
+name DSH Agent.**
+
+**—— So "whose code is this" is not answered by the person's name.**
+**It is answered by the author in the history, whatever that says.**
+
+**And this matters today because two thirds of the mistakes came from
+mixing up what runs where and who wrote what:**
+> **The rule about asking whose code it is before reporting a bug is
+> only worth anything if the answer is read from the history and not
+> from a guess about who did what.**
+
+---
+
 ## The things that are worth taking away
 
 **The day was mostly small things. These are the ones that changed how
