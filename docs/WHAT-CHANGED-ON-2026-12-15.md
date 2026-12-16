@@ -1,9 +1,17 @@
 # What changed on 2026-12-15
 
-**Sixty-two commits, two machines, one repository.**
+**Two machines, one repository, and as many commits as that day took.
+To see the number:**
 
-**（这个数是那一天结束时的数。写下来的数会过期 ——
-**而一个过期的数比没有这个数更坏，因为读的人不会知道自己读到的是旧的。）**
+    git log --oneline --since="2026-12-15 00:00" --until="2026-12-16 00:00" | wc -l
+
+**（那个时间要写出来。`--until=2026-12-16` 是「12-16 那天」而不是「12-16 零点」，
+**所以只写日期会把 12-16 的提交也算进去 —— 而那个数是错的。
+**这一点也是今天才弄明白的：**两个数不一样的时候不要猜，去查。**
+
+**（这个数没有写下来,是因为写下来的数会过期 ——
+**而一个过期的数比没有这个数更坏，因为读的人不会知道自己读到的是旧的。
+**上面那一行命令给出的是真的那个。）**
 
 **This is the day that the gateway stopped guessing and started saying.**
 **Before it, the gateway answered "yes" to most things and the person
