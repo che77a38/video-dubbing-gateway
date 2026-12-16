@@ -277,17 +277,27 @@ are the ones that cost the most:**
 are read once. None of them is urgent; all of them are somebody's to
 answer.**
 
-| | The question | Where it is |
-|---|---|---|
-| 1 | Is "the same network" a /24 or a /16? | `gateway.py` `_same_network` |
-| 2 | Does the manual check look at the health only, or at every endpoint's field table? | `gateway/test_gateway.py` |
-| 3 | Is the new pitfall numbered, or is it another shape of the one before it? | `docs/TESTING.md` |
-| 4 | Is a day's summary a file of its own, or a part of a changelog that is added to? | this file |
-| 5 | Are there two deploy scripts, or one? | `scripts/deploy-and-show.*` |
-| 6 | What stopped the gateway at 16:35 on this day? | the logs say nothing |
-| 7 | Does the button that asks the gateway use the address the gateway says to use? | `extension/options.js` |
-| 8 | Is the round of deploying one script or two? | `scripts/deploy-and-show.py` |
-| 9 | How long does a round of nine chunks take, and how far apart are they? | only the other side can measure it |
+| | The question | Where it is | answered on the 2025-12-16 |
+|---|---|---|---|
+| 1 | Is "the same network" a /24 or a /16? | `gateway.py` `_same_network` | **asked in a different form**: the gateway judges by the address it sees, and a request through the tunnel looks like it came from the tunnel. So the mask is not the thing that is wrong. |
+| 2 | Does the manual check look at the health only, or at every endpoint's field table? | `gateway/test_gateway.py` | **yes, and now there is a check**: `test_every_document_names_only_fields_the_health_really_has` |
+| 3 | Is the new pitfall numbered, or is it another shape of the one before it? | `docs/TESTING.md` | **numbered**: 十二之四 and 十二之五, on a check that says nothing and on a check that cries wolf |
+| 4 | Is a day's summary a file of its own, or a part of a changelog that is added to? | this file | **a file of its own**: `WHAT-CHANGED-ON-2026-12-16.md` |
+| 5 | Are there two deploy scripts, or one? | `scripts/deploy-and-show.*` | **one**, and it is the other side's, and it is cross-platform |
+| 6 | What stopped the gateway at 16:35 on this day? | the logs say nothing | **still nothing.** A watchdog came after it and it has been running every 60 seconds since, so it cannot happen again unseen. |
+| 7 | Does the button that asks the gateway use the address the gateway says to use? | `extension/options.js` | **it did, and that was the bug.** It now asks each address whether it answers and says out loud which ones cannot be reached. |
+| 8 | Is the round of deploying one script or two? | `scripts/deploy-and-show.py` | **one**, and it was used on the 2025-12-16 to put the newest code on the box |
+| 9 | How long does a round of nine chunks take, and how far apart are they? | only the other side can measure it | **still open** |
+
+**And the one that was added on the 2025-12-16:**
+```
+10 | Is the provider's allowance counted in tokens or in money? |
+    `gateway.py` `_usage_counts` |
+    **asked on the 2025-12-16, the answer has not come back.** The number
+    is left as it is, with the reason next to it, because changing it in
+    the wrong direction would make the remaining balance look bigger
+    than it is.
+```
 
 **And the one that is not a question but a thing to do:**
 
