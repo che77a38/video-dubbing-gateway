@@ -2365,6 +2365,23 @@ _session_usage: dict[str, int] = {"requests": 0, "prompt": 0, "completion": 0, "
 _PROCESS_STARTED_AT = time.time()
 
 
+def _readable_time(when: float) -> str:
+    """A time a person can read, in the time of the machine.
+
+    A number of seconds since 1970 is a number without a unit that a
+    person has to work out. The same time written out can be read.
+    """
+    try:
+        import datetime
+
+        return datetime.datetime.fromtimestamp(when).astimezone().strftime(
+            "%Y-%m-%d %H:%M:%S %Z"
+        )
+    except Exception:
+        return ""
+
+
+
 def _read_git_commit() -> str:
     """The commit this process was started from.
 
@@ -2941,6 +2958,33 @@ def _same_network(caller: str) -> bool:
     return False
 
 
+def _the_address_on_the_same_network(caller: str) -> str:
+    """The address of this machine that the caller can reach directly.
+
+    Not just any address of this machine: one that the caller can reach
+    without going through anything. An address that only works inside a
+    virtual network of its own — a VPN of some kind — answers here and
+    nowhere else, and handing it to a caller that is not in that network
+    gives it something that cannot be used.
+    """
+    if not caller:
+        return ""
+    try:
+        import ipaddress
+
+        who = ipaddress.ip_address(caller)
+    except ValueError:
+        return ""
+    for address in LAN_ADDRESSES:
+        try:
+            network = ipaddress.ip_network(f"{address}/24", strict=False)
+        except ValueError:
+            continue
+        if who in network:
+            return address
+    return ""
+
+
 def _preferred_base(caller: str) -> str:
     """The address the caller should use.
 
@@ -2949,8 +2993,9 @@ def _preferred_base(caller: str) -> str:
     nothing, because there is nothing it could use: the only way in is
     the tunnel it already came through.
     """
-    if _same_network(caller) and LAN_ADDRESSES:
-        return f"http://{LAN_ADDRESSES[0]}:{PORT}/v1"
+    address = _the_address_on_the_same_network(caller)
+    if address:
+        return f"http://{address}:{PORT}/v1"
     return ""
 
 
@@ -2974,6 +3019,9 @@ async def health(request: Request) -> dict[str, Any]:
         # running?" should be read, not guessed.
         "commit": _GIT_COMMIT,
         "started_at": _PROCESS_STARTED_AT,
+        # The same time written out, so that a person reading it does not
+        # have to work out what a number of seconds means.
+        "started_at_readable": _readable_time(_PROCESS_STARTED_AT),
         # Where this machine can be reached from a machine on the same
         # network. A caller that wants to skip a tunnel has to type one
         # of these, and the caller cannot know them without being told.
@@ -3623,9 +3671,18 @@ def _dub_translation_prompt(
         # forms of the same word look like two different words there.
         "Write the translation in simplified characters."
     )
-    if context.strip():
-        fixed = f"{fixed}\nGlossary / user context: {context.strip()}"
+    # The context travels with the sentence, and not in the system
+    # message. The system message has to stay byte-identical from one
+    # chunk to the next, or the provider's prompt cache misses and the
+    # fixed part — which is the long instruction above — is billed again
+    # with every chunk.
+    #
+    # The caller sends the previous lines as the context, and those change
+    # with every chunk, so putting them in the system message meant the
+    # cache never hit at all.
     user = f"Translate only the last line:\n{source_text}"
+    if context.strip():
+        user = f"{context.strip()}\n{user}"
     return [
         {"role": "system", "content": fixed},
         {"role": "user", "content": user},

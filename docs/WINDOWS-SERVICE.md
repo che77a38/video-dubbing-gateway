@@ -59,6 +59,34 @@ powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
 Get-Service LumeoDubbingGateway, LumeoAsrService
 ```
 
+### 装完之后：把看门狗换成「只看不启动」
+
+**装服务之前，这台机器上跑着一个看门狗
+（`scripts\keep-the-gateway-up.py`），它每 60 秒查一次，
+**不在的那个就把它手动起起来。**
+
+**装成服务之后，这个看门狗必须换成「只看不启动」：**
+```
+因为服务停了（为了重启、为了改代码）的时候，
+看门狗会手动把它起起来 -> 然后服务绑不上端口 ->
+服务管理器看到「服务没起来」-> 再重启 -> 再绑不上 -> 循环
+```
+
+**所以装完之后，把看门狗重新起成这个样子：**
+```powershell
+# 先停掉现在那个
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "keep-the-gateway-up" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+# 用「只看不启动」的重新起
+cd D:\project\FORai\video-dubbing-gateway
+$cmd = 'cd /d "D:\project\FORai\video-dubbing-gateway" && "D:\project\FORai\IndexTTS\.venv\Scripts\python.exe" "D:\project\FORai\video-dubbing-gateway\scripts\keep-the-gateway-up.py" --loop --every 60 --check-only >> "D:\project\FORai\build\watchdog.log" 2>> "D:\project\FORai\build\watchdog.err.log"'
+Start-Process -FilePath "cmd.exe" -ArgumentList "/c","start","/b","/min","cmd.exe","/c",$cmd -WindowStyle Hidden
+```
+
+**（装完服务之后，那个看门狗就只是一个「报信的」了 ——
+**它发现服务没了，会在日志里写一行，但不去抢着起它。）**
+
 ### 装完之后就不要再手动启动了
 
 **服务会占着 8000 和 8010 这两个端口。**
@@ -94,6 +122,29 @@ powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -UseTaskSch
 ```
 
 用计划任务代替。差别：任务调度器没有崩溃自动重启（脚本里配了 3 次重启尝试）。
+
+### 需要管理员的三件事（一次做完）
+
+**这台机器上注册计划任务会被拒绝（「拒绝访问」），所以下面三件事要一次做完：**
+
+| | 做什么 | 为什么 |
+|---|---|---|
+| 1 | `scripts\install-service.ps1` | 两个服务开机自启、崩溃自动重启 |
+| 2 | 看门狗换成「只看不启动」（命令在上面那一节） | 服务在的时候，看门狗不该抢着起东西 |
+| 3 | 看门狗本身开机自启 | 现在它是手动起的，会跟这次登录一起没有 |
+
+**第三件现在没有脚本，因为它要注册一个登录时启动的计划任务 —— 而那需要管理员。**
+**在装成服务之前，它是用这一条手动起的（父进程一结束它就没了）：**
+```powershell
+cd D:\project\FORai\video-dubbing-gateway
+$cmd = 'cd /d "D:\project\FORai\video-dubbing-gateway" && "D:\project\FORai\IndexTTS\.venv\Scripts\python.exe" "D:\project\FORai\video-dubbing-gateway\scripts\keep-the-gateway-up.py" --loop --every 60 >> "D:\project\FORai\build\watchdog.log" 2>> "D:\project\FORai\build\watchdog.err.log"'
+Start-Process -FilePath "cmd.exe" -ArgumentList "/c","start","/b","/min","cmd.exe","/c",$cmd -WindowStyle Hidden
+```
+
+**（为什么要用 `cmd /c start` 而不是 `Start-Process` 加重定向：
+**子进程会继承父进程的句柄，父进程一结束它就没了；
+**而且没人读它的输出，缓冲区满了它就停住不动 ——
+**而这两种「看起来还活着」的样子，各骗了我一次。详见 `docs/TESTING.md`。）
 
 ### 卸载
 

@@ -126,6 +126,41 @@ if ($Uninstall) {
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 # ---------------------------------------------------------------------------
+# Stop what is running by hand, and back up the file with the credentials.
+#
+# A process that was started by hand is holding the port. The service that
+# is about to be registered cannot take a port that is already taken, and
+# it looks like a service that does not work.
+#
+# The file with the credentials is written to by this script, so a copy is
+# made before it is touched. A backup of a file that holds a key is not
+# something to leave lying about, so the copy is made next to it and the
+# name says what it is.
+# ---------------------------------------------------------------------------
+if (-not $Uninstall) {
+    $envPath = Join-Path $Root ".env"
+    if (Test-Path $envPath) {
+        $backup = "$envPath.before-service-install.bak"
+        Copy-Item $envPath $backup -Force
+        Write-Host "==> a copy of .env is at $backup" -ForegroundColor DarkGray
+    }
+
+    $hand = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -match "gateway[\\/](gateway|asr_service)\.py" } |
+            Select-Object -ExpandProperty ProcessId
+    if ($hand) {
+        Write-Host "==> stopping the processes that were started by hand" -ForegroundColor Cyan
+        foreach ($pidToStop in $hand) {
+            Stop-Process -Id $pidToStop -Force -ErrorAction SilentlyContinue
+            Write-Host "    stopped $pidToStop" -ForegroundColor DarkGray
+        }
+        # The port takes a moment to come free, and the service is started
+        # right after this.
+        Start-Sleep -Seconds 5
+    }
+}
+
+# ---------------------------------------------------------------------------
 # The two services.
 #
 # The launcher is run WITHOUT -Background on purpose.

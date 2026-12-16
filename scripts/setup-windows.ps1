@@ -182,4 +182,16 @@ Write-Host "  2. Put the reference voice clips in models\voices\*.wav"
 Write-Host "  3. Set GATEWAY_TOKEN and TRANSLATE_API_KEY in .env"
 Write-Host "  4. Start the gateway:      scripts\run-native.ps1 -Background"
 Write-Host "  5. Start the robot ASR:    scripts\run-asr.ps1 -Background -Device $Device"
+Write-Host "  6. Start the watchdog:     scripts\keep-the-gateway-up.py --loop --every 60"
+Write-Host ""
+Write-Host "  The gateway and the ASR are started by hand, and a process started by" -ForegroundColor Yellow
+Write-Host "  hand lives only as long as the session that started it. The watchdog" -ForegroundColor Yellow
+Write-Host "  brings them back if they stop, but it is a process too." -ForegroundColor Yellow
+Write-Host ""
+Write-Host "  To have them survive a restart, install them as services (needs an" -ForegroundColor Yellow
+Write-Host "  administrator):" -ForegroundColor Yellow
+Write-Host "     powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1" -ForegroundColor Yellow
+Write-Host "  and then put the watchdog into the mode that only watches:" -ForegroundColor Yellow
+Write-Host "     scripts\keep-the-gateway-up.py --loop --every 60 --check-only" -ForegroundColor Yellow
+Write-Host "  See docs\WINDOWS-SERVICE.md." -ForegroundColor Yellow
 Write-Host ""

@@ -651,6 +651,95 @@ assert gateway._cut_words_at(words, 1000, reference)[0] == "..."
 **还原写在 `finally` 里。** **测试跑崩了,代码也得回去。**
 **不然下一次跑的基线就不对了。**
 
+### 起一个后台的东西,要用「它跟起它的那个东西一起没了」的那种办法
+
+**今天有三个人在这件事上栽了(我两次,那个部署脚本一次):**
+
+```
+错的做法: 用 ProcessStartInfo 或者 Start-Process 加 -RedirectStandardOutput
+          —— 子进程继承父进程的句柄
+          —— 父进程一结束,子进程就没了
+          —— 而父进程还活着的时候,子进程的输出缓冲区满了,它就卡住不动
+```
+
+**对的做法(这台机器上已经在用的):**
+```
+cmd /c start /b /min cmd.exe /c "命令 >> 日志 2>> 错误日志"
+```
+**—— 重定向写在子进程的命令行里,子进程跟父进程之间没有继承的句柄。**
+**而父进程退出的时候,子进程不受影响。**
+
+**怎么知道有没有用对:**
+```
+起完之后,过一会儿去看日志文件有没有在长大
+—— 缓冲区满的进程,日志是空的,或者停在半句话上
+```
+
+**—— 而 `scripts/run-native.ps1` 里那段注释就是这个道理:
+**它写着「Start-Process with -RedirectStandardOutput inherits the parent's
+handles and the child dies with the parent when this script is invoked by a
+scheduled task」。**
+**（也就是说:这个道理在这台机器上已经被写下来过一次了,
+**而我今天还是重新踩了一遍 —— 因为我没有先去找那个脚本是怎么起东西的。）**
+
+**这一条的教训不只是技术上的:**
+```
+一个后台的东西「现在还在跑」,不代表「它能一直跑」
+—— 它可能只是还没有碰上那个会让它没掉的时刻
+```
+**要问的是「什么会让它没掉」,而不是「它现在在不在」。**
+
+---
+
+### 你测的是「这台机器上的这个目录」,不是「那个东西」
+
+**2025-12-16 的一条:**
+`
+一直在这台机器的这个 checkout 里跑,所以「脚本能用」这句话的适用范围
+从来没被想过。而一个**干净克隆**是另一样东西 —— 那是一个刚装好机器的人拿到的东西。
+
+在干净克隆里跑一遍,找出了三件在原处看不见的事:
+  仓库根目录里躺着五个一次性的探查脚本(它们指向一台机器,没有被任何东西用)
+  setup 脚本教人「手动起服务」,却完全没提「手动起的进程活在起它的那个会话里」
+  —— 而一个新机器的人只读 setup 脚本,不读那篇讲服务的文档
+`
+
+**—— 而这跟那天晚上找到的两个 bug 是同一族:**
+> **对测试者是对的,对别人是错的。**
+**只是这次错的地方不在代码里,在「文档和 setup 脚本说了什么」上。**
+
+**—— 而「我测过了」这句话,要问的是「在哪儿测的」。**
+
+---
+
+## 十三、一条命令跑所有检查
+
+`
+python scripts/run-every-check.py
+`
+
+**It runs the gateway's tests, the tests of the scripts, and the fault
+injection, and it says how many each part had.**
+
+**它 exists because of a particular thing that happened on the
+2026-12-16:**
+`
+The gateway's tests were quoted every day as a hundred and twenty-one.
+The fault injection was quoted as thirteen. Both numbers were true and
+neither of them said what they covered.
+
+There were twenty-one more tests, in scripts/, and nothing had ever
+run them. Two of them failed, and the reason was worth more than the
+failures: a library was not installed, so the tool that used it ran
+anyway and gave an answer, and only half of that answer was a real
+judgement.
+
+Twenty-one tests sat there the whole time, waiting for something to run
+them.
+`
+
+**—— 而一个数字不带它测的是什么，就不能说清它证明了什么。**
+
 ---
 
 ## 十二、一句话

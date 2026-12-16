@@ -1,0 +1,348 @@
+# What changed on 2026-12-16
+
+**The day after. The gateway was checked across the midnight and one
+thing was found, and one thing was made clearer.**
+
+---
+
+## The check across the midnight
+
+**The first thing after a day is to check that what was sealed away is
+still there, because a thing that was running yesterday is a thing that
+was running yesterday's code.**
+
+```
+the running code and the code on the disk : the same
+what runs (gateway/, extension/)           : not one byte different
+the watchdog                               : a copy of today's code
+```
+
+**It was all right, and not by luck:**
+```
+The watchdog that was running had been started before the marker was
+added, so it did not know about the marker. It was restarted, and the
+new one knows.
+```
+
+**That is the same thing the gateway has with its commit, and it is
+worth remembering in both places: a running process runs the code it was
+started with, not the code on the disk.**
+
+---
+
+## The count in the sealed day was wrong
+
+**The summary of the 2025-12-15 said fifty-three commits. It was
+sixty-two.**
+
+**Not because the commits were not there — the number was written down
+at nine in the evening and nine more were made after it.**
+
+**A number that is written down goes out of date, and a number that is
+out of date is worse than no number, because whoever reads it does not
+know that what they are reading is old.**
+
+**The number now says that it is the number at the end of that day.**
+
+---
+
+## One field that a person can read
+
+**The health said when the gateway started, and it said it as a number
+of seconds since 1970.**
+
+```
+"started_at": 1797340610.7092
+```
+
+**A number without a unit is not a number. Nobody reading it knows
+whether it is seconds, milliseconds, or something else, and getting it
+wrong is invisible.**
+
+**Now there is the same time written out next to it:**
+```
+"started_at_readable": "2025-12-15 21:16:50 CST"
+```
+
+**And the test that compares the manual with what the health answers
+caught that the manual had not been changed — which is the third time
+today that test caught exactly that.**
+
+---
+
+## The clone, and what it found
+
+**Everything was tested in this machine's checkout. A fresh clone is a
+different thing, and it is the thing a person setting a machine up gets.**
+
+**So a clean clone was made and the scripts were run from it. Three
+things came out of that:**
+
+`
+the scripts work from a clone: the paths they use are worked out from
+where the script itself is, so a clone knows about the clone and not
+about this machine
+
+five one-off probes were in the root of the repository, where the files
+that are meant to be run are. They point at one machine and they are
+used by nothing. They are now in a folder of their own, with a note.
+
+and the setup scripts told a person to start the two services by hand
+and said nothing about what that means: a process started by hand lives
+only as long as the session that started it. So a machine set up from
+the README got a service that was gone after a restart.
+`
+
+**The lesson is the one of the day, in a new shape:**
+> **Everything was tested in this machine's checkout. A fresh clone is a
+> different thing.**
+
+**And it is the same as the shape of the two bugs found in the evening:
+> right for the tester, wrong for everybody else.**
+
+---
+
+## The marker, in the field
+
+**The fix for the watchdog taking the port during a deploy was made at
+21:40 on the 2025-12-15 and had not been tried against a real deploy
+until 03:36 on the 2025-12-16.**
+
+`
+03:36  the gateway was deployed. The watchdog had been running for
+       three and a half hours and had not taken the port.
+`
+
+**Nothing was reported, because nothing went wrong. A fix that is
+never tried is a fix that is only a belief, and this one had been a
+belief for six hours.**
+
+**And the three things that are running were checked by hand:**
+`
+the ASR service   started 17:07
+the watchdog      started 00:05
+the gateway       started 03:36
+`
+**One of each, and nothing extra.**
+
+---
+
+## A number without the reason next to it
+
+**The round of deploying said "the gateway did not answer", and left the
+reason in the log where it had to be looked for. The launcher can also
+fail outright, and that was not noticed at all, because the exit code
+was thrown away.**
+
+**It is a shape of the rule of the day, turned the other way round:**
+> **A number that cannot be worked out is not reported. And a number that
+> is reported without the reason next to it is half a report.**
+
+**Now the round says the launcher's exit code, and when the gateway
+does not come up it shows the last lines of the log with it.**
+
+**And the pull failing does not stop the service: the round returns
+before it touches anything that is running.** That was checked by
+leaving a change uncommitted on purpose, and the round stopped where it
+should.
+
+---
+
+## A rule in a document, and then a check for it
+
+**The rules of the day were written into the two documents where the
+rules live. A rule that is only written down goes soft: nothing says
+that it is still there.**
+
+**So a check was written for one of them: every document names fields
+the health really has. It found two things at once —**
+`
+a paragraph that was in a document twice
+a field that records when the plan ran out, which is only there after
+  it has run out. A document that names such a field is not wrong about
+  it, but it has to say that the field is sometimes there.
+`
+
+**And the check itself was checked, and it took three tries before it
+noticed anything:**
+`
+the first three times it passed, and each time because the thing that
+was changed did not change the file: the shell ate the backticks, so
+what went into the file was a character that is not a backtick
+then because the rule was looking for a name inside backticks with
+  nothing else in them, and the documents write usage.plan_exhausted
+then because the rule was looking for "the health has it and the
+  document does not", and not for "the document names one it does not
+  have"
+`
+
+**That is the shape of the day, one more time:**
+> **A test that passed because the change did not happen is not a test
+> that passed.**
+
+---
+
+## What was not done, and why
+
+**Two things were left for a person, and both need an administrator:**
+```
+install the two services as services
+start the watchdog when the machine starts
+```
+
+**They are written down in `docs/WINDOWS-SERVICE.md` and
+`docs/WHAT-NEEDS-A-HUMAN.md`.**
+
+---
+
+## Twenty tests that had never been run
+
+**The gateway has 121 tests and the fault injection says 13 of them
+notice a fault. The numbers looked complete. But there are twenty more
+tests in scripts/, and they had never been run by anything.**
+
+**Two of them failed, and the reason was worth more than the failures:**
+`
+pypinyin was not installed, so the tool that uses it ran anyway and
+gave an answer. Only half of it was a real judgement: whether two
+words are said alike was always answered "no", so a word the
+recogniser heard wrongly was always counted as the voice saying
+another word.
+
+Half a judgement that looks like the whole of it is worse than no
+judgement, because nothing looks wrong.
+`
+
+**So the tool now says it out loud when the library is not there, and
+there is a test that says the tool has to say it.** The test was
+checked by taking the sentence away: it failed, and then it passed
+again.
+
+**And the rule is in ACCEPTANCE.md, as the other side of "a number
+that cannot be worked out is not reported":**
+> **A tool that can only judge half of what it is asked about has to
+> say that, rather than looking like it knows.**
+
+---
+
+## The published extension was five days old, and nobody knew
+
+**The check for that was written because of the button.** The button
+was found in the repository and not in the zip that the other machine
+runs, and following that thread turned up the whole of it.
+
+`
+the published zip: built on the 10th
+forty files, thirty-six of them different from the ones in the
+  repository, and two that the repository has and it does not
+the changelog of the extension: says "Unreleased"
+the build metadata: gave a version and a checksum, and both were true,
+  and neither said how far behind the published thing was
+`
+
+**So the other machine was running an extension without the Bilibili
+support, without the caption work, without the new gateway client,
+and without the button.**
+
+**And nothing said so. That is the shape of the day again:**
+> **What was tested was this machine's checkout. What was published was
+> something else, and the two are not the same thing.**
+
+**The build still works — a zip was made here and it has two more files
+than the published one — so the gap was not a broken build. It was a
+build that was not run again.**
+
+**So there is a check now:**
+`
+python scripts/check_the_release_is_current.py
+`
+**and it is part of the one command that runs everything.**
+
+---
+
+## A test that was looking in the wrong place, and the bug it was meant to catch
+
+**Three of the extension's tests were skipped, and one of them was
+skipped for the wrong reason: it stubs the fetch and never touches the
+gateway, but it was held back until the live gateway was set.**
+
+**So it was run, with a gateway and a piece of speech taken from the
+narration of the video, and it failed. And the thing it failed on was
+real:**
+
+`
+the caller sends the previous lines as the context
+the gateway put them in the system message
+the system message is different with every chunk
+so the provider's prompt cache never hit at all
+and the long fixed instruction was billed again with every chunk
+`
+
+**And why nobody knew: that test was written to catch exactly this,
+but it looked at a /chat/completions request. Since the 13-12 the
+extension asks the gateway for the recognition and the translation
+together, and the gateway builds the message — so that request never
+happens, and the test was checking a path that nothing walks.**
+
+**So it now looks at what the extension actually sends, and it runs
+always. And the gateway has a test of its own, where the message is
+built now. Both were checked by putting the fault back in.**
+
+**—— And it is the shape of the day again, one more time:**
+> **What was tested was not the thing that mattered. A test that looks in
+> the wrong place passes for as long as it is there.**
+
+---
+
+## The four things that are worth taking away
+
+**The day was mostly small things. These are the ones that changed how
+the work is done, and each of them is in the document where that kind
+of thing lives.**
+
+`
+1. 报了一个数,就要把原因放在旁边
+   ACCEPTANCE.md 十一
+   A number that is reported without the reason next to it is half a
+   report, and half a report looks like a conclusion.
+
+2. 写下来的数会过期
+   ACCEPTANCE.md 十二
+   An out of date number is worse than no number, because whoever reads
+   it does not know it is old.
+
+3. 你测的是「这台机器上的这个目录」,不是「那个东西」
+   TESTING.md
+   A fresh clone is what a person setting a machine up gets, and it is
+   not the same as this machine's checkout.
+
+4. 一个没被试过的修复,只是一个信念
+   (this page, above)
+   The fix for the watchdog taking the port was made at 21:40 and the
+   next real deploy was at 03:36. For six hours it was a belief.
+`
+
+**And the shape they all have:**
+> **They are all the same sentence: the thing that was checked was not
+> the thing that mattered.**
+>
+> The number was there but not the reason. The number was there but
+> stale. The test was there but in the wrong place. The fix was there
+> but never tried.
+
+---
+
+## The one thing to remember
+
+**The other side of this project was sent fourteen letters in nine hours
+on the 2025-12-15, and answered one.**
+
+**The rule that came out of that:**
+```
+A letter is sent when this side did something that changes what the
+other side sees. Everything else goes into the repository, where it can
+be read whenever there is a reason to.
+```
+
+**A finding that is written down is read once and can be found again.
+A finding that is sent in a letter is read once and then it is gone.**

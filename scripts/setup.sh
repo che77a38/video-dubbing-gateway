@@ -145,5 +145,14 @@ Next steps
 
 4. Play a video, then press Start in the extension.
 
+  5. Start the watchdog, so the two services come back if they stop:
+
+       python3 scripts/keep-the-gateway-up.py --loop --every 60
+
+     They are started by hand, and a process started that way lives only
+     as long as the session that started it. The watchdog brings them
+     back if they stop, but it is a process too: to have them survive a
+     restart, install them as services. See docs/WINDOWS-SERVICE.md.
+
 --------------------------------------------------------------------
 NEXT

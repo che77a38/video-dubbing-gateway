@@ -53,20 +53,26 @@ def run(cmd: list[str], cwd: Path | None = None, quiet: bool = False) -> tuple[i
 
     A program that writes to stderr is not failing, so the two streams
     are put in one place and the exit code is read separately.
+
+    The output is read as bytes and decoded here. A program on Windows
+    writes its output in the encoding of the console, which is not
+    always the one Python assumes, and decoding it with the wrong one
+    raises before anything is printed.
     """
     try:
         done = subprocess.run(
-            cmd, cwd=str(cwd or ROOT), capture_output=True, text=True, timeout=1800
+            cmd, cwd=str(cwd or ROOT), capture_output=True, timeout=1800
         )
     except FileNotFoundError:
         return 127, f"{cmd[0]} was not found"
     except subprocess.TimeoutExpired:
         return 124, f"{cmd[0]} took too long"
-    out = (done.stdout or "") + (done.stderr or "")
+    out = (done.stdout or b"") + (done.stderr or b"")
+    text = out.decode("utf-8", errors="replace")
     if not quiet:
-        for line in out.splitlines():
+        for line in text.splitlines():
             note(line)
-    return done.returncode, out
+    return done.returncode, text
 
 
 def find_python() -> str:
@@ -96,14 +102,29 @@ def the_server_processes() -> list[int]:
     """The pids of the gateway, if it is running here."""
     found: list[int] = []
     if IS_WINDOWS:
-        # On Windows the command line of another process is not readable
-        # the same way, and the service is started by a script that knows
-        # its own pid.
+        # On Windows the command line of another process is read with WMI.
+        # It can be read there, and the process that holds the port is
+        # found this way as well, because the gateway starts a child.
+        try:
+            done = subprocess.run(
+                [
+                    "powershell", "-NoProfile", "-Command",
+                    "Get-CimInstance Win32_Process | "
+                    "Where-Object { $_.CommandLine -match 'gateway[\\\\/]gateway\\.py' } | "
+                    "ForEach-Object { $_.ProcessId }",
+                ],
+                capture_output=True, timeout=60,
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            return found
+        for line in done.stdout.decode("utf-8", errors="replace").split():
+            if line.strip().isdigit():
+                found.append(int(line.strip()))
         return found
     try:
         out = subprocess.run(
-            ["pgrep", "-f", "gateway/gateway.py"], capture_output=True, text=True
-        ).stdout
+            ["pgrep", "-f", "gateway/gateway.py"], capture_output=True
+        ).stdout.decode("utf-8", errors="replace")
     except FileNotFoundError:
         return found
     for line in out.split():
@@ -112,7 +133,7 @@ def the_server_processes() -> list[int]:
     return found
 
 
-def stop_the_gateway() -> None:
+def stop_the_gateway(port: int = 8000) -> None:
     pids = the_server_processes()
     for pid in pids:
         try:
@@ -123,16 +144,44 @@ def stop_the_gateway() -> None:
     if pids:
         time.sleep(5)
 
+    # The gateway starts a child, and the child is the one that holds the
+    # port. Stopping the parent alone leaves the port busy, and the next
+    # one that is started cannot take it, so it looks as though the
+    # restart did not happen.
+    if IS_WINDOWS:
+        try:
+            done = subprocess.run(
+                [
+                    "powershell", "-NoProfile", "-Command",
+                    "Get-NetTCPConnection -LocalPort $env:LUMEO_PORT -State Listen "
+                    "-ErrorAction SilentlyContinue | "
+                    "ForEach-Object { Stop-Process -Id $_.OwningProcess -Force "
+                    "-ErrorAction SilentlyContinue }",
+                ],
+                capture_output=True, timeout=60,
+                env={**os.environ, "LUMEO_PORT": str(port)},
+            )
+            del done
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            pass
+        time.sleep(3)
+
 
 def start_the_gateway() -> None:
     if IS_WINDOWS:
         script = ROOT / "scripts" / "run-native.ps1"
-        subprocess.run(
+        done = subprocess.run(
             ["powershell", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Background"],
             cwd=str(ROOT),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
+        if done.returncode != 0:
+            # The launcher writes what went wrong into its own log. The
+            # reason is there and nowhere else, so it is put here rather
+            # than left for the reader to find.
+            say(f"    the launcher failed (exit {done.returncode})."
+                f" The log: {ROOT / 'gateway-native.err.log'}")
         return
     # On this machine the gateway is run by hand, and the log it writes is
     # the one that says what it is doing.
@@ -186,24 +235,50 @@ def main() -> int:
         say("    the pull did not go through.")
         return 1
 
-    step("stopping the running gateway")
-    stop_the_gateway()
+    # The watchdog on this machine starts whatever is not answering. A
+    # watchdog that checks in between the stopping and the starting takes
+    # the port first, and then the one started here cannot take it, and
+    # the result looks like a successful deploy that is running the old
+    # code — which is the one thing this round is meant to rule out.
+    #
+    # The file says "something else is starting it, keep your hands off".
+    # It is removed when the round is over, whatever happened.
+    pause = ROOT / "build" / "deploying"
+    try:
+        pause.parent.mkdir(parents=True, exist_ok=True)
+        pause.write_text(str(time.time()), encoding="utf-8")
+    except OSError:
+        pause = None
+    try:
+        step("stopping the running gateway")
+        stop_the_gateway(args.port)
 
-    step("starting it")
-    start_the_gateway()
+        step("starting it")
+        start_the_gateway()
 
-    step("waiting for it to answer (the models take a while to load)")
-    local = f"http://127.0.0.1:{args.port}"
-    up = False
-    for waited in range(5, args.wait + 1, 5):
-        time.sleep(5)
-        if health_code(local) == "200":
-            up = True
-            note(f"it answers after {waited} seconds")
-            break
+        step("waiting for it to answer (the models take a while to load)")
+        local = f"http://127.0.0.1:{args.port}"
+        up = False
+        for waited in range(5, args.wait + 1, 5):
+            time.sleep(5)
+            if health_code(local) == "200":
+                up = True
+                note(f"it answers after {waited} seconds")
+                break
+    finally:
+        if pause is not None:
+            try:
+                pause.unlink()
+            except OSError:
+                pass
     if not up:
         say(f"    it did not answer within {args.wait} seconds")
         say(f"    the log: {ROOT / 'gateway-native.err.log'}")
+        if (ROOT / "gateway-native.err.log").exists():
+            lines = (ROOT / "gateway-native.err.log").read_text(
+                encoding="utf-8", errors="replace").splitlines()
+            for line in lines[-8:]:
+                note(f"    | {line}")
         return 1
 
     if not args.skip_tests:
@@ -218,9 +293,9 @@ def main() -> int:
         test_env.setdefault("PYTHONIOENCODING", "utf-8")
         done = subprocess.run(
             [python, "-m", "pytest", "gateway/test_gateway.py", "-q"],
-            cwd=str(ROOT), capture_output=True, text=True, env=test_env,
+            cwd=str(ROOT), capture_output=True, env=test_env,
         )
-        lines = ((done.stdout or "") + (done.stderr or "")).splitlines()
+        lines = ((done.stdout or b"") + (done.stderr or b"")).decode("utf-8", errors="replace").splitlines()
         for line in lines[-2:]:
             note(line)
         if done.returncode != 0:

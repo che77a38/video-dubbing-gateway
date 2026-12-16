@@ -284,6 +284,14 @@ try:
         return bool(_said(a)) and _said_no_tone(a) == _said_no_tone(b) and _said(a) != _said(b)
 
 except ImportError:  # pragma: no cover - the tool is not always there
+    # The tool without the library still runs, and it still gives an
+    # answer. That is the trouble: the answer is about half an answer,
+    # because a word that is said alike is not told apart from a word
+    # that is said differently.
+    #
+    # So it says so, out loud, rather than looking like it knows.
+    _THE_HALF_JUDGEMENT_IS_MISSING = True
+
     def _said(char: str) -> str:
         return ""
 
@@ -364,6 +372,12 @@ def main() -> int:
 
     print("What the voice was told to say, and what it said back.")
     print()
+    if globals().get("_THE_HALF_JUDGEMENT_IS_MISSING"):
+        print("  NOTE  pypinyin is not here, so a word that is said alike is")
+        print("        not told apart from one that is said differently.")
+        print("        Half the judgement is missing, and the rest is real.")
+        print("        pip install pypinyin")
+        print()
     failures = 0
     for sentence in SENTENCES:
         try:

@@ -281,7 +281,11 @@ def _break_after(original: str, fault: dict, only_one: bool = False) -> str:
 # a broken gateway. What it found last time, and when, is worth keeping:
 # a run that found nothing may mean the code is covered, or it may mean
 # the run was not made at all. Writing it down tells the two apart.
-RESULT_FILE = REPO / "docs" / "fault-check-last.txt"
+# The result is kept, because a run that found nothing may mean the code
+# is covered, or it may mean the run was not made at all. Writing it down
+# tells the two apart. It is not a document and it changes every run, so
+# it lives with the other things that are made, and it is not committed.
+RESULT_FILE = REPO / "build" / "fault-check-last.txt"
 
 
 def write_result(lines):
