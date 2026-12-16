@@ -67,6 +67,36 @@ renewed.** With a working key today, this is not urgent.
 
 ---
 
+## 4. A version number for the extension, and the zip that goes with it
+
+**The zip in `release/` is the one a person unpacks when they install
+the extension for the first time. It was built on the 2025-12-10 and it
+is 36 files behind the repository. The check says so every day, and it
+is a true fact.**
+
+**—— But the other machine does not run that zip. It builds its own
+`dist/chrome` from the source, and that one matches the repository.**
+
+**So there are two things, and both belong to the other side:**
+```
+the version number:  the extension says 2.0.9, and the changes since
+  the 2025-11-07 are all under "Unreleased" in the CHANGELOG. Bumping
+  the number is a decision about a release, and it is not this side's
+  to make.
+
+the zip:  scripts/build-extension.sh refreshes it, and it needs the
+  upstream clone (lumeo/) that this machine does not have.
+```
+
+**—— A new zip was built on the 2025-12-16 without a version number in
+its name, so that it would not pretend to be the published one:
+`D:\project\FORai\build\lumeo-chrome-2026-12-16.zip` (42 files).**
+
+**—— So: does the extension get a new version number, and if so,
+which one?**
+
+---
+
 ## Not needed, but nice to have
 
 | | Why | What it needs |
