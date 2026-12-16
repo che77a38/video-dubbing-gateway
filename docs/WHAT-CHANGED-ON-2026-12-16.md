@@ -317,10 +317,20 @@ the same request twice, the context in the user message:
 **Whatever changes before the end of the line takes the rest of the line
 with it, and whatever changes at the end only takes the end.**
 
-**And a number that came out of this: the gateway's own default system
-message is about 119 tokens, and the provider's cache needs about 128.
-**So the gateway on its own never reaches the threshold — it is a few
-tokens short. The one the extension sends is longer, and it does.**
+**And a number came out of this — and the first one was wrong.**
+`
+the gateway's own default system message: about 119 tokens
+  (that was worked out by dividing the characters by 3.6)
+what the provider actually counted: 287 prompt tokens, 128 of them cached
+`
+**So the message is longer than it was thought to be, and it does reach
+the cache. **The provider caches in blocks of 128, so the fixed part
+that fits in one block is cached and the rest is not.**
+
+**—— And the caller that sends a longer one caches more of it: 448
+against 128. So the length of the fixed part decides how much of it is
+cached, and the rule about what has to stay the same does not say
+anything about that.**
 
 **—— So the fix stands, and there is something else on top of it that
 is worth a decision of its own: making the gateway's own message long
