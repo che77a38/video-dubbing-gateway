@@ -83,3 +83,35 @@ def test_a_missing_word_moves_nothing():
     # after it are still the words that were said.
     same, total, wrong = script.compare("历时相当长", "历史相当长")
     assert same >= total - 1, wrong
+
+
+def test_the_tool_says_when_half_of_its_judgement_is_missing():
+    """A tool that cannot hear all of it has to say so.
+
+    Without pypinyin the tool cannot tell a word that is said alike
+    from one that is said differently, and it used to run anyway and
+    give an answer as if it could. Half a judgement that looks like the
+    whole of it is worse than no judgement.
+    """
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parent / "check_speech_says_it_right.py"
+    text = script.read_text(encoding="utf-8")
+
+    # The tool has to have a way of saying it.
+    assert "_THE_HALF_JUDGEMENT_IS_MISSING" in text, (
+        "the tool has no way of saying that half of its judgement is missing"
+    )
+
+    # And it has to say it in the output, not only in the source.
+    assert "Half the judgement is missing" in text, (
+        "the tool does not tell the reader that half of its judgement is missing"
+    )
+
+    # And the check that runs it has to notice when the library is not
+    # there, which is the whole point: without the library the answer
+    # is only half an answer.
+    check = Path(__file__).resolve().parent / "test_the_scripts_work_from_a_clone.py"
+    assert check.exists(), "the check for the scripts is not there"

@@ -195,6 +195,36 @@ start the watchdog when the machine starts
 
 ---
 
+## Twenty tests that had never been run
+
+**The gateway has 121 tests and the fault injection says 13 of them
+notice a fault. The numbers looked complete. But there are twenty more
+tests in scripts/, and they had never been run by anything.**
+
+**Two of them failed, and the reason was worth more than the failures:**
+`
+pypinyin was not installed, so the tool that uses it ran anyway and
+gave an answer. Only half of it was a real judgement: whether two
+words are said alike was always answered "no", so a word the
+recogniser heard wrongly was always counted as the voice saying
+another word.
+
+Half a judgement that looks like the whole of it is worse than no
+judgement, because nothing looks wrong.
+`
+
+**So the tool now says it out loud when the library is not there, and
+there is a test that says the tool has to say it.** The test was
+checked by taking the sentence away: it failed, and then it passed
+again.
+
+**And the rule is in ACCEPTANCE.md, as the other side of "a number
+that cannot be worked out is not reported":**
+> **A tool that can only judge half of what it is asked about has to
+> say that, rather than looking like it knows.**
+
+---
+
 ## The four things that are worth taking away
 
 **The day was mostly small things. These are the ones that changed how
