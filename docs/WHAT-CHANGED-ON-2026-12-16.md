@@ -442,7 +442,7 @@ lumeo/ and not copied over would not be noticed by it.**
 
 ---
 
-## The four things that are worth taking away
+## The things that are worth taking away
 
 **The day was mostly small things. These are the ones that changed how
 the work is done, and each of them is in the document where that kind
@@ -454,17 +454,27 @@ of thing lives.**
    A number that is reported without the reason next to it is half a
    report, and half a report looks like a conclusion.
 
-2. 写下来的数会过期
+2. 没有判据的时候,工具要说出来
    ACCEPTANCE.md 十二
+   A tool that can only judge half of what it is asked about has to say
+   that, rather than looking like it knows.
+
+3. 写下来的数会过期
+   ACCEPTANCE.md 十三
    An out of date number is worse than no number, because whoever reads
    it does not know it is old.
 
-3. 你测的是「这台机器上的这个目录」,不是「那个东西」
+4. 你测的是「这台机器上的这个目录」,不是「那个东西」
    TESTING.md
    A fresh clone is what a person setting a machine up gets, and it is
    not the same as this machine's checkout.
 
-4. 一个没被试过的修复,只是一个信念
+5. 一个检查一直报「0」,你分不清它是「没问题」还是「它根本没在看」
+   TESTING.md 十二之四
+   And a check that cries wolf is worse than no check, because a check
+   that is not looked at is a check that is not there.
+
+6. 一个没被试过的修复,只是一个信念
    (this page, above)
    The fix for the watchdog taking the port was made at 21:40 and the
    next real deploy was at 03:36. For six hours it was a belief.
@@ -474,11 +484,28 @@ of thing lives.**
 > **They are all the same sentence: the thing that was checked was not
 > the thing that mattered.**
 >
-> The number was there but not the reason. The number was there but
-> stale. The test was there but in the wrong place. The fix was there
-> but never tried.
+> The number was there but not the reason. The tool was there but only
+> half of it. The number was there but stale. The test was there but in
+> the wrong place. The check was there but looking at nothing. The fix
+> was there but never tried.
 
----
+**And the two that are not rules but are worth the same:**
+`
+7. 发现一个 bug 之前,先问「这是谁的代码」和「它在谁那里跑」
+   (the other side's correction, in the middle of the day)
+   A bug that is in the repository is not a bug on the other machine, and
+   the other way round. The button was mine, it was on his machine, and
+   it was real there.
+
+8. 被比的那两个东西,都在缺口的同一侧
+   (this page, above)
+   The extension lives in two trees. The check that was done compared
+   two things that were both on one side of the gap.
+`
+
+**—— 而第七和第八**是同一句话的两半**:**
+> **一个东西在哪儿,和它对谁有影响,是两件不同的事。而今天我一次又一次
+> 把它们当成了一件。**
 
 ## The one thing to remember
 
@@ -494,3 +521,25 @@ be read whenever there is a reason to.
 
 **A finding that is written down is read once and can be found again.
 A finding that is sent in a letter is read once and then it is gone.**
+
+**And on the 2025-12-16 the rule grew a second half, because five of the
+letters that day were corrections:**
+`
+a letter that says "this side did something that changes what the other
+side sees"
+
+and the second kind:
+a letter that says "the last letter said something that is not true"
+`
+
+**The second kind is not padding. It is the one that matters most,
+because the reader takes the first letter as true and acts on it.**
+
+**—— And the test of whether a correction is worth sending is the same
+as the test of the first kind:**
+> **Does the other side see something different because of it?**
+>
+> On the 2025-12-16 three of the five were corrections, and two of
+> those were about the same thing: the other side was told a bug was on
+> their machine when it was not, and then was told it was after all.
+> Both changed what they would do about it.**
