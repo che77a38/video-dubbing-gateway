@@ -2629,6 +2629,17 @@ def _usage_counts(counters: dict[str, int]) -> dict[str, Any]:
         "reasoning_tokens": reasoning,
         # The cached tokens are billed at a lower rate and the reasoning at a
         # higher one, so a flat token count would not show the cost.
+        #
+        # And this number is the count of tokens that came out of the
+        # allowance, not the money that was charged. That is right if the
+        # allowance is counted in tokens. If it is counted in money, then
+        # the cached tokens were charged at a tenth of the price and this
+        # number overstates what was used.
+        #
+        # Which one it is, is not known on this side. It was asked on the
+        # 2025-12-16 and the answer has not come back yet, so the number
+        # is left as it is: changing it in the wrong direction would make
+        # the remaining balance look bigger than it is.
         "billed_tokens_estimate": fresh_prompt + completion + reasoning,
         "cost_estimate": round(cost, 4),
         "cost_per_request": round(cost / requests, 5) if requests else 0,
