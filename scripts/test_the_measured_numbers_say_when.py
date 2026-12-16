@@ -112,5 +112,21 @@ def main() -> int:
     return 0
 
 
+def test_the_numbers_in_the_rule_documents_say_when_they_were_measured():
+    """So that this file is a test and not a script that nobody runs.
+
+    This file was written as a script, and it was put in the folder the
+    one command runs pytest in — so pytest collected it and ran nothing
+    in it. A check that is collected and runs nothing looks exactly
+    like a check that passed.
+
+    So the check is also a test function, and it says which lines it
+    found.
+    """
+    assert main() == 0, (
+        "a number that is measured has to say when it was measured and how"
+    )
+
+
 if __name__ == "__main__":
     raise SystemExit(main())

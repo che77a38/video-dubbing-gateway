@@ -177,6 +177,66 @@ def main() -> int:
             for line in out.splitlines()[-8:]:
                 print(f"    {line.rstrip()}")
 
+    # And every other check that is a script and not a test.
+    #
+    # This is here because a check was written on the 2025-12-16, put in
+    # the folder pytest runs in, and never ran: pytest collected it and
+    # found no test functions in it. It looked like it was being run,
+    # because its name was in the list. A check that is written and never
+    # run is worse than no check, because people believe it is there.
+    #
+    # So every file in scripts/ that is named check_* and is not one of
+    # the ones above is run here, by finding it rather than by naming it.
+    # A new check does not have to be added to a list to be run.
+    already_run = {
+        "check_the_release_is_current.py",
+        "check-tests-catch-faults.py",
+    }
+    # And the ones that are tools rather than checks: they do a thing to
+    # something that is named on the command line, or they need something
+    # that is not on this machine. Running them without those makes them
+    # say they failed, and a check that cries wolf is worse than no
+    # check — so they are named here and left out.
+    #
+    # They are left out on purpose, and each one says why:
+    not_a_check = {
+        "check_dub_audio.py": "it works on a file that is named on the command line",
+        "check_simplified.py": "it needs OpenCC, which is not installed here",
+        "check_speech_says_it_right.py": "it needs GATEWAY_TOKEN and a file to look at",
+        "check_the_prompt_cache.py": (
+            "it asks the provider eight times, and this command runs every day"
+        ),
+    }
+    print()
+    others = sorted(
+        p for p in (ROOT / "scripts").glob("check_*.py")
+        if p.name not in already_run and p.name not in not_a_check
+    )
+    if others:
+        for checker in others:
+            done = subprocess.run(
+                [sys.executable, str(checker)],
+                cwd=str(ROOT), env=env, capture_output=True, timeout=1800,
+            )
+            name = checker.stem
+            if done.returncode == 0:
+                print(f"  {name}: it passed")
+            else:
+                broken += 1
+                print(f"  {name}: it did not pass")
+                out = done.stdout.decode("utf-8", "replace")
+                for line in (out + done.stderr.decode("utf-8", "replace")).splitlines()[-6:]:
+                    print(f"    {line.rstrip()}")
+    else:
+        print("  the other checks: there are none")
+
+    if not_a_check:
+        print()
+        print("  the ones that are tools and not checks, left out on purpose:")
+        for name, why in sorted(not_a_check.items()):
+            if (ROOT / "scripts" / name).exists():
+                print(f"    {name}: {why}")
+
     print()
     if broken:
         print(f"  {broken} part(s) did not come out whole.")
