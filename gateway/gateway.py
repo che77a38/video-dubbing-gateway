@@ -3671,9 +3671,18 @@ def _dub_translation_prompt(
         # forms of the same word look like two different words there.
         "Write the translation in simplified characters."
     )
-    if context.strip():
-        fixed = f"{fixed}\nGlossary / user context: {context.strip()}"
+    # The context travels with the sentence, and not in the system
+    # message. The system message has to stay byte-identical from one
+    # chunk to the next, or the provider's prompt cache misses and the
+    # fixed part — which is the long instruction above — is billed again
+    # with every chunk.
+    #
+    # The caller sends the previous lines as the context, and those change
+    # with every chunk, so putting them in the system message meant the
+    # cache never hit at all.
     user = f"Translate only the last line:\n{source_text}"
+    if context.strip():
+        user = f"{context.strip()}\n{user}"
     return [
         {"role": "system", "content": fixed},
         {"role": "user", "content": user},

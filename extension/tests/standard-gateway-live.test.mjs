@@ -138,12 +138,24 @@ function makeSilenceWav(seconds = 2, rate = 16000) {
 }
 
 describe("Standard pipeline against the live gateway", () => {
-  it.skipIf(!LIVE)("sends a prompt the provider can cache", async () => {
+  it("sends the prompt so that the provider can cache it", async () => {
     // The reason the previous lines moved out of the system prompt is that
     // the provider only caches a prompt that stays the same from one chunk
     // to the next. This drives the real pipeline and inspects the request
-    // it builds: the system message must not carry the context, and the
-    // user message must ask for the last line only.
+    // it builds.
+    //
+    // Since the 13-12 the extension asks the gateway for the recognition
+    // and the translation together, so the message the provider sees is
+    // built by the gateway. What the extension is responsible for is
+    // sending the two parts in the right places: the system prompt — the
+    // part that stays the same — as the system prompt, and the previous
+    // lines — the part that changes — as the context.
+    //
+    // This test used to look at a /chat/completions request, but that
+    // path is only the fallback now: the gateway hands the translation
+    // back with the words, so the request never goes there. And it was
+    // skipped unless the live gateway was set, even though it stubs the
+    // fetch and never touches the gateway at all.
     const { window } = await createSandboxWindow();
     loadService("ui/voice-picker.js", window);
     loadService("pipelines/standard.js", window);
@@ -152,6 +164,19 @@ describe("Standard pipeline against the live gateway", () => {
     const seen = [];
     const fetchFn = vi.fn(async (url, init) => {
       const u = String(url);
+      if (u.endsWith("/audio/transcribe-and-translate")) {
+        // The gateway answers with the words and the translation together.
+        // The form is what is being looked at here.
+        const form = init.body;
+        seen.push({
+          system: form.__fields?.system_prompt,
+          context: form.__fields?.context,
+        });
+        return { ok: true, status: 200, json: async () => ({
+          text: "we visited the temple and met the teacher there",
+          translation: "\u6211\u4eec\u53bb\u8fc7\u4e86\u5bfa\u5802\u3002",
+        }) };
+      }
       if (u.endsWith("/audio/transcriptions")) {
         return { ok: true, status: 200, json: async () => ({ text: "we visited the temple and met the teacher there" }) };
       }
@@ -175,6 +200,13 @@ describe("Standard pipeline against the live gateway", () => {
       contextLines: ["the weather in tokyo is beautiful today"],
     };
 
+    const formFields = {};
+    const FormDataStandIn = vi.fn(function() {
+      return {
+        append: vi.fn((name, value) => { formFields[name] = value; }),
+      };
+    });
+
     await api.processChunk(session, { size: 3000 }, {
       getActiveSession: () => session,
       getPageToken: () => 7,
@@ -187,7 +219,7 @@ describe("Standard pipeline against the live gateway", () => {
       kymaBase: BASE,
       audioUtils: { webmBlobToWav: vi.fn(async () => new Blob(["wav"])) },
       fetch: fetchFn,
-      FormData: vi.fn(function() { return { append: vi.fn() }; }),
+      FormData: FormDataStandIn,
       parseKymaError: vi.fn(),
       onSourceText: vi.fn(),
       onTargetText: vi.fn(),
@@ -196,16 +228,17 @@ describe("Standard pipeline against the live gateway", () => {
     });
 
     expect(seen.length).toBeGreaterThan(0);
-    const body = seen[0];
-    const system = body.messages.find((m) => m.role === "system")?.content || "";
-    const user = body.messages.find((m) => m.role === "user")?.content || "";
 
-    // The context must not be in the system prompt, or the cache misses.
-    expect(system).not.toContain("Previous transcript");
+    // The part that stays the same from one chunk to the next is sent as
+    // the system prompt, and it does not carry the previous lines.
+    const system = formFields.system_prompt || "";
     expect(system).toContain("last line");
-    // The context travels with the sentence, and only the last line is asked for.
-    expect(user).toContain("Previous transcript");
-    expect(user).toContain("Translate only the last line");
+    expect(system).not.toContain("Previous transcript");
+
+    // The previous lines travel with the sentence, in the context slot.
+    const context = formFields.context || "";
+    expect(context).toContain("Previous transcript");
+    expect(context).toContain("the weather in tokyo is beautiful today");
   });
 
   it.skipIf(!LIVE)("completes STT -> translate -> TTS and schedules audible audio", async () => {

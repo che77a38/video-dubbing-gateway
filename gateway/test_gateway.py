@@ -3006,6 +3006,47 @@ def test_every_document_names_only_fields_the_health_really_has(client):
     assert not wrong, f"these documents name fields the health does not have: {wrong}"
 
 
+def test_the_context_travels_with_the_sentence_and_not_in_the_system_message():
+    """The system message has to stay the same from one chunk to the next.
+
+    The provider caches a prompt that stays the same, and bills the part
+    that does not again with every chunk. The context the caller sends is
+    the previous lines, and those change with every chunk, so putting
+    them in the system message meant the cache never hit at all and the
+    long fixed instruction was billed again and again.
+
+    The extension has a test for this, but it looks at the message the
+    extension builds. Since the 13-12 the extension asks the gateway for
+    the recognition and the translation together, and the gateway builds
+    the message. So the place to look is here.
+    """
+    import gateway as gateway_module
+
+    one = gateway_module._dub_translation_prompt(
+        "hello there", "Chinese",
+        system_prompt="SYSTEM", context="Previous transcript:\nline one",
+    )
+    two = gateway_module._dub_translation_prompt(
+        "goodbye now", "Chinese",
+        system_prompt="SYSTEM", context="Previous transcript:\nline two",
+    )
+
+    assert one[0]["content"] == two[0]["content"], (
+        "the system message is different from one chunk to the next, so the "
+        "prompt cache misses every time"
+    )
+    assert "Previous transcript" not in one[0]["content"], (
+        "the context is in the system message, where it changes every chunk"
+    )
+    # And it is not lost either: it travels with the sentence.
+    assert "Previous transcript" in one[1]["content"], (
+        "the context is not in the system message and not with the sentence"
+    )
+    assert "Translate only the last line" in one[1]["content"], (
+        "the sentence is not asked for"
+    )
+
+
 def test_the_cut_works_in_a_language_written_without_spaces():
     """The boundary must cut in Chinese as well.
 
