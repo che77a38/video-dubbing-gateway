@@ -283,6 +283,45 @@ reads it from the output, not from here.**
 
 ---
 
+## The rest of the 2025-12-17, from the morning onwards
+
+**Six things, and each of them was a thing that was found by looking.**
+
+`
+the owner's list was on one machine only
+  it was changed four times that morning — the order, the name, a date
+  in it — and a thing that exists on one machine only is a single point
+  -> it is in the repository now, and the check compares the copy that
+  travels with the code with the one on the machine
+
+the date in that list was a guess
+  it said the key had been in the open since 12-03
+  -> the file says 12-04 at 08:51, and the repository's history says
+  nothing because .env is not in version control
+
+and the second place the key has been in the open was named
+  on 2025-12-16, to check that it was still there, its first
+  twenty-eight characters were printed
+
+the check for the two lists found one more thing
+  the Chinese one had the fourth thing in front of the third, and its
+  name still said three things while it held four
+
+the task that runs the checks every day was written with numbers in it
+  122, 26, 36, 3, 13 — and all of them go out of date
+  -> they are gone, and the prompt says the numbers are to be read from
+  the output and not copied from there
+
+and the page for the 2025-12-16 went past the limit that this day set
+  for it, so it was split where it belongs: the first half is the day,
+  the second half begins where the other side answered
+`
+
+**—— And the thing that is the same shape as all of them:**
+> **A thing that is there and a thing that is known to be there.**
+
+---
+
 ## The one thing to remember
 
 **Nothing has changed on the services since the midnight.** The gateway
