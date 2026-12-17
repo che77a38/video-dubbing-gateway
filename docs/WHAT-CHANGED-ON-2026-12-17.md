@@ -353,6 +353,28 @@ test_the_two_lists_of_things_agree.py
 it ran by itself it caught a sentence in a document that this side had
 written that morning.**
 
+**—— And the afternoon found five more things, and each of them was
+the same shape as the morning's:**
+```
+the owner's list was on one machine only, and it was changed four times
+  -> it is in the repository now, and the check compares the copy that
+  travels with the code with the one on the machine
+
+the date in it was a guess, and the file says a different one
+
+and the check for the counts that go out of date grew from one kind to
+five, and it now says which five, because a check that says "nothing
+was found" and a check that is looking at nothing look the same
+
+and the page for the 2025-12-16 went past the limit, and it was split
+where it belongs: the first half is the day, the second half begins
+where the other side answered
+
+and there is now a shape for opening a page for a new day, because the
+three that are there were written at three different times and do not
+look the same
+```
+
 **—— And the other side has not answered since 07:51 on the 2025-12-16,
 and the things that are waiting for the answer are on the page for the
 2025-12-17, at the top.**
