@@ -88,3 +88,27 @@ this machine — a leftover folder from the 2025-12-08 denies access.
 ---
 
 ## The one thing to remember
+
+**The day has just started, and everything it opened is in the list of
+the things that need a human, in the owner's own copy of it as well.**
+
+**—— And the shape of this page was written before it was needed, so
+that the task that runs the checks could open it by itself:**
+`
+docs/A-NEW-DAY.md
+`
+
+**—— And the thing that was learned over two days is the thing to
+carry over:**
+> **A thing that is there is not the same as a thing that is known to
+> be there.**
+>
+> A number without its reason, a check that ran nothing, a list that
+> named what to run instead of finding it, a list that existed on one
+> machine only, a page that grew past the limit that the next day set
+> for it, and a command that was in a document but not in the list that
+> the person was holding.
+
+---
+
+## The one thing to remember
