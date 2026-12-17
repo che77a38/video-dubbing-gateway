@@ -104,6 +104,18 @@ COUNTS_THAT_CHANGE = (
         "the command that builds the zip says how many files it has",
     ),
     (
+        "how many rounds the watchdog has done",
+        # Found on the 2025-12-17: the list of the things that need a
+        # human said the watchdog had done 1639 rounds, and it does one
+        # more every minute.
+        re.compile(
+            r"(\d+\s*轮|\d+\s*rounds)",
+            re.IGNORECASE,
+        ),
+        "Get-Content D:\\project\\FORai\\build\\watchdog.log | "
+        "Select-String \"== checking ==\" | Measure-Object",
+    ),
+    (
         "a claim that stops being true",
         # Found on the 2025-12-17: "the watchdog has not stopped" was
         # true when it was written and it stops being true the moment it
