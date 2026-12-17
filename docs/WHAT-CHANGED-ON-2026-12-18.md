@@ -54,4 +54,37 @@ docs/A-NEW-DAY.md
 
 ---
 
+## What the early hours found
+
+**Four things, and each of them was found by looking.**
+
+`
+the page for the 2025-12-17 said the page for the 2025-12-16 was 661
+lines, and it had been split an hour later, so the number was true when
+it was written and not true later
+  -> the command that says how long each page is is there instead
+
+the two lists of the things that need a human named a zip and said how
+many files it had, and the watchdog was said to have done a number of
+rounds that grows every minute
+  -> both of those numbers change on their own, and the commands are
+  there instead
+
+and the first thing that needs an administrator said the exact command
+was in a section of another document, and the person doing it is in an
+elevated window with the list open
+  -> the command is in the list as well, and so is why it has to be
+  turned
+
+and the check for the counts that go out of date now looks for seven
+kinds of thing, and it says which seven
+`
+
+**—— And the gateway is still at what it was: 122 tests, and the code
+that runs is the code on the disk.** The tests were run on the file and
+not on the folder, because pytest cannot walk into the gateway folder on
+this machine — a leftover folder from the 2025-12-08 denies access.
+
+---
+
 ## The one thing to remember
