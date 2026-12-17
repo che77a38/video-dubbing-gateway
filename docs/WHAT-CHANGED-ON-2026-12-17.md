@@ -322,6 +322,43 @@ and the page for the 2025-12-16 went past the limit that this day set
 
 ---
 
+## Where this day ended
+
+**The day ended with everything whole except the one line that is a true
+fact, and with six checks that had been added, each of which had found
+something, and each of which had been checked by putting the thing it
+looks for back in.**
+
+`
+the gateway:              122 passed, 0 failed
+the scripts:               26 passed, 0 failed
+the published extension:   36 files behind       <- true, and it says why
+the live extension test:   3 passed
+the faults:                13 of them were noticed
+check_owner_is_left_alone: it passed
+check_running_code:        it passed
+`
+
+**—— And the day added six checks to the one command, and the command
+now finds them instead of being told about them:**
+`
+test_the_measured_numbers_say_when.py
+test_the_checks_are_really_run.py
+test_the_days_pages_have_a_size.py
+test_the_documents_do_not_hold_counts.py
+test_the_two_lists_of_things_agree.py
+`
+
+**—— And the command runs by itself every day now, and the first time
+it ran by itself it caught a sentence in a document that this side had
+written that morning.**
+
+**—— And the other side has not answered since 07:51 on the 2025-12-16,
+and the things that are waiting for the answer are on the page for the
+2025-12-17, at the top.**
+
+---
+
 ## The one thing to remember
 
 **Nothing has changed on the services since the midnight.** The gateway
