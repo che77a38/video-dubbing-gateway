@@ -148,7 +148,17 @@ def main() -> int:
                         f"on its own. Put the command instead: {command}"
                     )
 
-    print(f"  {checked} counts that change on their own, looked for in every document")
+    print(
+        f"  {checked} counts that change on their own, "
+        f"looked for in every document"
+    )
+    # And it says what it looks for, because a check that says "nothing
+    # was found" and a check that is looking at nothing look the same
+    # from the outside. And a person can only add a new kind of thing
+    # that goes out of date if they know what kinds are already here.
+    print("  and it looks for these:")
+    for what, _pattern, _command in COUNTS_THAT_CHANGE:
+        print(f"    - {what}")
     if problems:
         print(f"  {len(problems)} of them are written down:")
         for one in problems:
