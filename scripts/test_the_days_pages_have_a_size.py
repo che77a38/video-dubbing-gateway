@@ -123,6 +123,11 @@ def main() -> int:
             )
 
     print(f"  {checked} pages of a day")
+    print("  and it looks for these:")
+    print("    - a page that goes past the limit and does not say where the rest is")
+    print("    - two sections with the same name")
+    print("    - the section for the morning after the section for the rest of the day")
+    print("    - a top that does not say what was still open")
     if problems:
         print(f"  {len(problems)} of them are not the way they should be:")
         for one in problems:
@@ -130,6 +135,8 @@ def main() -> int:
         return 1
     print(f"  every one of them is within {THE_LIMIT} lines, or says where the rest is.")
     print("  and no page has two sections with the same name.")
+    print("  and the morning comes before the rest of the day.")
+    print("  and every top says what was still open.")
     return 0
 
 
