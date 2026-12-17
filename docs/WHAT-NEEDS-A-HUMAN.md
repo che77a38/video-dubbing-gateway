@@ -51,6 +51,22 @@ another project on this machine.
 **Why it matters.** A key that has been written down in two places that
 are not secrets should be treated as known to whoever read them.
 
+**How long it has been in the open, and where:**
+```
+.env was created on this machine on 2025-12-04 at 08:51 and last
+changed on 2025-12-14 at 20:36
+  (Get-Item .env | Select-Object CreationTime, LastWriteTime)
+and .env is not in version control — .gitignore has it on its first
+line — so the history of the repository says nothing about it. The
+date is the file's own.
+
+It has been in the open in two places:
+  1. in plain text in .env
+  2. in the chat history of this project — on 2025-12-16, to check
+     that it was still there, its first twenty-eight characters were
+     printed (sk-cp-MSoc...)
+```
+
 **What it does not affect right now.** The translation works today. The
 quota was used up once on the 2025-12-15 and came back on its own.
 
