@@ -102,6 +102,30 @@ without it is reported.**
 a check that says two things and does four is the same shape as a check
 that says "nothing was found" when it is looking at nothing.**
 
+**—— And the watchdog that had been running since the 2025-12-16 was an
+old copy:**
+`
+it was started before the --pause-file flag was added, so it did not
+know about the marker that says a deployment is going on
+and on the 2025-12-16, in the middle of the evening, the log said
+"that is a real gap: the running watchdog is an old copy. Let me restart
+it with the new one" — and the restart did not happen
+`
+**—— And it was found two days later, by looking at the processes
+rather than at the log.** And the reason it was found is the same as
+the reason a check that says "0" cannot be told from a check that is
+looking at nothing: the log said the watchdog was answering every
+minute, and it was — it just was not the copy that was meant to be
+there.
+
+**—— And it was stopped and started again, and it has the flag now, and
+the services were answering all the time it was being done.**
+
+**—— And the same thing happened when it was looked for: six processes
+answered, and three of them were the commands that were looking. A
+thing that is there and a thing that is known to be there are the same
+shape in a process list as they are in a document.**
+
 **—— And three things were checked in the morning, and they are three
 different things that have to agree:**
 `
