@@ -46,13 +46,37 @@ def main() -> int:
                 f"and the top does not say where the rest is"
             )
 
+    # And a section says one thing. Two sections with the same name are
+    # two things that both say they are the same one, and a reader
+    # cannot tell which one is which.
+    #
+    # This was found on the 2025-12-18: the page for that day had two
+    # sections called "The one thing to remember", and the second one
+    # was empty — a section that was written twice over.
+    for path in sorted(DOCS.glob(THE_PATTERN)):
+        seen: dict[str, int] = {}
+        for number, line in enumerate(
+            path.read_text(encoding="utf-8", errors="replace").splitlines()
+        ):
+            if line.startswith("## "):
+                name = line[3:].strip().lower()
+                seen[name] = seen.get(name, 0) + 1
+                if seen[name] == 2:
+                    problems.append(
+                        f"{path.name} L{number + 1}: there are two sections "
+                        f"called {line[3:].strip()!r}. A section says one "
+                        f"thing, and two sections with the same name are "
+                        f"both claiming to be the same one."
+                    )
+
     print(f"  {checked} pages of a day")
     if problems:
-        print(f"  {len(problems)} of them are too long and do not say where the rest is:")
+        print(f"  {len(problems)} of them are not the way they should be:")
         for one in problems:
             print(f"    {one}")
         return 1
     print(f"  every one of them is within {THE_LIMIT} lines, or says where the rest is.")
+    print("  and no page has two sections with the same name.")
     return 0
 
 

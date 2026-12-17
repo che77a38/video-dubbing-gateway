@@ -54,7 +54,7 @@ docs/A-NEW-DAY.md
 
 ---
 
-## What the early hours found
+## What the morning found
 
 **Four things, and each of them was found by looking.**
 
@@ -108,7 +108,3 @@ carry over:**
 > machine only, a page that grew past the limit that the next day set
 > for it, and a command that was in a document but not in the list that
 > the person was holding.
-
----
-
-## The one thing to remember
