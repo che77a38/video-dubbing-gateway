@@ -27,9 +27,26 @@ cd D:\project\FORai\video-dubbing-gateway
 powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
 ```
 
-**Then, in the same window, put the watchdog into the mode that only
-watches** (the exact command is in `docs/WINDOWS-SERVICE.md`, under
-「装完之后：把看门狗换成「只看不启动」」).
+**Then, in that same window, turn the watchdog into one that only
+watches and does not start anything.** The exact command is in
+`docs/WINDOWS-SERVICE.md`, and it is here as well so that there is no
+need to go looking for it:
+```
+# stop the one that is running now
+Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match "keep-the-gateway-up" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+
+# start it again as one that only watches
+cd D:\project\FORai\video-dubbing-gateway
+$cmd = 'cd /d "D:\project\FORai\video-dubbing-gateway" && "D:\project\FORai\IndexTTS\.venv\Scripts\python.exe" "D:\project\FORai\video-dubbing-gateway\scripts\keep-the-gateway-up.py" --loop --every 60 --check-only >> "D:\project\FORai\build\watchdog.log" 2>> "D:\project\FORai\build\watchdog.err.log"'
+Start-Process -FilePath "cmd.exe" -ArgumentList "/c","start","/b","/min","cmd.exe","/c",$cmd -WindowStyle Hidden
+```
+
+**—— And why it has to be turned: while the service is stopped (for
+a restart, for a change of code) the watchdog starts it by hand, then
+the service cannot bind the port, then the service manager sees that
+the service did not come up and restarts it, and it cannot bind the
+port again, and that goes round and round.**
 
 **Why it matters.** The gateway and the recogniser are started by hand.
 A process started that way lives only as long as the session that started
