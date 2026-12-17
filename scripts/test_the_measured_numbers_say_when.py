@@ -108,7 +108,18 @@ def main() -> int:
         for one in problems:
             print(f"    {one}")
         return 1
-    print("  every one of them says when it was measured and how.")
+    if checked == 0:
+        # "Every one of them says when it was measured and how" says
+        # nothing when there are none of them. And a check that always
+        # reports zero cannot be told from a check that is looking at
+        # nothing at all.
+        print(
+            "  there are none of them at all. That is not the same as "
+            "there being none to fix: this looks for a line that holds a "
+            "number and no words at all, and there are none."
+        )
+        return 0
+    print(f"  every one of the {checked} says when it was measured and how.")
     return 0
 
 
