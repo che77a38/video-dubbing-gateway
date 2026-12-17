@@ -102,6 +102,18 @@ without it is reported.**
 a check that says two things and does four is the same shape as a check
 that says "nothing was found" when it is looking at nothing.**
 
+**—— And the task that runs the checks by itself was told three more
+things, and each of them stops it from writing something that is wrong:**
+`
+where to write: in the section for the morning or the one for the rest
+  of the day, and not in a new section — a section says one thing
+that "today is the same as yesterday" goes in that section and is not a
+  new section of its own — a command that runs every day and writes the
+  same thing every day is noise
+and to look before it adds the page to the index, because two links to
+  the same place look like a mistake
+`
+
 ---
 
 ## The one thing to remember
