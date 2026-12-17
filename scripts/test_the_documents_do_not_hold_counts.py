@@ -87,6 +87,38 @@ COUNTS_THAT_CHANGE = (
         ),
         "python scripts/check_the_release_is_current.py",
     ),
+    (
+        "a claim that stops being true",
+        # Found on the 2025-12-17: "the watchdog has not stopped" was
+        # true when it was written and it stops being true the moment it
+        # stops, and whoever reads it has no way of knowing which.
+        #
+        # A sentence that quotes the claim in order to say why it is not
+        # written there is allowed: that is the explanation, and it says
+        # that the claim goes out of date. That is worked out by the
+        # code below, a line at a time, and not by the pattern itself —
+        # a pattern that does not cross a line cannot see the
+        # explanation when it is on the next line.
+        re.compile(
+            r"(没停过|has\s+not\s+stopped)",
+            re.IGNORECASE,
+        ),
+        "put the place to look instead of the claim",
+    ),
+)
+
+
+# A line that says the claim goes out of date is the explanation for not
+# writing it, and it is allowed. The explanation is often on the next
+# line, so it is looked at a line and the one after it.
+#
+# And the marks that make a word bold are allowed in the middle of it:
+# the explanation was written as "will become false" with the words in
+# between made bold, and a pattern that did not allow for that did not
+# see it.
+EXPLANATION = re.compile(
+    r"(会[\s*]*变成[\s*]*假的|becomes\s+false|goes\s+out\s+of\s+date)",
+    re.IGNORECASE,
 )
 
 
@@ -96,15 +128,25 @@ def main() -> int:
 
     for path in sorted(DOCS.glob("*.md")):
         text = path.read_text(encoding="utf-8", errors="replace")
+        lines = text.split("\n")
         for what, pattern, command in COUNTS_THAT_CHANGE:
             checked += 1
-            for match in pattern.finditer(text):
-                line = text[: match.start()].count("\n") + 1
-                problems.append(
-                    f"{path.name} L{line}: a count of {what} is written down "
-                    f"({match.group(0).strip()}). It changes on its own. "
-                    f"Put the command instead: {command}"
-                )
+            for number, line in enumerate(lines):
+                for match in pattern.finditer(line):
+                    # A line that says the claim goes out of date is the
+                    # explanation for not writing it, and it is allowed.
+                    # The explanation is often on the next line, so it is
+                    # looked at a line and the next one.
+                    nearby = line
+                    if number + 1 < len(lines):
+                        nearby = nearby + " " + lines[number + 1]
+                    if EXPLANATION.search(nearby):
+                        continue
+                    problems.append(
+                        f"{path.name} L{number + 1}: a count of {what} is "
+                        f"written down ({match.group(0).strip()}). It changes "
+                        f"on its own. Put the command instead: {command}"
+                    )
 
     print(f"  {checked} counts that change on their own, looked for in every document")
     if problems:
