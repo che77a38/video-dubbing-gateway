@@ -381,6 +381,33 @@ and the things that are waiting for the answer are on the page for the
 
 ---
 
+## The evening of the 2025-12-17
+
+**Three more things, and each of them was the same shape again.**
+
+`
+the check for the counts that go out of date grew to six kinds, and it
+now says which six
+  and it had to learn to tell a line inside a block of output — what a
+  run said on that day, which stays — from a line that is a fact about
+  now, which does not
+
+and the two lists said a zip had 42 files in it, and that number is
+different every time a zip is built
+  -> the command that builds it is there instead
+
+and the first check that was added in the morning said "every one of
+them says when it was measured and how" when it had found none of them
+  -> when it is zero it now says that there are none of them, and what
+  it looks for, and that this is not the same as there being none to fix
+`
+
+**—— And the one line that is red was looked at, file by file, and all
+thirty-six of them are code — the one file that changes every time the
+tests run is not among them — so it is a true fact and it stays red.**
+
+---
+
 ## The one thing to remember
 
 **Nothing has changed on the services since the midnight.** The gateway
