@@ -50,6 +50,14 @@ COUNTS_THAT_CHANGE = (
         ),
         "python scripts/run-every-check.py",
     ),
+    (
+        "which day it was",
+        re.compile(
+            r"(翻译今天是通的|the translation works today|with a working key today)",
+            re.IGNORECASE,
+        ),
+        "put the date in, not the word",
+    ),
 )
 
 

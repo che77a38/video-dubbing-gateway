@@ -80,8 +80,12 @@ It has been in the open in two places:
      printed (sk-cp-MSoc...)
 ```
 
-**What it does not affect right now.** The translation works today. The
-quota was used up once on the 2025-12-15 and came back on its own.
+**What it does not affect right now.** The translation worked on the
+2025-12-16. The quota was used up once on the 2025-12-15 and came back
+on its own.
+
+**—— And "today" is not written in this document: a day later it is
+wrong, and whoever reads it does not know which day it was.**
 
 ---
 
@@ -92,7 +96,7 @@ not enough
 site is `api.minimax.io`, and it is a different account.**
 
 **Only worth doing if the Chinese one runs out and the plan is not
-renewed.** With a working key today, this is not urgent.
+renewed.** With a working key on the 2025-12-16, this is not urgent.
 
 ---
 
