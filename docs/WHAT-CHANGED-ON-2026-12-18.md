@@ -85,6 +85,23 @@ that runs is the code on the disk.** The tests were run on the file and
 not on the folder, because pytest cannot walk into the gateway folder on
 this machine — a leftover folder from the 2025-12-08 denies access.
 
+**—— And three more rules were added to the check for a day's page, and
+each of them was tried before it was believed:**
+`
+a page cannot have two sections with the same name
+the section for the morning comes before the section for the rest of
+  the day
+the top of the page says what was still open when the day turned over
+`
+**—— And the rule that was there the longest — a page that goes past
+the limit — had never been tried. So it was tried on a page of its own,
+made in a folder of its own: one with the line at the top passes and one
+without it is reported.**
+
+**—— And the check now says all four of the things it looks for, because
+a check that says two things and does four is the same shape as a check
+that says "nothing was found" when it is looking at nothing.**
+
 ---
 
 ## The one thing to remember
