@@ -254,6 +254,35 @@ check that only knows what that person already knew.**
 
 ---
 
+## The last time the one command ran, and what it said
+
+**This is here so that the next run has something to compare with.**
+**A run that says the same as the last one does not need to be written
+out again — a command that runs every day and writes the same thing
+every day is noise.**
+
+`
+2025-12-17 09:30
+  the gateway:              122 passed, 0 failed
+  the scripts:               25 passed, 1 failed
+  the published extension:   36 files behind
+  the live extension test:   3 passed
+  the faults:                13 of them were noticed
+  check_owner_is_left_alone: it passed
+  check_running_code:        it passed
+`
+
+**—— The one failure was the count in a sentence that was history, and
+it was fixed. So the next run should say:**
+`
+  the scripts:               26 passed, 0 failed
+`
+
+**—— But that number is not written down here on purpose: the next run
+reads it from the output, not from here.**
+
+---
+
 ## The one thing to remember
 
 **Nothing has changed on the services since the midnight.** The gateway
