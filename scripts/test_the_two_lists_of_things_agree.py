@@ -29,8 +29,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The one in the repository.
+# The one in the repository, in English.
 HERE = ROOT / "docs" / "WHAT-NEEDS-A-HUMAN.md"
+
+# The one in the repository, in Chinese: a copy of the owner's, so that
+# it is not a thing that exists on one machine only.
+HERE_IN_CHINESE = ROOT / "docs" / "待办-四件事.md"
 
 # The one on the owner's machine: it lives next to the repository, and
 # it is in Chinese, so it is found by what is in it rather than by a
@@ -89,6 +93,24 @@ def main() -> int:
         problems.append(f"the repository's list is not numbered in order: {here}")
     if there != list(range(1, len(there) + 1)):
         problems.append(f"the owner's list is not numbered in order: {there}")
+
+    # And the copy in the repository has to be the same as the one on
+    # the machine. The copy in the repository is what travels with the
+    # code, so it is what somebody else reads.
+    if HERE_IN_CHINESE.exists():
+        if HERE_IN_CHINESE.read_text(encoding="utf-8", errors="replace") != (
+            elsewhere.read_text(encoding="utf-8", errors="replace")
+        ):
+            problems.append(
+                f"the copy in the repository ({HERE_IN_CHINESE.name}) and the "
+                f"one on the machine are not the same. The one in the "
+                f"repository is the one that travels with the code."
+            )
+    else:
+        problems.append(
+            f"{HERE_IN_CHINESE.name} is not in the repository, so the owner's "
+            f"list exists on one machine only"
+        )
 
     # And the name has to say how many things it holds.
     name = elsewhere.name
