@@ -136,7 +136,13 @@ the zip:  scripts/build-extension.sh refreshes it, and it needs the
 
 **—— A new zip was built on the 2025-12-16 without a version number in
 its name, so that it would not pretend to be the published one:
-`D:\project\FORai\build\lumeo-chrome-2026-12-16.zip` (42 files).**
+D:\project\FORai\build\lumeo-chrome-2026-12-16.zip
+`
+**How many files are in it is not written here — that number is
+different every time a zip is built:**
+`
+python scripts/build-extension.sh
+`
 
 **—— So: does the extension get a new version number, and if so,
 which one?**

@@ -88,6 +88,22 @@ COUNTS_THAT_CHANGE = (
         "python scripts/check_the_release_is_current.py",
     ),
     (
+        "how many files are in a zip that was built",
+        # Found on the 2025-12-17: the lists named a zip and said how
+        # many files it had, and that number is different every time a
+        # zip is built.
+        #
+        # A line inside a block of output is what a run said on that
+        # day, and it stays. So a line that is indented under a fence
+        # is left alone.
+        re.compile(
+            r"^(\s{4,}|\t)(?:\S.*)?(\d+\s*个文件|\d+\s+files)"
+            r"(?![^.]{0,30}(passed|failed|tests|checked))",
+            re.IGNORECASE,
+        ),
+        "the command that builds the zip says how many files it has",
+    ),
+    (
         "a claim that stops being true",
         # Found on the 2025-12-17: "the watchdog has not stopped" was
         # true when it was written and it stops being true the moment it
