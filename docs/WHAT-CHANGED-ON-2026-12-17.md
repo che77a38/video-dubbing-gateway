@@ -4,10 +4,16 @@
 from the day before, so that nothing is left half-remembered across the
 midnight.**
 
-**—— And this page has a size. The page for the 2025-12-16 is 661
-lines, and it has nineteen sections. That is a lot of reading for one
-day, and a page that grows without a limit stops being a day's account
-and becomes a pile.**
+**—— And this page has a size. The page for the 2025-12-16 was 661
+lines when the rule was made, and it had nineteen sections. That is a
+lot of reading for one day, and a page that grows without a limit stops
+being a day's account and becomes a pile.**
+
+**—— And the page for the 2025-12-16 was split later that day, so it is
+two pages now. How long any page is, is said by the command:**
+`
+python scripts/test_the_days_pages_have_a_size.py
+`
 **—— So the rule is:**
 ```
 a day's page holds that day
