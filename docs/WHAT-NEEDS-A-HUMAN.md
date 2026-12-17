@@ -87,6 +87,16 @@ on its own.
 **—— And "today" is not written in this document: a day later it is
 wrong, and whoever reads it does not know which day it was.**
 
+**—— And there is one thing that is waiting for the other side, and it
+is about this key. It was asked on the 2025-12-16:**
+```
+Is the provider's quota counted in tokens, or in money?
+```
+**Why it matters.** The `billed_tokens_estimate` in the gateway counts
+the cached part as if it were paid for in full, and whether that is
+right depends on this answer. Until the answer comes, that number can
+only be read as an estimate.**
+
 ---
 
 ## 3. A key for the international site — only if the Chinese one is
