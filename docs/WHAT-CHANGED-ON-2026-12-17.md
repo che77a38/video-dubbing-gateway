@@ -213,6 +213,47 @@ install for the first time, and it is not what the other machine runs.**
 
 ---
 
+## The first time the one command ran on its own
+
+**A task was made to run it every day at half past nine, and this is
+what the first run said:**
+`
+the gateway:              122 passed, 0 failed
+the scripts:               25 passed, 1 failed
+  FAILED scripts/test_the_documents_do_not_hold_counts.py
+the published extension:   36 files behind
+the live extension test:   3 passed
+the faults:                13 of them were noticed
+check_owner_is_left_alone: it passed
+check_running_code:        it passed
+`
+
+**—— And the thing it caught was a sentence in a document that this
+side had written that morning:**
+`
+WHAT-CHANGED-ON-2026-12-17.md L163:
+  a count of how many letters have been sent is written down
+  (five letters)
+`
+
+**—— It was right that there was a count there, and wrong about the
+sentence: it was saying what the check had found on the previous
+morning — five on one page and six on another — and that is that day's
+history and it stays.**
+
+**—— So the check was changed to catch only the present tense, and the
+same rule that had already gone into its other half.**
+
+**—— And this is the first thing a check has caught by itself:**
+`
+it was written and checked by hand on the 2025-12-17 morning
+and then it ran at half past nine without anybody asking it to
+`
+**—— A check that is only ever run by the person who wrote it is a
+check that only knows what that person already knew.**
+
+---
+
 ## The one thing to remember
 
 **Nothing has changed on the services since the midnight.** The gateway
