@@ -34,9 +34,22 @@ DOCS = Path(__file__).resolve().parent.parent / "docs"
 # one page and six on another" is what happened, and it is worth
 # keeping. It is a count that is being stated now that goes out of
 # date.
+#
+# This is a list, and a list has to be changed when something is added
+# to it — and the person who finds a new thing is not always the
+# person who changes the list. That is the same shape as the one that
+# was changed on the 2025-12-16: the command that runs the checks now
+# finds them instead of being told about them.
+#
+# So this list says why each one is here, and what to put in its
+# place. A new one that is found has to be added here, and the reason
+# it was not found before is that nobody looked for it.
 COUNTS_THAT_CHANGE = (
     (
         "how many letters have been sent",
+        # Found on the 2025-12-16: this side wrote five on one page and
+        # six on another, and both were wrong, because it was counted by
+        # hand and it changed three times in one day.
         re.compile(
             r"\b(five|six|seven|eight|nine|ten)\s+letters\s+(went|were|are|have)\b",
             re.IGNORECASE,
@@ -45,6 +58,9 @@ COUNTS_THAT_CHANGE = (
     ),
     (
         "how many tests there are",
+        # Found on the 2025-12-16: a page said the gateway has 121
+        # tests, in the same document that carries the rule about a
+        # number going out of date.
         re.compile(
             r"\b(the gateway)\s+has\s+\d+\s+tests\b", re.IGNORECASE
         ),
@@ -52,6 +68,9 @@ COUNTS_THAT_CHANGE = (
     ),
     (
         "which day it was",
+        # Found on the 2025-12-17: the lists of the things that need a
+        # human said today three times, and a day later each of those is
+        # wrong and the reader does not know which day it was.
         re.compile(
             r"(翻译今天是通的|the translation works today|with a working key today)",
             re.IGNORECASE,
@@ -60,6 +79,8 @@ COUNTS_THAT_CHANGE = (
     ),
     (
         "how far behind the published extension is",
+        # Found on the 2025-12-17: the same two lists said it is 36
+        # files behind, and it changes every day.
         re.compile(
             r"(落后仓库\s*\d+\s*个文件|is\s+\d+\s+files\s+behind\s+the\s+repository)",
             re.IGNORECASE,
