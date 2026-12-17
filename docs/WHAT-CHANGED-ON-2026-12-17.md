@@ -330,7 +330,8 @@ answers on 8010, and the code that is running is the code on the disk.
 
 **—— And the work that happened after the midnight was put into the
 page for the day before, because that is the day it happened on. This
-page holds only what is still open.**
+page started as a list of what was still open, and it grew into the
+account of the day as the day went on.**
 
 **—— And the thing that was learned the day before is the thing to
 carry over:**
@@ -341,3 +342,12 @@ carry over:**
 > never tried, a guard that was broken instead of working, two sources of
 > truth on two machines, and a comparison that stayed on one side of the
 > gap.
+
+**—— And the day added the other half of it:**
+> **And a thing that is there is not the same as a thing that is known
+> to be there.**
+>
+> A number without its reason, a check that ran nothing, a list that
+> named what to run instead of finding it, a list that existed on one
+> machine only, and a page that grew past the limit that the next day
+> set for it.
