@@ -279,6 +279,16 @@ def main() -> int:
         for name, why in sorted(not_a_check.items()):
             if (ROOT / "scripts" / name).exists():
                 print(f"    {name}: {why}")
+            else:
+                # The file is not there. It could have been removed, and
+                # then this list says nothing about it — and a thing that
+                # is not there and a thing that was never there look the
+                # same from the outside.
+                print(
+                    f"    {name}: it is named here as a tool and not a check, "
+                    f"but there is no such file here. Either it was removed "
+                    f"or the name is wrong."
+                )
 
     print()
     if broken:
