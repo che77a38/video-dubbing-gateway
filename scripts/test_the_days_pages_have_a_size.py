@@ -32,6 +32,19 @@ POINTER = re.compile(r"(the rest is|continues in|see also)", re.IGNORECASE)
 MORNING = "what the morning found"
 REST_OF_DAY = "what the rest of the day found"
 
+# The sentence at the top that says what was still open.
+STILL_OPEN = re.compile(
+    r"(still open|what is still open|waited for an answer|"
+    r"open from the day before|when the day turned over)",
+    re.IGNORECASE,
+)
+
+# The rule about the top of the page was made on the 2025-12-18, so it
+# is only asked of the pages from that day on. The pages that are
+# already there were written before the rule was, and they are that
+# day's account and it stays as it was.
+FROM_TODAY_ON = "WHAT-CHANGED-ON-2026-12-18"
+
 
 def main() -> int:
     problems: list[str] = []
@@ -84,6 +97,30 @@ def main() -> int:
                     f"the section for the rest of the day. The morning is "
                     f"before the rest of the day."
                 )
+
+    # And the top of a day's page says what was still open when the day
+    # turned over, so that nothing is left half-remembered across the
+    # midnight. That is the first rule of a day's page, and it is the
+    # one that is easiest to leave out — a page that starts with what
+    # was found and not with what was open reads as if nothing was
+    # waiting.
+    #
+    # And it only looks at the pages from this day on. The pages that
+    # are already there were written before the rule was, and they are
+    # that day's account and it stays as it was.
+    for path in sorted(DOCS.glob(THE_PATTERN)):
+        if path.name < FROM_TODAY_ON:
+            continue
+        top = " ".join(
+            path.read_text(encoding="utf-8", errors="replace").splitlines()[:30]
+        )
+        if not STILL_OPEN.search(top):
+            problems.append(
+                f"{path.name}: the top does not say what was still open when "
+                f"the day turned over. The rule is that nothing is left "
+                f"half-remembered across the midnight, and that sentence "
+                f"is what says it."
+            )
 
     print(f"  {checked} pages of a day")
     if problems:
