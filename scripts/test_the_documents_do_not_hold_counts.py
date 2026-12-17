@@ -28,10 +28,19 @@ from pathlib import Path
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 
 # The counts that change on their own, and how to say each one.
+#
+# Only the present tense is caught. A sentence that says what was
+# found on a day is that day's history and it stays: "five letters on
+# one page and six on another" is what happened, and it is worth
+# keeping. It is a count that is being stated now that goes out of
+# date.
 COUNTS_THAT_CHANGE = (
     (
         "how many letters have been sent",
-        re.compile(r"\b(five|six|seven|eight|nine|ten)\s+letters\b", re.IGNORECASE),
+        re.compile(
+            r"\b(five|six|seven|eight|nine|ten)\s+letters\s+(went|were|are|have)\b",
+            re.IGNORECASE,
+        ),
         "agently-cli message +list --dir sent --limit 12",
     ),
     (
