@@ -28,6 +28,10 @@ THE_LIMIT = 700
 # The line at the top that says where the rest is.
 POINTER = re.compile(r"(the rest is|continues in|see also)", re.IGNORECASE)
 
+# The two sections whose names say when they are.
+MORNING = "what the morning found"
+REST_OF_DAY = "what the rest of the day found"
+
 
 def main() -> int:
     problems: list[str] = []
@@ -53,14 +57,19 @@ def main() -> int:
     # This was found on the 2025-12-18: the page for that day had two
     # sections called "The one thing to remember", and the second one
     # was empty — a section that was written twice over.
+    #
+    # And the sections that have names that say when they are have to
+    # come in that order: the morning before the rest of the day.
     for path in sorted(DOCS.glob(THE_PATTERN)):
         seen: dict[str, int] = {}
+        order: list[str] = []
         for number, line in enumerate(
             path.read_text(encoding="utf-8", errors="replace").splitlines()
         ):
             if line.startswith("## "):
                 name = line[3:].strip().lower()
                 seen[name] = seen.get(name, 0) + 1
+                order.append(name)
                 if seen[name] == 2:
                     problems.append(
                         f"{path.name} L{number + 1}: there are two sections "
@@ -68,6 +77,13 @@ def main() -> int:
                         f"thing, and two sections with the same name are "
                         f"both claiming to be the same one."
                     )
+        if MORNING in order and REST_OF_DAY in order:
+            if order.index(MORNING) > order.index(REST_OF_DAY):
+                problems.append(
+                    f"{path.name}: the section for the morning comes after "
+                    f"the section for the rest of the day. The morning is "
+                    f"before the rest of the day."
+                )
 
     print(f"  {checked} pages of a day")
     if problems:
