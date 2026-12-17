@@ -58,6 +58,14 @@ COUNTS_THAT_CHANGE = (
         ),
         "put the date in, not the word",
     ),
+    (
+        "how far behind the published extension is",
+        re.compile(
+            r"(落后仓库\s*\d+\s*个文件|is\s+\d+\s+files\s+behind\s+the\s+repository)",
+            re.IGNORECASE,
+        ),
+        "python scripts/check_the_release_is_current.py",
+    ),
 )
 
 

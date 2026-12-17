@@ -103,9 +103,12 @@ renewed.** With a working key on the 2025-12-16, this is not urgent.
 ## 4. A version number for the extension, and the zip that goes with it
 
 **The zip in `release/` is the one a person unpacks when they install
-the extension for the first time. It was built on the 2025-12-10 and it
-is 36 files behind the repository. The check says so every day, and it
-is a true fact.**
+the extension for the first time. It was built on the 2025-12-10, and
+how far behind the repository it is changes every day. The command that
+says it:**
+```
+python scripts/check_the_release_is_current.py
+```
 
 **—— But the other machine does not run that zip. It builds its own
 `dist/chrome` from the source, and that one matches the repository.**
