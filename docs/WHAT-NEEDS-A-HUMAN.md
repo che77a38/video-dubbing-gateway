@@ -1,7 +1,20 @@
 # What needs a human
 
-**Three things. One of them will cost something if it is left alone,
-and one of them is a security matter that only the owner can do.**
+**Four things. One of them will cost something if it is left alone,
+one of them is a security matter that only the owner can do, and one
+of them belongs to the other side.**
+
+**—— And the owner's own copy of this list is in Chinese, on the
+owner's machine, next to the repository. The command that finds it:**
+```
+Get-ChildItem D:\project\FORai\待办-*.md
+```
+
+**—— The two of them are checked against each other, so that they hold
+the same things in the same order and the name says how many:**
+```
+python scripts/test_the_two_lists_of_things_agree.py
+```
 
 ---
 
