@@ -44,7 +44,7 @@ not say what was run.
 
 | | |
 |---|---|
-| **What happened on a day** | [WHAT-CHANGED-ON-2026-12-15.md](WHAT-CHANGED-ON-2026-12-15.md), [WHAT-CHANGED-ON-2026-12-16.md](WHAT-CHANGED-ON-2026-12-16.md) and its [second half](WHAT-CHANGED-ON-2026-12-16-PART-TWO.md), [WHAT-CHANGED-ON-2026-12-17.md](WHAT-CHANGED-ON-2026-12-17.md) |
+| **What happened on a day** | [WHAT-CHANGED-ON-2026-12-15.md](WHAT-CHANGED-ON-2026-12-15.md), [WHAT-CHANGED-ON-2026-12-16.md](WHAT-CHANGED-ON-2026-12-16.md) and its [second half](WHAT-CHANGED-ON-2026-12-16-PART-TWO.md), [WHAT-CHANGED-ON-2026-12-17.md](WHAT-CHANGED-ON-2026-12-17.md) — and how to start a new one: [A-NEW-DAY.md](A-NEW-DAY.md) |
 | **What is waiting for a person** | [WHAT-NEEDS-A-HUMAN.md](WHAT-NEEDS-A-HUMAN.md) — and the owner's own copy of it, in Chinese: [待办-四件事.md](待办-四件事.md) |
 | **The pitfalls, one by one** | [TESTING.md](TESTING.md) — how to write a test that is really testing something |
 | **The judgements, one by one** | [ACCEPTANCE.md](ACCEPTANCE.md) — how to say whether something is right |
