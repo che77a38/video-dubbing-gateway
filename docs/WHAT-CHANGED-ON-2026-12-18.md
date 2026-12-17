@@ -102,6 +102,19 @@ without it is reported.**
 a check that says two things and does four is the same shape as a check
 that says "nothing was found" when it is looking at nothing.**
 
+**—— And three things were checked in the morning, and they are three
+different things that have to agree:**
+`
+the running code and the code on the disk: they are the same as far as
+  what runs, and the commits are different only because the changes
+  were documents and scripts
+the extension: nothing in it was touched today, apart from the file
+  the tests write
+the published zip: it is thirty-six files behind, which is a true fact
+  and it is the one a person unpacks when they install for the first
+  time
+`
+
 **—— And the task that runs the checks by itself was told three more
 things, and each of them stops it from writing something that is wrong:**
 `
