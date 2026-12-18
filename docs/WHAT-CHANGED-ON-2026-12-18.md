@@ -166,6 +166,19 @@ the published zip: it is thirty-six files behind, which is a true fact
   time
 `
 
+**—— And the number at the top of the morning section was wrong twice
+before it was right, and now it is checked:**
+`
+it said eight, and then ten, and both of those were guesses
+the list below it had had four items in it since it was written
+the number has to say how many are in the list and not how many things
+  were found during the day
+`
+**—— And the check counts the items by the blank lines between them,
+because a line that starts with an arrow is where one of them ends but
+not every item has one — the fourth one ends with its own words. And it
+was tried: the number was changed to ten and the check found it.**
+
 **—— And the task that runs the checks by itself was told three more
 things, and each of them stops it from writing something that is wrong:**
 `
