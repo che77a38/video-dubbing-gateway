@@ -124,6 +124,19 @@ COUNTS_THAT_CHANGE = (
         "Select-String \"== checking ==\" | Measure-Object",
     ),
     (
+        "how many documents the index says there are",
+        # Found on the 2025-12-18: the index said seventeen documents
+        # and there were twenty-three files in the folder. The index
+        # is the list of what is there, so the number in it has to be
+        # the number of the files.
+        re.compile(
+            r"\*\*(\w+)\s+documents\.\s+This\s+is\s+which\s+one\s+to\s+read",
+            re.IGNORECASE,
+        ),
+        "the number of the .md files in the docs folder that the index "
+        "links to, not counting the index itself",
+    ),
+    (
         "a claim that stops being true",
         # Found on the 2025-12-17: "the watchdog has not stopped" was
         # true when it was written and it stops being true the moment it
