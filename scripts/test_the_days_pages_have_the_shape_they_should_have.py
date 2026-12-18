@@ -1,4 +1,4 @@
-"""A day's page has a size, and this says when it is too big.
+"""A day's page has a shape, and this says when it does not.
 
 The page for a day is the account of that day. The page for the
 2025-12-16 is 661 lines, and the one for the 2025-12-15 is 322. The
@@ -9,7 +9,21 @@ ones a person reads to find out what happened.
 So a day's page that goes past 700 lines is split, with a line at the
 top saying where the rest is.
 
-    python scripts/test_the_days_pages_have_a_size.py
+And the shape is more than the size. This looks for five things, and
+each of them was added because it was found the hard way:
+
+    a page that goes past the limit and does not say where the rest is
+    two sections with the same name
+    the section for the morning after the section for the rest of the day
+    a top that does not say what was still open
+    a number at the top of a section that is not the number of items in
+      the list below it
+
+The first one was there from the beginning and it had never been tried.
+The other four were found on the 2025-12-18, when a day's page was
+written twice over and a number in it was a guess.
+
+    python scripts/test_the_days_pages_have_the_shape_they_should_have.py
 """
 
 from __future__ import annotations
@@ -203,7 +217,7 @@ def main() -> int:
     return 0
 
 
-def test_the_pages_of_a_day_have_a_size() -> None:
+def test_the_pages_of_a_day_have_the_shape_they_should_have() -> None:
     """So that this file is a test and not a script that nobody runs."""
     assert main() == 0, "a page that grows without a limit is not a page"
 

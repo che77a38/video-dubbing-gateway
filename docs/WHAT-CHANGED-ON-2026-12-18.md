@@ -38,7 +38,7 @@ for anybody:**
 separate, and a page that gets long is split with a line at the top
 saying where the rest is. How long any page is, is said by the command:**
 ```
-python scripts/test_the_days_pages_have_a_size.py
+python scripts/test_the_days_pages_have_the_shape_they_should_have.py
 ```
 
 **—— And the command that runs everything, and that runs by itself every

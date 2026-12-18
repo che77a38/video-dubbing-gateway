@@ -27,7 +27,7 @@ SCRIPTS = HERE
 DOCS = HERE.parent / "docs"
 
 # The check that has the rule in it.
-THE_CHECK = SCRIPTS / "test_the_days_pages_have_a_size.py"
+THE_CHECK = SCRIPTS / "test_the_days_pages_have_the_shape_they_should_have.py"
 
 
 def run_against(folder: Path) -> tuple[int, str]:
@@ -35,7 +35,7 @@ def run_against(folder: Path) -> tuple[int, str]:
     code = (
         "import sys, pathlib;"
         f"sys.path.insert(0, {str(SCRIPTS)!r});"
-        f"import test_the_days_pages_have_a_size as m;"
+        f"import test_the_days_pages_have_the_shape_they_should_have as m;"
         f"m.DOCS = pathlib.Path({str(folder)!r});"
         "raise SystemExit(m.main())"
     )
