@@ -40,9 +40,14 @@ def run_against(folder: Path) -> tuple[int, str]:
         "raise SystemExit(m.main())"
     )
     done = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, timeout=300
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
     )
-    return done.returncode, done.stdout + done.stderr
+    return done.returncode, (done.stdout or "") + (done.stderr or "")
 
 
 def main() -> int:
