@@ -56,7 +56,7 @@ docs/A-NEW-DAY.md
 
 ## What the morning found
 
-**Four things, and each of them was found by looking.**
+**Eight things, and each of them was found by looking.**
 
 `
 the page for the 2025-12-17 said the page for the 2025-12-16 was 661
@@ -79,6 +79,21 @@ elevated window with the list open
 and the check for the counts that go out of date now looks for seven
 kinds of thing, and it says which seven
 `
+
+**—— And at half past nine the one command ran by itself, and it said
+the same as the last time — except that the scripts are 27 now and not
+26, and the check for the watchdog is in the list of what ran:**
+`
+the gateway:              122 passed, 0 failed
+the scripts:               27 passed, 0 failed
+the published extension:   36 files behind   <- a true fact, and it says why
+the live extension test:   3 passed
+the faults:                13 of them were noticed
+check_owner_is_left_alone: it passed
+check_running_code:        it passed
+check_the_watchdog_is_the_right_one: it passed
+`
+**—— And the only line that is red is the one that is a true fact.**
 
 **—— And the gateway is still at what it was: 122 tests, and the code
 that runs is the code on the disk.** The tests were run on the file and
