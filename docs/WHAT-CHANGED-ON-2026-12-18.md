@@ -126,6 +126,18 @@ answered, and three of them were the commands that were looking. A
 thing that is there and a thing that is known to be there are the same
 shape in a process list as they are in a document.**
 
+**—— And so there is now a check that says whether the watchdog that is
+running is the one from this repository, and running it with --loop and
+--pause-file. And the first version of that check cried wolf: it
+looked at every flag the script has, and a flag with a default is a
+choice — --once, --gateway, --asr and --check-only say what this run
+should do, and a run without any of them is the ordinary one. Only the
+ones without a default are something the run cannot do without.
+
+**—— And it was tried: the watchdog was stopped and an old copy was
+started, and the check caught that. And then the right one was started
+again, and the services were answering all the time.**
+
 **—— And three things were checked in the morning, and they are three
 different things that have to agree:**
 `
