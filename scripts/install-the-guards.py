@@ -102,7 +102,11 @@ def main() -> int:
     # And it has to work. A guard that does not run is no guard.
     done = subprocess.run(
         ["git", "diff", "--cached", "--name-only", "--diff-filter=D"],
-        cwd=str(ROOT), capture_output=True, text=True,
+        cwd=str(ROOT),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     deleted = len([line for line in done.stdout.splitlines() if line.strip()])
     print(f"  there are {deleted} files staged for deletion right now")

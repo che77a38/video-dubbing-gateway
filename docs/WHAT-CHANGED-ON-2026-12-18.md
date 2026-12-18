@@ -166,6 +166,19 @@ the published zip: it is thirty-six files behind, which is a true fact
   time
 `
 
+**—— And a change to the words a check prints broke a test, and it was
+the encoding:**
+`
+the check for the shape of a day's page started printing a dash, and
+the test that calls it read the output with whatever encoding the
+machine has, and this machine's encoding cannot read that character
+and the test crashed
+`
+**—— And the places that read the output of a program now say which
+encoding they read it as. And one of them was safe by accident — it read
+Chinese and this machine's encoding happens to be Chinese — and now it
+does not depend on that.**
+
 **—— And the check for the shape of a day's page was renamed, because it
 looks for five things and its name said one:**
 `
