@@ -45,6 +45,13 @@ STILL_OPEN = re.compile(
 # day's account and it stays as it was.
 FROM_TODAY_ON = "WHAT-CHANGED-ON-2026-12-18"
 
+# The words a number can be written in, so that the number in the
+# sentence can be compared with the number of the items in the list.
+NUMBER_WORDS = {
+    "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+}
+
 
 def main() -> int:
     problems: list[str] = []
@@ -122,12 +129,67 @@ def main() -> int:
                 f"is what says it."
             )
 
+    # And the number at the top of a section has to be the number of
+    # the items in the list below it.
+    #
+    # This was found on the 2025-12-18: the section said "Ten things",
+    # and then "Eight things", and both of those were guesses. The list
+    # below it had had four items in it since it was written. So the
+    # number has to be checked against the list, and that is something
+    # that can be worked out: the items are separated by a blank line
+    # and each one ends with a line that starts with an arrow.
+    for path in sorted(DOCS.glob(THE_PATTERN)):
+        if path.name < FROM_TODAY_ON:
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for match in re.finditer(
+            r"\*\*(\w+)\s+things,\s+and\s+each\s+of\s+them\s+was\s+found\s+by\s+looking",
+            text,
+            re.IGNORECASE,
+        ):
+            said = match.group(1).lower()
+            # The list is the block of lines that follows, between two
+            # lines that are only a backtick. The pages here use one
+            # backtick for that, not three.
+            rest = text[match.end():]
+            lines = rest.split("\n")
+            block_lines: list[str] = []
+            inside = False
+            for line in lines:
+                if line.strip() == "`":
+                    if inside:
+                        break
+                    inside = True
+                    continue
+                if inside:
+                    block_lines.append(line)
+            # The items are separated by a blank line. A line that
+            # starts with an arrow is where one of them ends, but not
+            # every item has one — the fourth one on the page for the
+            # 2025-12-18 ends with its own words and no arrow — so the
+            # blank lines are what the items are counted by.
+            groups = [
+                g for g in "\n".join(block_lines).split("\n\n") if g.strip()
+            ]
+            items = len(groups)
+            said_as_a_number = NUMBER_WORDS.get(said)
+            if said_as_a_number is None:
+                continue
+            if said_as_a_number != items:
+                problems.append(
+                    f"{path.name}: it says {said_as_a_number} things and the "
+                    f"list below it has {items}. The number has to say how "
+                    f"many are in the list and not how many were found during "
+                    f"the day."
+                )
+
     print(f"  {checked} pages of a day")
     print("  and it looks for these:")
     print("    - a page that goes past the limit and does not say where the rest is")
     print("    - two sections with the same name")
     print("    - the section for the morning after the section for the rest of the day")
     print("    - a top that does not say what was still open")
+    print("    - a number at the top of a section that is not the number of items in the list")
     if problems:
         print(f"  {len(problems)} of them are not the way they should be:")
         for one in problems:
@@ -137,6 +199,7 @@ def main() -> int:
     print("  and no page has two sections with the same name.")
     print("  and the morning comes before the rest of the day.")
     print("  and every top says what was still open.")
+    print("  and every number at the top of a section is the number of items in the list.")
     return 0
 
 
