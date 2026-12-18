@@ -166,6 +166,15 @@ the published zip: it is thirty-six files behind, which is a true fact
   time
 `
 
+**—— And the index said seventeen documents and there were twenty-two, so
+the check for the counts that go out of date looks for that too now:**
+`
+the index links to twenty-two of the .md files in the folder, and it
+does not count itself
+`
+**—— And it was tried: the number was changed back to seventeen and the
+check found it.**
+
 **—— And the number at the top of the morning section was wrong twice
 before it was right, and now it is checked:**
 `
