@@ -51,7 +51,7 @@ def the_processes() -> list[tuple[int, str]]:
         capture_output=True,
         text=True,
         encoding="utf-8",
-        errors="replace",,
+        errors="replace",
         timeout=120,
     )
     found = []
