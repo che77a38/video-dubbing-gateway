@@ -166,6 +166,21 @@ the published zip: it is thirty-six files behind, which is a true fact
   time
 `
 
+**—— And the check for the shape of a day's page was renamed, because it
+looks for five things and its name said one:**
+`
+it was called the check for a day's page having a size
+and it looks for five things: a page past the limit that does not say
+  where the rest is, two sections with the same name, the morning after
+  the rest of the day, a top that does not say what was still open, and
+  a number at the top of a section that is not the number of items in
+  the list below it
+`
+**—— And a thing called one thing and doing another is the same shape as
+a check that says two things and does four — and the file that refers
+to it was changed with it, and the page for today was changed with it,
+and the pages before it were not, because they are history.**
+
 **—— And the index said seventeen documents and there were twenty-two, so
 the check for the counts that go out of date looks for that too now:**
 `
