@@ -166,6 +166,32 @@ the published zip: it is thirty-six files behind, which is a true fact
   time
 `
 
+**—— And the services were down for twenty-six minutes in the afternoon,
+and nobody knew, and the reason is the shape of the whole day:**
+`
+the watchdog's log said the gateway was answering every minute
+and the log stopped being written at 15:39 and the process was gone
+the gateway and the ASR were gone as well
+and the documents said the watchdog checks every sixty seconds
+`
+**—— And the reason is that the watchdog was started by a command in a
+session, and a process started that way lives only as long as the
+session that started it. It died twice in one afternoon, and both times
+it was found by looking at the processes and not at the log.**
+
+**—— And so it is a task now, and not a process:**
+`
+the task scheduler runs it every minute
+the command is in scripts\start-the-watchdog.cmd, because the scheduler
+  will not take a command longer than 261 characters and the full one
+  with the paths does not fit
+and it was checked by waiting two minutes: it was still there, and the
+  log was still growing, and the services were answering
+`
+**—— And this is the first thing in the owner's list, and it is now
+known to be needed: the watchdog has to survive the session that
+started it, and the task does that without an administrator.**
+
 **—— And a change to the words a check prints broke a test, and it was
 the encoding:**
 `
