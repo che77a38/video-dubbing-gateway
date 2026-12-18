@@ -56,7 +56,7 @@ docs/A-NEW-DAY.md
 
 ## What the morning found
 
-**Eight things, and each of them was found by looking.**
+**Ten things, and each of them was found by looking.**
 
 `
 the page for the 2025-12-17 said the page for the 2025-12-16 was 661

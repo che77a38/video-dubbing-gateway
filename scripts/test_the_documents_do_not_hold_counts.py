@@ -44,6 +44,14 @@ DOCS = Path(__file__).resolve().parent.parent / "docs"
 # So this list says why each one is here, and what to put in its
 # place. A new one that is found has to be added here, and the reason
 # it was not found before is that nobody looked for it.
+# And one kind of number is NOT here, and that is on purpose: the
+# number of items in a section of a day's page. It says how many
+# there were when it was written, and the list below it is the truth,
+# so it is that day's history and it stays. It was found on the
+# 2025-12-18: the page said eight things and by the middle of the
+# day it was ten. The thing to do about it is to count the items in
+# the list and put that number there — and a person has to do it,
+# because a pattern cannot count what is in a list.
 COUNTS_THAT_CHANGE = (
     (
         "how many letters have been sent",
